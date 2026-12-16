@@ -85,3 +85,29 @@ reusing projections or changing the implementation.
 Pass a documented peak for the active device and execution units, plus the measured median,
 to `python bench/bound.py MODEL S K --peak-gflops PEAK --median-ms MEDIAN`. The script reads
 matrix dimensions directly from the GGUF file. Keep the device specification with every report.
+
+## Audit the AVX-512 activation cost separately
+
+Use `--packed-gelu` only for a native AVX-512 build with the fused degree-19 kernel.
+The first output line always preserves the dense bound. A second line reports the
+extra work imposed by this particular implementation. Changing the polynomial,
+fusion policy or ISA invalidates the second calculation.
+
+For each eligible output element, `activate4` evaluates 19 vector multiply-adds in
+Horner order. The kernel masks the input and result outside the approximation interval.
+The polynomial itself executes for all lanes. That adds 38 operations per output
+on the same floating-point units as the projections. The count excludes clipping,
+transcendentals, normalization and other elementwise work. Use the original dense
+bound to compare different activation implementations.
+
+For the trained model there are two predictor blocks and one GELU prediction head.
+The respective numbers of rows per candidate at each step are three, one and one.
+Each hidden width is 2,048. The extra count is
+
+```text
+64 × 8 × (3 + 1 + 1) × 2,048 × 19 × 2 = 199,229,440 FLOPs
+```
+
+The script checks the weight type, activation, widths, row counts and packing limits
+before counting any of these terms. [Regression tests](https://github.com/mizorewww/jepa.cpp/blob/main/tests/bound.py)
+calculate the work independently from the small reference architecture.

@@ -6,7 +6,7 @@ from pathlib import Path
 from gguf import GGUFReader
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.bound import dense_flops
+from bench.bound import dense_flops, packed_gelu_flops
 
 
 def check(model, samples, horizon, *, causal=False, reuse=False, **backend):
@@ -28,6 +28,10 @@ def check(model, samples, horizon, *, causal=False, reuse=False, **backend):
 
 if __name__ == "__main__":
     fixture = GGUFReader(sys.argv[1])
+    for samples, rows in [(8, 24), (16, 80), (17, 0), (64, 320)]:
+        expected = rows * 2048 * 8 * 19 * 2
+        if packed_gelu_flops(fixture, samples, 8) != expected:
+            raise AssertionError(f"wrong packed GELU count for batch {samples}")
     for s in (8, 16, 17, 64):
         for k in (1, 2, 8, 16, 17):
             reuse = 1 < k <= 16

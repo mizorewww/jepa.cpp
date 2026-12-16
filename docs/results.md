@@ -167,3 +167,26 @@ python bench/pusht.py build/pt-trained/pretrained build/pt.gguf --tasks 8 \
   --render-size 96 --budget 50 --device MTL0 --use-history --samples 64 \
   --iterations 3 --horizon 5 --receding-horizon 5
 ```
+
+## Native Zen 4 repeated runs
+
+At `c7c3e2f` five fresh processes each recorded 50 warmed calls using the 30-epoch
+GGUF, 64 candidates and horizon eight. All ten processes selected candidate 26.
+The table uses the median of the five process medians. The rightmost column applies
+only to the [specific AVX-512 activation implementation](performance.md#audit-the-avx-512-activation-cost-separately).
+
+| Workers | Five medians (ms) | Median (ms) | Dense ratio | Dense plus fixed GELU ratio |
+| --- | --- | ---: | ---: | ---: |
+| 1 | 17.847, 17.909, 17.802, 17.826, 17.872 | 17.847 | 1.643× | 1.478× |
+| 8 | 5.581, 5.752, 5.734, 5.716, 5.701 | 5.716 | 3.996× | 3.613× |
+
+The single-worker fixed implementation bound is 12.074 ms. The original dense bound
+is 10.862 ms. Only the implementation-specific single-worker ratio falls within 1.5×.
+The eight-worker configuration remains faster in absolute time.
+
+```sh
+python bench/bound.py build/trained/model.gguf 64 8 --avx512-single --packed-gelu \
+  --peak-gflops 164.32 --median-ms 17.847393
+python bench/bound.py build/trained/model.gguf 64 8 --cpu --packed-gelu \
+  --peak-gflops 1314.56 --median-ms 5.716328
+```

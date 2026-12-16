@@ -53,6 +53,35 @@ def dense_flops(
     return samples * work
 
 
+def packed_gelu_flops(reader, samples: int, steps: int) -> int:
+    """Additional work in activate4, conditional on native AVX-512 dispatch."""
+    history = int(reader.fields["jepa.history"].contents())
+    final = int(reader.fields["jepa.pred_depth"].contents()) - 1
+    gelu_head = reader.fields["jepa.activation"].contents() == "gelu"
+    outputs = 0
+    for tensor in reader.tensors:
+        name = tensor.name
+        if name.startswith("predictor.layers.") and name.endswith(".mlp.1.weight"):
+            frames = 1 if name.startswith(f"predictor.layers.{final}.") else history
+        elif gelu_head and name == "pred_head.net.0.weight":
+            frames = 1
+        else:
+            continue
+        rows = samples * frames
+        k, n = map(int, tensor.shape)
+        # Mirror graph::linear. Exclude unfused kernels even if they also use Horner.
+        if (
+            tensor.tensor_type == GGMLQuantizationType.F32
+            and rows >= 16
+            and rows % 8 == 0
+            and k >= 32
+            and n % 32 == 0
+            and k * n <= 1024 * 1024
+        ):
+            outputs += rows * n * steps
+    return 2 * 19 * outputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
@@ -66,13 +95,21 @@ def main():
     backend.add_argument(
         "--metal", action="store_true", help="Account for device-resident action reuse"
     )
+    parser.add_argument(
+        "--packed-gelu",
+        action="store_true",
+        help="Also report a separate implementation bound for the native AVX-512 polynomial",
+    )
     parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
     parser.add_argument("--median-ms", type=float, required=True)
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
+    if args.packed_gelu and not (args.cpu or args.avx512_single):
+        parser.error("Packed GELU requires a native AVX-512 CPU build")
+    reader = GGUFReader(args.model)
     work = dense_flops(
-        GGUFReader(args.model),
+        reader,
         args.samples,
         args.horizon,
         metal=args.metal,
@@ -86,6 +123,15 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
+    if args.packed_gelu:
+        extra = packed_gelu_flops(reader, args.samples, args.horizon)
+        total = work + extra
+        fixed_ms = total / (args.peak_gflops * 1e6)
+        ratio = args.median_ms / fixed_ms
+        print(
+            f"gelu_flops={extra} fixed_flops={total} fixed_lower_ms={fixed_ms:.6f} "
+            f"fixed_target_ms={1.5 * fixed_ms:.6f} fixed_ratio={ratio:.3f}"
+        )
     if ratio < 1:
         raise SystemExit("Inconsistent peak or workload. Check the assumptions.")
 
