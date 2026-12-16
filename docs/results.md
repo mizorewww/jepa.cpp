@@ -1,0 +1,144 @@
+# Measurements
+
+These runs separate candidate scoring, full trajectory prediction and closed-loop control.
+Only candidate scoring uses the [dense work bound](performance.md). The 1.5× target remains open.
+
+## Candidate scoring
+
+The workload is a trained FP32 LeWM with a three-frame history, 64 candidates, eight future
+actions per candidate and a 64-dimensional latent state. The benchmark checks finite scores
+and times one synchronous C call. It measures the first call separately, performs three more
+warmups and records 40 calls. The model was trained for 30 epochs on Toy Square. Its GGUF
+SHA-256 is `780b4c3a46af18797ee338819ebce7c89a1c3cb3036490fa0b2b19704457b14a`.
+
+At revision `b3a6e9c`, an AMD Ryzen Z1 Extreme took 10.926 ms with four workers and
+7.844 ms with eight workers (p95 8.091 ms). Both selected candidate 26 with cost 33.652737.
+The native Release build used eight physical cores with OpenMP affinity. The first call
+on eight workers took 10.851 ms including graph construction and FP32 weight packing.
+
+### A conditional ceiling for Zen 4
+
+[AMD's Zen 4 architecture paper](https://www.amd.com/content/dam/amd/en/documents/epyc-business-docs/white-papers/221704010-B_en_4th-Gen-AMD-EPYC-Processor-Architecture---White-Paper_pdf.pdf#page=9)
+describes the vector execution units. Each core can issue two 256-bit FP32 fused multiply-adds
+per cycle. A 512-bit instruction uses both halves. The host reported a maximum clock of
+5134.889 MHz. Round up to 5.135 GHz and allow every core to reach it at once.
+
+```text
+8 cores × 5.135 GHz × 2 units × 8 lanes × 2 FLOPs = 1,314.56 GFLOP/s
+1,884,684,288 FLOPs / 1,314.56 GFLOP/s = 1.433700 ms
+1.5 × 1.433700 ms = 2.150550 ms
+7.843820 ms / 1.433700 ms = 5.471
+```
+
+This optimistic bound allows ideal utilization with no stalls. Shared power limits,
+synchronization, activation functions and memory traffic all affect observed latency.
+The estimate applies only to this dense algorithm on this processor.
+
+```sh
+OMP_PROC_BIND=close OMP_PLACES=cores build/jepa-bench build/trained/model.gguf CPU 8 64 8 40
+python bench/bound.py build/trained/model.gguf 64 8 --peak-gflops 1314.56 --median-ms 7.843820
+```
+
+### Discrete and integrated GPUs
+
+The Linux GPU comparison used an earlier, **one-epoch** checkpoint of the same architecture
+at `f7e6cc8`. Its GGUF SHA-256 is
+`df61ffe51550717e5062dca0460aea9c4bbb1328a1272f306c660dd3124c2966`.
+The same input generator and 40-call protocol selected candidate 13 on all four backends.
+The latency rows use one host thread. They have no verified device-specific lower bound.
+
+| GPU | Backend | First call (ms) | Median (ms) | p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| RTX 4090 Laptop | CUDA | 76.12 | 2.46 | 2.50 |
+| RTX 4090 Laptop | Vulkan | 178.37 | 3.80 | 6.34 |
+| Z1 Extreme integrated graphics | ROCm | 177.36 | 9.41 | 21.29 |
+| Z1 Extreme integrated graphics | Vulkan | 161.98 | 12.76 | 16.37 |
+
+CUDA and Vulkan required the mixed precision check even with FP32 weights. For
+`jepa-parity FIXTURES DEVICE --mixed`, each comparison must have relative L2 error at most
+1% and the lowest-cost candidate must match. CPU, Metal and ROCm passed the elementwise
+criterion on this checkpoint, with tolerance `1e-4 + 1e-4 × abs(reference)`.
+
+## Toy Square control and quantization
+
+Use the 30-epoch checkpoint. The numerical comparison uses CPU, four threads, seed 41,
+64 candidates and eight steps. Trajectory error is relative L2 against the runtime's FP32
+output. Pair agreement measures the fraction of candidate pairs ordered the same way.
+
+The control experiment uses M3 Max Metal, 32 fixed tasks starting at seed 0, at most six
+executed actions and a distance threshold of 0.1. Replan after every action with 64 samples,
+three iterations and horizon three. CEM uses six elites. The action latency includes
+observation encoding and planning. Report p95 over actual decisions, including retries.
+
+| Weights | GGUF bytes | Trajectory error | Pair agreement | CEM solves | MPPI solves | CEM median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP32 | 5,797,472 | 0 | 100% | 28/32 | 26/32 | 7.31 / 8.98 |
+| FP16 | 2,932,064 | 0.000372 | 100% | 28/32 | 27/32 | 7.09 / 8.46 |
+| Q8_0 | 1,598,304 | 0.015643 | 99.60% | 28/32 | 23/32 | 7.23 / 8.06 |
+| Q4_0 | 883,552 | 0.208739 | 94.05% | 5/32 | 11/32 | 7.14 / 8.46 |
+
+Q4_0 also changed the winning candidate in the numerical comparison. Start with FP32 or
+FP16 for planning and evaluate smaller formats against your own goals. These single-seed
+results do not establish that one planner is better across tasks.
+
+### Reproduce the experiment
+
+Use [CleanJepa at the reference revision](https://github.com/HappyFox001/CleanJepa/tree/0f7dcd41e4de893f7196eb0c48f1dec02eb383e0)
+in a sibling directory and install its `wm` extra in the conversion environment.
+Training may produce a different digest on another host. Keep each run's GGUF unchanged
+when comparing devices.
+
+```sh
+OMP_NUM_THREADS=4 python ../CleanJepa/recipes/train_wm.py \
+  --data CleanJepa/toy-square/toy.h5 --preset toy,lewm --epochs 30 \
+  --num-workers 0 --save-dir build/training
+bundle=build/training/pretrained
+python bench/fixture.py "$bundle" build/trained
+build/jepa-parity build/trained CPU
+python bench/quantize.py "$bundle" build/quant --steps 8 --candidates 64
+for planner in cem mppi; do
+  for precision in f32 f16 q8_0 q4_0; do
+    python bench/toy.py "$bundle" "build/quant/$precision.gguf" \
+      --tasks 32 --threads 8 --device MTL0 --samples 64 --iterations 3 --planner "$planner"
+  done
+done
+```
+
+## Apple rollout comparisons
+
+The optional Python implementations in `bench/apple.py` return all eight future states
+for 64 sequences. They use the 30-epoch weights, ten warmups and 50 runs on M3 Max.
+Relative L2 uses PyTorch as the reference. These are separate implementations of rollout.
+The jepa.cpp C API uses ggml backends for execution.
+
+| Implementation | Relative L2 | Median (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| MLX GPU | 0.000001329 | 2.944 | 4.305 |
+| Core ML ALL, FP32 | 0.000001034 | 7.833 | 9.389 |
+
+Core ML chose its own compute units. This run cannot attribute execution to the Neural Engine.
+The converter warned that the installed PyTorch version was outside its tested range.
+
+```sh
+python bench/apple.py "$bundle" --backend mlx --batch 64 --steps 8 --runs 50
+python bench/apple.py "$bundle" --backend coreml --batch 64 --steps 8 --runs 50
+```
+
+## PushT control
+
+The small exploratory dataset contains 6,144 steps in 128 episodes with absolute action
+targets. On eight seeded tasks with a 50-action budget, both CEM and the random baseline
+solved **0/8**. Mean peak coverage was 0.069 for CEM and 0.133 for random actions.
+Median Metal decision time was 9.53 ms with p95 15.19 ms. The current model gives no evidence
+of useful control on PushT. The following run uses `gym-pusht==0.1.8`.
+
+```sh
+python bench/collect_pusht.py build/pt.h5
+OMP_NUM_THREADS=4 python ../CleanJepa/recipes/train_wm.py --data build/pt.h5 \
+  --preset toy,lewm --epochs 10 --num-workers 0 --img-size 32 --patch-size 8 \
+  --save-dir build/pt-trained
+python convert/convert_to_gguf.py build/pt-trained/pretrained build/pt.gguf
+python bench/pusht.py build/pt-trained/pretrained build/pt.gguf --tasks 8 \
+  --render-size 96 --budget 50 --device MTL0 --use-history --samples 64 \
+  --iterations 3 --horizon 5 --receding-horizon 5
+```

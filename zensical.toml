@@ -9,4 +9,5 @@ nav = [
     {"Command line" = "cli.md"},
     {"Bindings" = "bindings.md"},
     {"Performance" = "performance.md"},
+    {"Measurements" = "results.md"},
 ]
