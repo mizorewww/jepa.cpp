@@ -48,6 +48,11 @@ endif()
 
 if(JEPA_TESTS)
     enable_testing()
+    add_executable(test-abi tests/abi.c)
+    target_compile_features(test-abi PRIVATE c_std_11)
+    target_link_libraries(test-abi PRIVATE jepa)
+    add_test(NAME abi COMMAND test-abi)
+
     add_executable(test-gelu tests/gelu.cpp)
     target_compile_features(test-gelu PRIVATE cxx_std_17)
     add_test(NAME gelu COMMAND test-gelu)
