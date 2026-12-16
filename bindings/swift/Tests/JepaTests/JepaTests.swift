@@ -38,15 +38,11 @@ final class JepaTests: XCTestCase {
         let count = data.count / 4
         var result = [Float]()
         result.reserveCapacity(count)
-        data.withUnsafeBytes { raw in
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             for i in 0..<count {
                 let offset = i * 4
-                let bits =
-                    UInt32(raw[offset])
-                    | (UInt32(raw[offset + 1]) << 8)
-                    | (UInt32(raw[offset + 2]) << 16)
-                    | (UInt32(raw[offset + 3]) << 24)
-                result.append(Float(bitPattern: bits))
+                let bits = raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                result.append(Float(bitPattern: UInt32(littleEndian: bits)))
             }
         }
         return result

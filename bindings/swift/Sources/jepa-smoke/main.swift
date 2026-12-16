@@ -104,15 +104,11 @@ private func readFloat32File(at url: URL) throws -> [Float] {
     let count = data.count / MemoryLayout<UInt32>.stride
     var values = [Float]()
     values.reserveCapacity(count)
-    data.withUnsafeBytes { raw in
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
         for i in 0..<count {
             let offset = i * 4
-            let bits =
-                UInt32(raw[offset])
-                | (UInt32(raw[offset + 1]) << 8)
-                | (UInt32(raw[offset + 2]) << 16)
-                | (UInt32(raw[offset + 3]) << 24)
-            values.append(Float(bitPattern: bits))
+            let bits = raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+            values.append(Float(bitPattern: UInt32(littleEndian: bits)))
         }
     }
     return values
