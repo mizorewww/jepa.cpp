@@ -44,6 +44,9 @@ establishes a hardware ceiling. Leave the ratio unverified when the ceiling is u
 
 `jepa-bench MODEL DEVICE THREADS S K RUNS` times the C scoring API with full history and
 deterministic normalized inputs. It reports load time, first call, median and p95 in milliseconds.
+The process peak resident set is reported in KiB on macOS and Linux, or zero when
+unavailable. This includes model loading and excludes any separately allocated GPU memory
+outside the process resident set.
 The score includes the host-to-device transfers and cost reduction. It excludes image encoding,
 candidate generation and the outer planning loop.
 
@@ -51,13 +54,19 @@ Let W count matrix elements evaluated on every frame. This includes the action e
 adaptive modulation, all QKV projections and all attention output and MLP projections except
 in the final block. Let P count matrix elements in that last block's output projection,
 its two MLP projections and the prediction head. Those projections process only the newest
-frame. I is the sum of attention inner widths across layers. The two attention products still
-run at all H positions. With two FLOPs per multiply-add the work is
+frame. I is the sum of attention inner widths across layers. The default attention implementation
+processes all H positions. With two FLOPs per multiply-add the work is
 
 ```text
 F = S × K × (2 × H × W + 2 × P + 4 × H² × I)
 L_compute_ms = F / (peak_GFLOP_per_second × 10⁶)
 ```
+
+On CPU, pass `--cpu` to count the causal kernel. For H up to eight and head widths
+divisible by 16 up to 128, replace H² by `H × (H + 1) / 2 − 1`. The first row copies
+its single value without a dot product. Later rows evaluate only unmasked keys. The
+QK dot products use FP64 accumulation. Using the FP32 ceiling for all products is
+optimistic on processors where the FP64 ceiling is lower.
 
 For full-history CLS scoring on Metal, horizons 2 through 16 with at most 128 total
 predictor blocks use one graph submission. Each action is embedded and projected into

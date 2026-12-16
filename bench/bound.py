@@ -8,8 +8,10 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
-def dense_flops(reader, samples: int, steps: int, *, metal=False) -> int:
+def dense_flops(reader, samples: int, steps: int, *, metal=False, cpu=False) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
+    if metal and cpu:
+        raise ValueError("Choose only one backend")
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
     if any(name in reader.fields for name in ("jepa.predictor", "jepa.residual")):
@@ -37,7 +39,12 @@ def dense_flops(reader, samples: int, steps: int, *, metal=False) -> int:
         work += 2 * positions * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
-            work += steps * 4 * history**2 * inner  # QK and probability times V, all heads
+            pairs = history**2
+            width = inner // int(reader.fields["jepa.pred_heads"].contents())
+            if cpu and history <= 8 and width <= 128 and width % 16 == 0:
+                # The first causal row is copied directly. Count both QK and weighted V.
+                pairs = history * (history + 1) // 2 - 1
+            work += steps * 4 * pairs * inner
     if not work:
         raise ValueError("Missing predictor matrices")
     return samples * work
@@ -48,7 +55,9 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("samples", type=int)
     parser.add_argument("horizon", type=int)
-    parser.add_argument(
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--cpu", action="store_true", help="Count short causal CPU attention")
+    backend.add_argument(
         "--metal", action="store_true", help="Account for device-resident action reuse"
     )
     parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
@@ -56,7 +65,9 @@ def main():
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
-    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon, metal=args.metal)
+    work = dense_flops(
+        GGUFReader(args.model), args.samples, args.horizon, metal=args.metal, cpu=args.cpu
+    )
     lower_ms = work / (args.peak_gflops * 1e6)
     ratio = args.median_ms / lower_ms
     with args.model.open("rb") as f:

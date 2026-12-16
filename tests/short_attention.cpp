@@ -1,0 +1,285 @@
+#include "../src/short_attention.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <vector>
+
+namespace {
+
+struct rng {
+    uint64_t state;
+
+    explicit rng(uint64_t seed) : state(seed) {}
+
+    uint64_t next() {
+        uint64_t x = (state += 0x9e3779b97f4a7c15ULL);
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+
+    // Uniform in [-limit, limit].
+    float uniform(float limit) {
+        const double u = static_cast<double>(next() >> 11) * (1.0 / 9007199254740992.0);
+        return static_cast<float>((2.0 * u - 1.0) * limit);
+    }
+};
+
+void ref_short_attention(const float *qkv, double *out, size_t groups, size_t length, size_t heads,
+                         size_t width) {
+    const double scale = 1.0 / std::sqrt(static_cast<double>(width));
+    const size_t inner = heads * width;
+    const size_t token_stride = 3 * inner;
+
+    for (size_t g = 0; g < groups; ++g) {
+        const float *gqkv = qkv + g * length * token_stride;
+        double *gout = out + g * length * inner;
+        for (size_t h = 0; h < heads; ++h) {
+            const size_t hoff = h * width;
+            for (size_t q = 0; q < length; ++q) {
+                const float *qq = gqkv + q * token_stride + hoff;
+                double scores[8];
+                double m = -std::numeric_limits<double>::infinity();
+                for (size_t k = 0; k <= q; ++k) {
+                    const float *kk = gqkv + k * token_stride + inner + hoff;
+                    double dot = 0.0;
+                    for (size_t c = 0; c < width; ++c)
+                        dot += static_cast<double>(qq[c]) * static_cast<double>(kk[c]);
+                    scores[k] = dot * scale;
+                    if (scores[k] > m)
+                        m = scores[k];
+                }
+                double w[8];
+                double sum = 0.0;
+                for (size_t k = 0; k <= q; ++k) {
+                    w[k] = std::exp(scores[k] - m);
+                    sum += w[k];
+                }
+                double *oq = gout + q * inner + hoff;
+                for (size_t c = 0; c < width; ++c) {
+                    double acc = 0.0;
+                    for (size_t k = 0; k <= q; ++k) {
+                        const float *vk = gqkv + k * token_stride + 2 * inner + hoff;
+                        acc += (w[k] / sum) * static_cast<double>(vk[c]);
+                    }
+                    oq[c] = acc;
+                }
+            }
+        }
+    }
+}
+
+bool check_case(size_t groups, size_t length, size_t heads, size_t width, int threads,
+                float qk_scale, float v_scale, double tol, rng &gen, double &worst_abs,
+                double &worst_rel) {
+    const size_t inner = heads * width;
+    const size_t token_stride = 3 * inner;
+    const size_t qkv_size = groups * length * token_stride;
+    const size_t out_size = groups * length * inner;
+    std::vector<float> qkv(qkv_size);
+    for (size_t gt = 0; gt < groups * length; ++gt) {
+        float *tok = qkv.data() + gt * token_stride;
+        for (size_t i = 0; i < 2 * inner; ++i)
+            tok[i] = gen.uniform(qk_scale);
+        for (size_t i = 0; i < inner; ++i)
+            tok[2 * inner + i] = gen.uniform(v_scale);
+    }
+
+    // Pad output with sentinels to detect any out-of-bounds writes.
+    constexpr size_t pad = 32;
+    const float sentinel = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> buf(out_size + 2 * pad, sentinel);
+    float *out = buf.data() + pad;
+
+    // Run threads in reverse order to verify independent group partitioning.
+    for (int tid = threads - 1; tid >= 0; --tid)
+        jepa::short_attention(qkv.data(), out, groups, length, heads, width, tid, threads);
+
+    for (size_t i = 0; i < pad; ++i) {
+        if (!std::isnan(buf[i]) || !std::isnan(buf[pad + out_size + i])) {
+            std::printf("sentinel overwritten (g=%zu l=%zu h=%zu w=%zu th=%d)\n", groups, length,
+                        heads, width, threads);
+            return false;
+        }
+    }
+
+    std::vector<double> ref(out_size);
+    ref_short_attention(qkv.data(), ref.data(), groups, length, heads, width);
+
+    for (size_t i = 0; i < out_size; ++i) {
+        if (!std::isfinite(out[i])) {
+            std::printf("non-finite output at %zu (g=%zu l=%zu h=%zu w=%zu th=%d)\n", i, groups,
+                        length, heads, width, threads);
+            return false;
+        }
+        const double abs_err = std::abs(static_cast<double>(out[i]) - ref[i]);
+        const double rel_err = abs_err / (1.0 + std::abs(ref[i]));
+        worst_abs = std::max(worst_abs, abs_err);
+        worst_rel = std::max(worst_rel, rel_err);
+        if (rel_err > tol) {
+            std::printf("mismatch at %zu (g=%zu l=%zu h=%zu w=%zu th=%d): got=%.9g ref=%.9g "
+                        "rel=%.3e tol=%.3e\n",
+                        i, groups, length, heads, width, threads, static_cast<double>(out[i]),
+                        ref[i], rel_err, tol);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_causality(rng &gen) {
+    const size_t groups = 3, length = 8, heads = 4, width = 64;
+    const size_t inner = heads * width;
+    const size_t token_stride = 3 * inner;
+    std::vector<float> base_qkv(groups * length * token_stride);
+    for (float &v : base_qkv)
+        v = gen.uniform(1.5f);
+
+    for (size_t l : {size_t(2), size_t(3), size_t(5), size_t(8)}) {
+        std::vector<float> qkv(base_qkv.begin(), base_qkv.begin() + groups * l * token_stride);
+        std::vector<float> ref_out(groups * l * inner);
+        jepa::short_attention(qkv.data(), ref_out.data(), groups, l, heads, width, 0, 1);
+
+        for (size_t cut = 0; cut + 1 < l; ++cut) {
+            std::vector<float> mutated = qkv;
+            for (size_t g = 0; g < groups; ++g)
+                for (size_t t = cut + 1; t < l; ++t)
+                    for (size_t i = 0; i < token_stride; ++i)
+                        mutated[(g * l + t) * token_stride + i] = 1e4f;
+
+            std::vector<float> got_out(groups * l * inner);
+            jepa::short_attention(mutated.data(), got_out.data(), groups, l, heads, width, 0, 1);
+
+            for (size_t g = 0; g < groups; ++g) {
+                for (size_t t = 0; t <= cut; ++t) {
+                    const size_t off = (g * l + t) * inner;
+                    for (size_t i = 0; i < inner; ++i) {
+                        if (got_out[off + i] != ref_out[off + i]) {
+                            std::printf("causality violation (l=%zu cut=%zu g=%zu t=%zu)\n", l, cut,
+                                        g, t);
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
+    // Test all argmax positions, ties, range-reduction boundaries, and underflow/stability.
+    const float targets[][3] = {
+        {10.0f, 1.0f, -5.0f},         // max at k=0
+        {-5.0f, 10.0f, 1.0f},         // max at k=1
+        {-5.0f, 1.0f, 10.0f},         // max at k=2
+        {3.0f, 3.0f, 3.0f},           // all tied
+        {0.0f, -0.3465736f, -0.693f}, // Cody-Waite reduction boundary
+        {0.0f, -10.0f, -40.0f},       // mid-range decay
+        {0.0f, -87.0f, -87.35f},      // subnormal flush boundary
+        {500.0f, -500.0f, 0.0f},      // huge spread
+        {-500.0f, -500.0f, -500.0f},  // huge negative scores
+        {500.0f, 500.0f, 499.5f},     // huge positive scores near tie
+    };
+    const size_t groups = sizeof(targets) / sizeof(targets[0]);
+    const size_t length = 3, heads = 2, width = 64;
+    const size_t inner = heads * width;
+    const size_t token_stride = 3 * inner;
+    std::vector<float> qkv(groups * length * token_stride, 0.0f);
+
+    for (size_t g = 0; g < groups; ++g) {
+        for (size_t h = 0; h < heads; ++h) {
+            const size_t hoff = h * width;
+            for (size_t t = 0; t < length; ++t) {
+                float *tok = qkv.data() + (g * length + t) * token_stride + hoff;
+                // Q_t[0] = 8.0 so scale * (Q·K) = 0.125 * 8 * K_k[0] = K_k[0].
+                tok[0] = 8.0f;
+                tok[inner] = targets[g][t];
+                for (size_t c = 0; c < width; ++c)
+                    tok[2 * inner + c] = static_cast<float>((t + 1) * 10 + h + c * 0.01);
+            }
+        }
+    }
+
+    std::vector<float> out(groups * length * inner, std::numeric_limits<float>::quiet_NaN());
+    for (int tid = 0; tid < 4; ++tid)
+        jepa::short_attention(qkv.data(), out.data(), groups, length, heads, width, tid, 4);
+
+    std::vector<double> ref(out.size());
+    ref_short_attention(qkv.data(), ref.data(), groups, length, heads, width);
+
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (!std::isfinite(out[i])) {
+            std::printf("non-finite output in argmax test at %zu\n", i);
+            return false;
+        }
+        const double abs_err = std::abs(static_cast<double>(out[i]) - ref[i]);
+        const double rel_err = abs_err / (1.0 + std::abs(ref[i]));
+        worst_abs = std::max(worst_abs, abs_err);
+        worst_rel = std::max(worst_rel, rel_err);
+        if (rel_err > 2e-6) {
+            std::printf("argmax mismatch at %zu: got=%.9g ref=%.9g rel=%.3e\n", i,
+                        static_cast<double>(out[i]), ref[i], rel_err);
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+int main() {
+    rng gen(0x4c65574d5f4a4550ULL);
+    double worst_abs = 0.0, worst_rel = 0.0;
+
+    // Full sweep: all lengths 1..8 and all widths 16..128 (multiples of 16).
+    for (size_t length = 1; length <= 8; ++length) {
+        for (size_t width = 16; width <= 128; width += 16) {
+            const size_t groups = (length == 3 && width == 64) ? 17 : 5;
+            const size_t heads = (length == 3 && width == 64) ? 6 : 3;
+            const int threads = (length == 3 && width == 64) ? 4 : 3;
+            if (!check_case(groups, length, heads, width, threads, 1.5f, 1.5f, 2e-6, gen, worst_abs,
+                            worst_rel))
+                return 1;
+        }
+    }
+
+    // Emphasize LeWM hot path (length=3, width=64) across varied group counts and thread splits.
+    for (size_t groups : {size_t(1), size_t(2), size_t(7), size_t(16), size_t(31)}) {
+        for (int threads : {1, 2, 3, 4, 7, 16}) {
+            if (!check_case(groups, 3, 8, 64, threads, 1.5f, 1.5f, 2e-6, gen, worst_abs, worst_rel))
+                return 1;
+        }
+    }
+
+    // Large-magnitude logits to verify softmax numerical stability across lengths.
+    double stability_abs = 0.0, stability_rel = 0.0;
+    for (size_t length : {size_t(2), size_t(3), size_t(5), size_t(8)}) {
+        if (!check_case(4, length, 4, 64, 3, 10.0f, 1.5f, 2e-6, gen, stability_abs, stability_rel))
+            return 1;
+        if (!check_case(4, length, 4, 64, 3, 50.0f, 1.5f, 2e-6, gen, stability_abs, stability_rel))
+            return 1;
+    }
+
+    if (!check_causality(gen))
+        return 1;
+    if (!check_argmax_and_ties(worst_abs, worst_rel))
+        return 1;
+
+    // No-op edge cases: zero groups or out-of-range thread IDs must not touch output.
+    float untouched = 42.0f;
+    jepa::short_attention(nullptr, &untouched, 0, 3, 4, 64, 0, 1);
+    jepa::short_attention(nullptr, &untouched, 4, 3, 4, 64, 4, 4);
+    jepa::short_attention(nullptr, &untouched, 4, 3, 4, 64, -1, 4);
+    jepa::short_attention(nullptr, &untouched, 4, 3, 4, 64, 0, 0);
+    if (untouched != 42.0f) {
+        std::printf("edge case modified output\n");
+        return 1;
+    }
+
+    std::printf("max_abs=%.9g max_rel=%.9g stability_rel=%.9g\n", worst_abs, worst_rel,
+                stability_rel);
+    return 0;
+}

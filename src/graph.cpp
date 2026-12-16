@@ -1,5 +1,6 @@
 #include "graph.h"
 #include "gelu.h"
+#include "short_attention.h"
 #ifdef __AVX512F__
 #include "avx512.h"
 #endif
@@ -111,6 +112,19 @@ tensor graph::attention(tensor qkv, int heads, const char *rope, int64_t groups,
     const int64_t length = qkv->ne[1] / groups;
     // [3*inner,T*B] -> three strided [head_width,T,heads,B] views.
     const int64_t inner = qkv->ne[0] / 3, h = inner / heads;
+    // A temporal mask with one token per time step is triangular. Keep its
+    // dependency so shared mask initialization and lifetime stay unchanged.
+    if (causal && mask && !rope && ggml_backend_is_cpu(backend) && length == steps && length <= 8 &&
+        h % 16 == 0 && h <= 128 && ggml_is_contiguous(qkv)) {
+        auto run = [](tensor dst, int id, int nth, void *) {
+            auto *src = dst->src[0];
+            short_attention(static_cast<const float *>(src->data), static_cast<float *>(dst->data),
+                            src->ne[3], src->ne[2], src->ne[1] / 3, src->ne[0], id, nth);
+        };
+        tensor inputs[] = {ggml_reshape_4d(g, qkv, h, heads * 3, length, groups), mask};
+        return ggml_custom_4d(g, GGML_TYPE_F32, inner, length * groups, 1, 1, inputs, 2, run,
+                              GGML_N_TASKS_MAX, nullptr);
+    }
     auto part = [&](int i) {
         auto *v = ggml_view_4d(g, qkv, h, heads, length, groups, h * qkv->nb[0], qkv->nb[1],
                                length * qkv->nb[1], i * inner * qkv->nb[0]);
