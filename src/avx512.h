@@ -57,9 +57,10 @@ inline void activate4(__m512 *values) {
 
 // The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint
 // output tiles and retains its partial sums across contiguous K panels.
-template <bool activate = false>
-inline void project(const float *x, const float *panels, const float *bias, float *y, size_t m,
-                    size_t n, size_t k, int tid, int threads) {
+template <bool activate, size_t K>
+inline void project_impl(const float *x, const float *panels, const float *bias, float *y, size_t m,
+                         size_t n, size_t inner, int tid, int threads) {
+    const size_t k = K ? K : inner;
     const size_t tiles = m / 8, total = tiles * (n / 32), end = total * (tid + 1) / threads;
     for (size_t tile = total * tid / threads; tile < end;) {
         const size_t col = (tile / tiles) * 32, first = tile % tiles;
@@ -103,5 +104,21 @@ inline void project(const float *x, const float *panels, const float *bias, floa
         }
         tile += blocks;
     }
+}
+
+// A constant input stride lets the compiler use fixed displacements for the
+// common LeWM projections. Keep a dynamic path for other model dimensions.
+template <bool activate = false>
+inline void project(const float *x, const float *panels, const float *bias, float *y, size_t m,
+                    size_t n, size_t k, int tid, int threads) {
+    if (k == 64)
+        return project_impl<activate, 64>(x, panels, bias, y, m, n, k, tid, threads);
+    if constexpr (!activate) {
+        if (k == 256)
+            return project_impl<false, 256>(x, panels, bias, y, m, n, k, tid, threads);
+        if (k == 2048)
+            return project_impl<false, 2048>(x, panels, bias, y, m, n, k, tid, threads);
+    }
+    project_impl<activate, 0>(x, panels, bias, y, m, n, k, tid, threads);
 }
 } // namespace jepa::avx512
