@@ -111,7 +111,8 @@ int main(int argc, char **argv) try {
                                {window.data(), window.size()}));
             for (size_t j = 0; j < d; ++j) {
                 float delta = window[(h + 7) * d + j] - goal.data[j];
-                serial[i] += delta * delta;
+                serial[i] +=
+                    jepa_model_cost(raw) == JEPA_COST_MEAN_L1 ? std::abs(delta) / d : delta * delta;
             }
         }
         check(jepa_score(ctx, seed, prior, {candidates.data(), candidates.size()}, goal,

@@ -22,6 +22,10 @@ int jepa_model_load(const char *path, jepa_model **out);
 void jepa_model_free(jepa_model *model);
 jepa_config jepa_model_config(const jepa_model *model);
 uint32_t jepa_model_frames(const jepa_model *model);
+// State width is config.dim = tokens * channels. Pooled models return one token.
+uint32_t jepa_model_tokens(const jepa_model *model);
+enum { JEPA_COST_SQUARED_L2 = 0, JEPA_COST_MEAN_L1 = 1 };
+int jepa_model_cost(const jepa_model *model);
 
 // The model must outlive its contexts. Each context supports one call at a time.
 // Device is a ggml device name, e.g. "CPU". threads applies to the CPU backend.
@@ -44,7 +48,7 @@ typedef struct {
 int jepa_encode(jepa_context *ctx, jepa_input pixels, jepa_output states);
 // [H,D], [H-1+K,A] -> [H+K,D]. Includes initial history. 1 <= H <= history.
 int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_output trajectory);
-// [H,D], [H-1,A], [S,K,A], [D] -> [S]. Each cost is the final squared distance.
+// [H,D], [H-1,A], [S,K,A], [D] -> [S]. Uses jepa_model_cost on the last state.
 int jepa_score(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input candidates,
                jepa_input goal, jepa_output costs);
 

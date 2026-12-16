@@ -13,14 +13,59 @@ import numpy as np
 import torch
 from cleanjepa.hub import CONFIG_FILENAME, HUB_FORMAT, WEIGHTS_FILENAME, from_pretrained
 from cleanjepa.models import ARPredictor, JEPAWorldModel, MLPProjector, ViTEncoder
+from cleanjepa.models.ac_predictor import VJEPA2ACWorldModel, ac_rope_cos_sin_3d
 from cleanjepa.models.video_vit import VideoViTEncoder, rope_cos_sin_3d
 from torch import nn
 
 TYPES = {name.lower(): gguf.GGMLQuantizationType[name] for name in ("F32", "F16", "Q8_0", "Q4_0")}
 
 
+def rope_tables(prefix, width, cos, sin):
+    if width % 2:
+        raise ValueError("RoPE needs even head width")
+    pad = (0, width - cos.shape[-1])
+    sin = sin.clone()
+    sin[..., ::2] *= -1
+    return {
+        prefix + ".rope_cos": nn.functional.pad(cos[0, 0], pad, value=1),
+        prefix + ".rope_sin": nn.functional.pad(sin[0, 0], pad),
+    }
+
+
+def prepare_ac(model):
+    enc, pred = model.encoder, model.predictor
+    fields, state = prepare(enc)
+    if isinstance(enc, VideoViTEncoder):
+        if enc.t_grid != 1:
+            raise ValueError("AC frame encoding needs one tubelet")
+        # The video encoder sees a single image repeated over one tubelet.
+        key = "encoder.patch_embed.weight"
+        state[key] = state[key].sum(2)
+        fields.update(frames=1, tubelet=1)
+    side = fields["image_size"] // fields["patch_size"]
+    if pred.grid != (side, side) or not pred.blocks or pred.state_encoder is not None:
+        raise ValueError("Expected matching AC patch grids and action-only conditioning")
+    fields.update(
+        predictor="ac",
+        action_dim=model.action_dim,
+        history=model.history_size,
+        pred_depth=len(pred.blocks),
+        pred_heads=pred.blocks[0].heads,
+        normalize=int(model.normalize_reps),
+    )
+    width = pred.blocks[0].head_dim
+    pos = pred.positions(model.history_size, torch.device("cpu"))
+    state.update(pred.state_dict(prefix="predictor."))
+    state.update(
+        rope_tables("predictor", width, *ac_rope_cos_sin_3d(width, pos, layout=pred.rope_layout))
+    )
+    return fields, state
+
+
 def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
     """Fold inference-only affine transforms and preserve CleanJepa parameter names."""
+    if isinstance(model, VJEPA2ACWorldModel):
+        return prepare_ac(model)
     wm = model if isinstance(model, JEPAWorldModel) else None
     enc = wm.encoder if wm else model
     video = isinstance(enc, VideoViTEncoder)
@@ -56,15 +101,10 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
         }
         if rope:
             width = enc.embed_dim // enc.heads
-            if width % 2:
-                raise ValueError("RoPE needs even head width")
             cos, sin = rope_cos_sin_3d(
                 width, (enc.t_grid, enc.h_grid, enc.w_grid), theta=enc.rope_theta
             )
-            pad = (0, width - cos.shape[-1])
-            sin[..., ::2] *= -1
-            state["encoder.rope_cos"] = nn.functional.pad(cos[0, 0], pad, value=1)
-            state["encoder.rope_sin"] = nn.functional.pad(sin[0, 0], pad)
+            state.update(rope_tables("encoder", width, cos, sin))
         return fields, state
     if wm:
         if (

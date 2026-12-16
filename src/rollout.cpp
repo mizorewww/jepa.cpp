@@ -6,6 +6,45 @@
 namespace {
 using namespace jepa;
 
+void set_causal_mask(graph &f, int64_t block) {
+    const int64_t length = f.mask->ne[0];
+    std::vector<float> causal(product(length, length));
+    for (int64_t i = 0; i < length; ++i) {
+        const auto end = (i / block + 1) * block;
+        std::fill(causal.begin() + i * length + end, causal.begin() + (i + 1) * length, -INFINITY);
+    }
+    ggml_backend_tensor_set(f.mask, causal.data(), 0, ggml_nbytes(f.mask));
+}
+
+void build_ac(graph &f, const jepa_model &m) {
+    auto *g = f.g;
+    const auto &c = m.cfg;
+    const int64_t n = m.patches, d = m.width, rows = f.steps * f.batch;
+    const int64_t length = f.steps * (n + 1);
+    product(product(length, length), product(c.pred_heads, f.batch));
+    f.mask = f.argument(length, length);
+    ggml_set_output(f.mask);
+    auto *patch = f.linear("predictor.predictor_embed", ggml_reshape_2d(g, f.input, d, rows * n));
+    auto *action = f.linear("predictor.action_encoder", f.actions);
+    const int64_t p = action->ne[0];
+    auto *x = ggml_concat(g, ggml_reshape_3d(g, action, p, 1, rows),
+                          ggml_reshape_3d(g, patch, p, n, rows), 1);
+    x = ggml_reshape_2d(g, x, p, (n + 1) * rows);
+    for (uint32_t i = 0; i < c.pred_depth; ++i) {
+        const auto b = "predictor.blocks." + std::to_string(i) + ".";
+        auto *qkv = f.linear(b + "qkv", f.norm(b + "norm1", x, 1e-6f));
+        x = ggml_add(g, x, f.linear(b + "proj", f.attention(qkv, c.pred_heads, "predictor")));
+        auto *h = f.linear(b + "fc1", f.norm(b + "norm2", x, 1e-6f));
+        x = ggml_add(g, x, f.linear(b + "fc2", ggml_gelu_erf(g, h)));
+    }
+    // Skip the action token of the last frame and retain all spatial tokens.
+    x = ggml_view_2d(g, x, p * n, f.batch, length * x->nb[1], (length - n) * x->nb[1]);
+    x = ggml_cont_2d(g, x, p, n * f.batch);
+    x = f.linear("predictor.proj", f.norm("predictor.norm", x, 1e-6f));
+    f.finish(m.normalize ? ggml_norm(g, x, 1e-5f) : x);
+    set_causal_mask(f, n + 1);
+}
+
 std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t batch) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
@@ -15,6 +54,10 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     auto *g = f.g;
     f.input = f.argument(d, rows);
     f.actions = f.argument(c.action_dim, rows);
+    if (m.ac) {
+        build_ac(f, m);
+        return ptr;
+    }
     f.mask = f.argument(t, t);
     // The activation allocator may overwrite inputs after their last use. Preserve this constant.
     ggml_set_output(f.mask);
@@ -44,10 +87,7 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     // Only the final token in each window contributes to the next state.
     x = ggml_cont(g, ggml_view_2d(g, x, d, batch, t * x->nb[1], (t - 1) * x->nb[1]));
     f.finish(f.project("pred_head", f.norm("predictor.norm", x, 1e-5f), m.silu));
-    std::vector<float> causal(t * t);
-    for (int64_t i = 0; i < t; ++i)
-        std::fill(causal.begin() + i * t + i + 1, causal.begin() + (i + 1) * t, -INFINITY);
-    ggml_backend_tensor_set(f.mask, causal.data(), 0, ggml_nbytes(f.mask));
+    set_causal_mask(f, 1);
     return ptr;
 }
 
@@ -103,9 +143,9 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
             float cost = 0;
             for (size_t i = 0; i < d; ++i) {
                 const float delta = next[s * d + i] - goal[i];
-                cost += delta * delta;
+                cost += ctx.model.ac ? std::abs(delta) : delta * delta;
             }
-            costs[s] = cost;
+            costs[s] = ctx.model.ac ? cost / d : cost;
         }
 }
 } // namespace

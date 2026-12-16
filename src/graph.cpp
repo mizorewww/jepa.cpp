@@ -80,12 +80,13 @@ tensor graph::norm(const string &prefix, tensor x, float eps) {
     x = ggml_norm(g, x, eps);
     return ggml_add(g, ggml_mul(g, x, w.at(prefix + ".weight")), w.at(prefix + ".bias"));
 }
-tensor graph::attention(tensor qkv, int heads, bool rope) {
+tensor graph::attention(tensor qkv, int heads, const char *rope) {
+    const int64_t length = qkv->ne[1] / batch;
     // [3*inner,T*B] -> three strided [head_width,T,heads,B] views.
     const int64_t inner = qkv->ne[0] / 3, h = inner / heads;
     auto part = [&](int i) {
-        auto *v = ggml_view_4d(g, qkv, h, heads, steps, batch, h * qkv->nb[0], qkv->nb[1],
-                               steps * qkv->nb[1], i * inner * qkv->nb[0]);
+        auto *v = ggml_view_4d(g, qkv, h, heads, length, batch, h * qkv->nb[0], qkv->nb[1],
+                               length * qkv->nb[1], i * inner * qkv->nb[0]);
         return ggml_permute(g, v, 0, 2, 1, 3);
     };
     auto rotate = [&](tensor x) {
@@ -93,16 +94,21 @@ tensor graph::attention(tensor qkv, int heads, bool rope) {
             return x;
         // Swap adjacent channels. The exported sine table includes the alternating sign.
         auto *pairs = ggml_cont_2d(g, x, 2, ggml_nelements(x) / 2);
-        auto *swapped = ggml_reshape_4d(g, ggml_roll(g, pairs, 1, 0, 0, 0), h, steps, heads, batch);
-        auto *original = ggml_reshape_4d(g, pairs, h, steps, heads, batch);
-        return ggml_add(g, ggml_mul(g, original, w.at("encoder.rope_cos")),
-                        ggml_mul(g, swapped, w.at("encoder.rope_sin")));
+        auto *swapped =
+            ggml_reshape_4d(g, ggml_roll(g, pairs, 1, 0, 0, 0), h, length, heads, batch);
+        auto *original = ggml_reshape_4d(g, pairs, h, length, heads, batch);
+        auto table = [&](const char *suffix) {
+            auto *full = w.at(string(rope) + suffix);
+            return ggml_view_2d(g, full, h, length, full->nb[1], 0);
+        };
+        return ggml_add(g, ggml_mul(g, original, table(".rope_cos")),
+                        ggml_mul(g, swapped, table(".rope_sin")));
     };
     auto *scores = ggml_mul_mat(g, rotate(part(1)), rotate(part(0)));
     auto *prob = ggml_soft_max_ext(g, scores, mask, 1.0f / std::sqrt(float(h)), 0);
     auto *v = ggml_cont(g, ggml_transpose(g, part(2)));
     auto *mixed = ggml_mul_mat(g, v, prob);
-    return ggml_cont_2d(g, ggml_permute(g, mixed, 0, 2, 1, 3), inner, steps * batch);
+    return ggml_cont_2d(g, ggml_permute(g, mixed, 0, 2, 1, 3), inner, length * batch);
 }
 tensor graph::project(const string &prefix, tensor x, bool silu) {
     auto *h = linear(prefix + ".net.0", x);

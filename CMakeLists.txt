@@ -59,6 +59,13 @@ if(JEPA_TESTS)
             add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED encoders)
         endforeach()
+        add_test(NAME patches COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_worlds.py ${sample})
+        set_tests_properties(patches PROPERTIES FIXTURES_SETUP patches)
+        foreach(model ac-block ac-interleaved)
+            add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
+            set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
+        endforeach()
         if(JEPA_TOOLS)
             add_test(NAME cli COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:jepa-cli> ${sample})

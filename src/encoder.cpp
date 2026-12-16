@@ -7,7 +7,7 @@ using namespace jepa;
 std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t batch) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
-    const int64_t d = c.dim, n = count + c.cls;
+    const int64_t d = m.width, n = count + c.cls;
     auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, n, batch, c.depth);
     auto &f = *ptr;
     auto *g = f.g;
@@ -24,9 +24,19 @@ std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t b
     for (uint32_t i = 0; i < c.depth; ++i) {
         const auto b = "encoder.blocks." + std::to_string(i) + ".";
         auto *qkv = f.linear(b + "qkv", f.norm(b + "norm1", x, m.eps));
-        x = ggml_add(g, x, f.linear(b + "proj", f.attention(qkv, c.heads, m.rope)));
+        x = ggml_add(g, x,
+                     f.linear(b + "proj", f.attention(qkv, c.heads, m.rope ? "encoder" : nullptr)));
         auto *h = f.linear(b + "mlp.0", f.norm(b + "norm2", x, m.eps));
         x = ggml_add(g, x, f.linear(b + "mlp.3", ggml_gelu_erf(g, h)));
+    }
+    if (m.ac) {
+        if (c.cls) {
+            auto *patches = ggml_view_2d(g, x, d * count, batch, n * x->nb[1], x->nb[1]);
+            x = ggml_cont_2d(g, patches, d, count * batch);
+        }
+        x = f.norm("encoder.norm", x, m.eps);
+        f.finish(m.normalize ? ggml_norm(g, x, 1e-5f) : x);
+        return ptr;
     }
     if (c.cls) {
         x = ggml_cont(g, ggml_view_2d(g, x, d, batch, n * x->nb[1], 0));

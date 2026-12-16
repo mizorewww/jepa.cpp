@@ -23,7 +23,7 @@ struct graph {
     tensor argument(int64_t width, int64_t rows);
     tensor linear(const std::string &prefix, tensor x, bool bias = true);
     tensor norm(const std::string &prefix, tensor x, float eps);
-    tensor attention(tensor qkv, int heads, bool rope = false);
+    tensor attention(tensor qkv, int heads, const char *rope = nullptr);
     tensor project(const std::string &prefix, tensor x, bool silu);
     void finish(tensor result);
     void run(const float *data, float *result, const float *act = nullptr);

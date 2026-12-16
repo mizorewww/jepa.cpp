@@ -11,7 +11,8 @@ struct jepa_model {
     jepa_config cfg{};
     float eps;
     uint32_t frames = 1, tubelet = 1;
-    bool rope = false;
+    bool rope = false, ac = false, normalize = false;
+    uint32_t width = 0, patches = 1;
     bool silu = false;
     ggml_context_ptr storage;
     weights tensors;

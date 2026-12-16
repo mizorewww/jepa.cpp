@@ -42,9 +42,33 @@ struct schema {
         tensor(prefix + ".bias", n);
         return n;
     }
-    void norm(const string &prefix) {
-        tensor(prefix + ".weight", model.cfg.dim);
-        tensor(prefix + ".bias", model.cfg.dim);
+    void norm(const string &prefix, int64_t width = 0) {
+        tensor(prefix + ".weight", width ? width : model.width);
+        tensor(prefix + ".bias", width ? width : model.width);
+    }
+
+    void load_ac() {
+        const auto &c = model.cfg;
+        const int64_t d = model.width;
+        const auto normalize = number("jepa.normalize");
+        require(normalize <= 1, "invalid AC normalization");
+        model.normalize = normalize;
+        const auto p = linear("predictor.predictor_embed", d);
+        require(p % c.pred_heads == 0 && (p / c.pred_heads) % 2 == 0, "invalid AC head width");
+        linear("predictor.action_encoder", c.action_dim, p);
+        const int64_t length = (1LL + model.patches) * c.history;
+        tensor("predictor.rope_cos", p / c.pred_heads, length);
+        tensor("predictor.rope_sin", p / c.pred_heads, length);
+        for (uint32_t i = 0; i < c.pred_depth; ++i) {
+            const auto b = "predictor.blocks." + std::to_string(i) + ".";
+            norm(b + "norm1", p);
+            linear(b + "qkv", p, 3 * p);
+            linear(b + "proj", p, p);
+            norm(b + "norm2", p);
+            linear(b + "fc2", linear(b + "fc1", p), p);
+        }
+        norm("predictor.norm", p);
+        linear("predictor.proj", p, d);
     }
 
     void load() {
@@ -53,11 +77,15 @@ struct schema {
         auto &c = model.cfg;
         c.image_size = number("jepa.image_size");
         c.patch_size = number("jepa.patch_size");
-        const int64_t d = c.dim = number("jepa.dim");
+        const int64_t d = model.width = c.dim = number("jepa.dim");
         c.depth = number("jepa.depth");
         c.heads = number("jepa.heads");
         c.cls = number("jepa.cls");
         c.action_dim = number("jepa.action_dim");
+        if (gguf_find_key(file, "jepa.predictor") >= 0) {
+            require(c.action_dim && text("jepa.predictor") == "ac", "unknown predictor");
+            model.ac = true;
+        }
         model.eps = gguf_get_val_f32(file, key("jepa.norm_eps", GGUF_TYPE_FLOAT32));
         require(c.cls <= 1 && c.image_size && c.image_size <= 16384 && c.patch_size &&
                     c.image_size % c.patch_size == 0 && d && c.heads && d % c.heads == 0 &&
@@ -68,8 +96,9 @@ struct schema {
             model.frames = number("jepa.frames");
             model.tubelet = number("jepa.tubelet");
             const auto position = text("jepa.position");
-            require(!c.cls && !c.action_dim && model.frames && model.frames <= 65536 &&
-                        model.tubelet && model.frames % model.tubelet == 0 &&
+            require(!c.cls && (!c.action_dim || (model.ac && model.frames == 1)) && model.frames &&
+                        model.frames <= 65536 && model.tubelet &&
+                        model.frames % model.tubelet == 0 &&
                         (position == "absolute" || position == "rope"),
                     "invalid video configuration");
             model.rope = position == "rope";
@@ -99,8 +128,15 @@ struct schema {
         c.history = number("jepa.history");
         c.pred_depth = number("jepa.pred_depth");
         c.pred_heads = number("jepa.pred_heads");
-        require(c.cls && c.history && c.pred_depth && c.pred_depth <= 256 && c.pred_heads,
+        require((c.cls || model.ac) && c.history && c.history <= 65536 && c.pred_depth &&
+                    c.pred_depth <= 256 && c.pred_heads,
                 "invalid predictor dimensions");
+        if (model.ac) {
+            require(side * side * d <= UINT32_MAX, "patch state too large");
+            model.patches = side * side;
+            c.dim = model.patches * d;
+            return load_ac();
+        }
         const auto act = text("jepa.activation");
         require(act == "gelu" || act == "silu", "unsupported activation");
         model.silu = act == "silu";
@@ -142,6 +178,12 @@ int jepa_model_load(const char *path, jepa_model **out) {
                 "unexpected model tensors");
         *out = m.release();
     });
+}
+uint32_t jepa_model_tokens(const jepa_model *m) {
+    return m ? m->patches : 0;
+}
+int jepa_model_cost(const jepa_model *m) {
+    return m && m->ac ? JEPA_COST_MEAN_L1 : JEPA_COST_SQUARED_L2;
 }
 uint32_t jepa_model_frames(const jepa_model *m) {
     return m ? m->frames : 0;
