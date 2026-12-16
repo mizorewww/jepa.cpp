@@ -36,6 +36,16 @@ AVX-512F and FMA at runtime before selecting the packed FP32 kernels. This works
 `-DGGML_NATIVE=OFF`. Use `-DJEPA_AVX512=OFF` to exclude these kernels entirely.
 A native ggml build can still depend on instructions missing from a different host.
 
+## Compatibility in 1.x
+
+The stable interface consists of the C declarations in `jepa.h` and `jepa-plan.h`.
+Version 1 preserves struct field order and sizes, function signatures, enum values,
+buffer shapes and ownership. New queries can be added without changing existing
+structs. Existing GGUF schema 1 models retain their metadata and tensor conventions.
+Incompatible ABI or schema changes require a new version of the corresponding
+contract. The internal C++ implementation and the language wrappers may evolve
+independently. Model weights and data preprocessing remain application-specific.
+
 ## Use from a CMake project
 
 The installed shared package exposes the `jepa::jepa` target. A C application can use the
