@@ -8,7 +8,7 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
-def dense_flops(reader, samples: int, steps: int, *, gpu=False) -> int:
+def dense_flops(reader, samples: int, steps: int, *, metal=False) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
@@ -16,7 +16,7 @@ def dense_flops(reader, samples: int, steps: int, *, gpu=False) -> int:
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
-    reuse = gpu and 1 < steps <= 16 and steps * (final + 1) <= 128
+    reuse = metal and 1 < steps <= 16 and steps * (final + 1) <= 128
     work = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
@@ -49,14 +49,14 @@ def main():
     parser.add_argument("samples", type=int)
     parser.add_argument("horizon", type=int)
     parser.add_argument(
-        "--gpu", action="store_true", help="Account for device-resident action reuse"
+        "--metal", action="store_true", help="Account for device-resident action reuse"
     )
     parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
     parser.add_argument("--median-ms", type=float, required=True)
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
-    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon, gpu=args.gpu)
+    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon, metal=args.metal)
     lower_ms = work / (args.peak_gflops * 1e6)
     ratio = args.median_ms / lower_ms
     with args.model.open("rb") as f:

@@ -59,11 +59,11 @@ F = S × K × (2 × H × W + 2 × P + 4 × H² × I)
 L_compute_ms = F / (peak_GFLOP_per_second × 10⁶)
 ```
 
-For full-history CLS scoring on a GPU, horizons 2 through 16 with at most 128 total
+For full-history CLS scoring on Metal, horizons 2 through 16 with at most 128 total
 predictor blocks use one graph submission. Each action is embedded and projected into
 the adaptive modulation coefficients once. For A matrix elements in these projections,
-subtract `2 × S × (H × K − (H + K − 1)) × A` from F. Pass `--gpu` to apply this rule.
-The CPU, short histories, larger graphs and full trajectory calls retain sliding-window
+subtract `2 × S × (H × K − (H + K − 1)) × A` from F. Pass `--metal` to apply this rule.
+Other devices, short histories, larger graphs and full trajectory calls retain sliding-window
 execution. Mixing FP16, TF32 or packed products requires separate throughput ceilings.
 
 The bound omits normalization, activation and memory costs, so the achievable latency can be

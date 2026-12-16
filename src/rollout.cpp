@@ -186,9 +186,11 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
     const auto &c = ctx.model.cfg;
     const size_t d = c.dim, a = c.action_dim, window = c.history;
     // Score short full-history plans in one submission, with no intermediate host readback.
-    const bool resident = costs && h == window && k > 1 && k <= 16 && !ctx.model.ac &&
-                          !ctx.model.token && k * c.pred_depth <= 128 &&
-                          !ggml_backend_is_cpu(ctx.backend.get());
+    const bool resident =
+        costs && h == window && k > 1 && k <= 16 && !ctx.model.ac && !ctx.model.token &&
+        k * c.pred_depth <= 128 &&
+        std::strncmp(ggml_backend_dev_name(ggml_backend_get_device(ctx.backend.get())), "MTL", 3) ==
+            0;
     const size_t horizon = resident ? k : 1;
     const auto capacity = product(batch, window);
     std::vector<float> z(product(capacity, d)), u(product(product(batch, window + horizon - 1), a)),
