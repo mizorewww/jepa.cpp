@@ -36,7 +36,6 @@ from convert_to_gguf import convert_bundle  # noqa: E402
 SEED = 2026
 IMAGE_SIZE = 16
 PATCH_SIZE = 4
-EMBED_DIM = 32
 ENC_DEPTH = 2
 ENC_HEADS = 4
 HISTORY_SIZE = 3
@@ -55,14 +54,14 @@ def _write_f32_bin(path: Path, tensor: torch.Tensor) -> None:
     arr.tofile(path)
 
 
-def _build_nontrivial_lewm() -> tuple[JEPAWorldModel, dict[str, object]]:
+def _build_nontrivial_lewm(width: int) -> tuple[JEPAWorldModel, dict[str, object]]:
     """Build a tiny deterministic LeWM world model with nontrivial norms, BN stats, and AdaLN gates."""
     torch.manual_seed(SEED)
     encoder = ViTEncoder(
         img_size=IMAGE_SIZE,
         patch_size=PATCH_SIZE,
         in_chans=3,
-        embed_dim=EMBED_DIM,
+        embed_dim=width,
         depth=ENC_DEPTH,
         heads=ENC_HEADS,
         dropout=0.0,
@@ -71,7 +70,7 @@ def _build_nontrivial_lewm() -> tuple[JEPAWorldModel, dict[str, object]]:
     model = JEPAWorldModel(
         encoder=encoder,
         action_dim=ACTION_DIM,
-        embed_dim=EMBED_DIM,
+        embed_dim=width,
         history_size=HISTORY_SIZE,
         representation="cls",
         head_mode="direct",
@@ -114,7 +113,7 @@ def _build_nontrivial_lewm() -> tuple[JEPAWorldModel, dict[str, object]]:
         "encoder": "vit",
         "img_size": IMAGE_SIZE,
         "patch_size": PATCH_SIZE,
-        "embed_dim": EMBED_DIM,
+        "embed_dim": width,
         "enc_depth": ENC_DEPTH,
         "enc_heads": ENC_HEADS,
         "history_size": HISTORY_SIZE,
@@ -127,13 +126,13 @@ def _build_nontrivial_lewm() -> tuple[JEPAWorldModel, dict[str, object]]:
     return model, wm_args
 
 
-def generate_fixture(out_dir: Path) -> None:
+def generate_fixture(out_dir: Path, width: int = 32) -> None:
     """Save a synthetic LeWM bundle, convert it to GGUF, and write PyTorch parity binaries."""
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle_dir = out_dir / "bundle"
     gguf_path = out_dir / "model.gguf"
 
-    model, wm_args = _build_nontrivial_lewm()
+    model, wm_args = _build_nontrivial_lewm(width)
     save_pretrained(model, bundle_dir, wm_args, kind="world_model")
     convert_bundle(bundle_dir, gguf_path, quant_type="f32")
 
@@ -176,8 +175,8 @@ def generate_fixture(out_dir: Path) -> None:
         )
         score_span = float((scores.max() - scores.min()).item())
 
-    assert states.shape == (NUM_FRAMES, EMBED_DIM)
-    assert trajectory.shape == (HISTORY_SIZE + HORIZON, EMBED_DIM)
+    assert states.shape == (NUM_FRAMES, width)
+    assert trajectory.shape == (HISTORY_SIZE + HORIZON, width)
     assert torch.equal(trajectory[:HISTORY_SIZE], states[:HISTORY_SIZE])
     assert scores.shape == (NUM_CANDIDATES,)
     if action_delta <= 1e-2:
@@ -202,12 +201,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "out_dir", type=Path, metavar="OUT_DIR", help="Output directory for fixture files."
     )
+    parser.add_argument("--width", type=int, choices=(32, 64), default=32)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    generate_fixture(args.out_dir)
+    generate_fixture(args.out_dir, args.width)
     return 0
 
 

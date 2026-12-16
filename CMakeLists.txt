@@ -83,6 +83,11 @@ if(JEPA_TESTS)
         add_test(NAME reference COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference.py ${sample})
         set_tests_properties(reference PROPERTIES FIXTURES_SETUP reference)
+        add_test(NAME reference64 COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference.py ${sample}/lewm64 --width 64)
+        set_tests_properties(reference64 PROPERTIES FIXTURES_SETUP reference64)
+        add_test(NAME lewm64 COMMAND jepa-parity ${sample}/lewm64)
+        set_tests_properties(lewm64 PROPERTIES FIXTURES_REQUIRED reference64)
         add_test(NAME work_count COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/bound.py ${sample}/model.gguf)
         set_tests_properties(work_count PROPERTIES FIXTURES_REQUIRED reference)
