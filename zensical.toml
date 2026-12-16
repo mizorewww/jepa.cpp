@@ -5,5 +5,6 @@ repo_url = "https://github.com/mizorewww/jepa.cpp"
 repo_name = "mizorewww/jepa.cpp"
 nav = [
     {"Inference" = "index.md"},
+    {"Command line" = "cli.md"},
     {"Performance" = "performance.md"},
 ]
