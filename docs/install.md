@@ -1,0 +1,72 @@
+# Build and install
+
+Use a C++17 compiler and CMake 3.24 or newer. The first configure downloads the pinned
+ggml source archive and checks its SHA-256. For offline builds, pass
+`-DFETCHCONTENT_SOURCE_DIR_GGML=/path/to/ggml` with the revision from
+[CMakeLists.txt](https://github.com/mizorewww/jepa.cpp/blob/main/CMakeLists.txt).
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix "$PWD/build/installed"
+```
+
+The default shared library installs with the C headers and three command-line programs.
+For checked model examples, follow the [README](https://github.com/mizorewww/jepa.cpp#try-it-with-a-small-model)
+to enable the optional PyTorch fixture suite.
+
+## Backends
+
+Choose CMake flags when configuring the build. Use a separate build directory per toolchain.
+Select a device at context creation or set `JEPA_DEVICE` for `jepa-cli`. Device numbers
+depend on the machine. A device missing from the build or the host causes an error.
+
+| Target | CMake option | Example device |
+| --- | --- | --- |
+| Host CPU | Enabled by default | `CPU` |
+| Apple Silicon Metal | `-DGGML_METAL=ON` | `MTL0` |
+| NVIDIA CUDA | `-DGGML_CUDA=ON` | `CUDA0` |
+| AMD ROCm | `-DGGML_HIP=ON` | `ROCm0` |
+| Vulkan | `-DGGML_VULKAN=ON` | `Vulkan0` |
+
+GPU builds require the corresponding compiler toolchain and drivers. See the [precision
+checks](results.md) before comparing backends. On x86, use a native build on the target
+host for AVX-512 acceleration when available. A native binary can depend on instructions
+missing from a different host.
+
+## Use from a CMake project
+
+The installed shared package exposes the `jepa::jepa` target. A C application can use the
+[example consumer](https://github.com/mizorewww/jepa.cpp/tree/main/tests/consumer).
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES C)
+find_package(jepa CONFIG REQUIRED)
+add_executable(my_app main.c)
+target_link_libraries(my_app PRIVATE jepa::jepa)
+```
+
+Configure it with `-DCMAKE_PREFIX_PATH=/absolute/path/to/installed`. Use the public
+`jepa.h` and `jepa-plan.h` headers. Check `jepa_abi_version() == JEPA_ABI_VERSION`
+before passing structures by value. For source embedding, use `add_subdirectory` and
+link the same target. Tools and tests default to off in a parent build.
+
+## Package and verify
+
+To prepare an archive for another machine, start a clean shared build with
+`-DGGML_NATIVE=OFF`. On x86_64 this still uses the pinned ggml defaults, including
+AVX2, FMA, F16C and BMI2. Check the target CPU and shared system dependencies.
+From the build directory, run the following commands.
+
+```sh
+cpack
+cd packages
+shasum -a 256 -c *.tar.gz.sha256
+tar xzf *.tar.gz
+```
+
+Keep the extracted directory tree intact so binaries can find their libraries. Archives
+contain the inference tools, headers, shared libraries, CMake files and ggml license.
+Supply the model separately. CI builds are development snapshots tied to a Git revision.
