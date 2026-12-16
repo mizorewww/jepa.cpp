@@ -6,5 +6,6 @@ repo_name = "mizorewww/jepa.cpp"
 nav = [
     {"Inference" = "index.md"},
     {"Command line" = "cli.md"},
+    {"Bindings" = "bindings.md"},
     {"Performance" = "performance.md"},
 ]
