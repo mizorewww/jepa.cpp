@@ -23,6 +23,12 @@ target_compile_features(jepa PRIVATE cxx_std_17)
 add_library(jepa::jepa ALIAS jepa)
 target_include_directories(jepa PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(jepa PRIVATE ggml)
+# Match ggml's opt-in host ISA for our vectorized activation kernel.
+if(GGML_NATIVE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
+        AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+    set_source_files_properties(src/graph.cpp tests/gelu.cpp PROPERTIES
+        COMPILE_OPTIONS "-march=native")
+endif()
 if(TARGET ggml-blas)
     target_link_libraries(jepa PRIVATE ggml-blas)
     target_compile_definitions(jepa PRIVATE JEPA_BLAS)
@@ -42,6 +48,10 @@ endif()
 
 if(JEPA_TESTS)
     enable_testing()
+    add_executable(test-gelu tests/gelu.cpp)
+    target_compile_features(test-gelu PRIVATE cxx_std_17)
+    add_test(NAME gelu COMMAND test-gelu)
+
     add_executable(test-plan tests/test-plan.cpp src/plan.cpp)
     target_include_directories(test-plan PRIVATE include)
     target_compile_features(test-plan PRIVATE cxx_std_17)

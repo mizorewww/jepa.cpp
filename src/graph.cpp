@@ -1,4 +1,5 @@
 #include "graph.h"
+#include "gelu.h"
 #include <cmath>
 #include <ggml-cpu.h>
 #ifdef JEPA_BLAS
@@ -113,9 +114,22 @@ tensor graph::attention(tensor qkv, int heads, const char *rope, int64_t groups,
     auto *mixed = ggml_mul_mat(g, v, prob);
     return ggml_cont_2d(g, ggml_permute(g, mixed, 0, 2, 1, 3), inner, length * groups);
 }
+tensor graph::gelu(tensor x) {
+    if (!ggml_backend_is_cpu(backend) || ggml_nelements(x) < 8192 || !ggml_is_contiguous(x))
+        return ggml_gelu_erf(g, x);
+    auto run = [](tensor dst, const ggml_tensor *src, int ith, int nth, void *) {
+        const size_t n = ggml_nelements(src);
+        const size_t chunk = (n + nth - 1) / nth;
+        const size_t start = ith * chunk;
+        if (start < n)
+            gelu_rows(static_cast<const float *>(src->data) + start,
+                      static_cast<float *>(dst->data) + start, std::min(chunk, n - start));
+    };
+    return ggml_map_custom1(g, x, run, GGML_N_TASKS_MAX, nullptr);
+}
 tensor graph::project(const string &prefix, tensor x, bool silu) {
     auto *h = linear(prefix + ".net.0", x);
-    return linear(prefix + ".net.3", silu ? ggml_silu(g, h) : ggml_gelu_erf(g, h));
+    return linear(prefix + ".net.3", silu ? ggml_silu(g, h) : gelu(h));
 }
 void graph::finish(tensor result) {
     output = result;

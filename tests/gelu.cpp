@@ -1,0 +1,21 @@
+#include "../src/gelu.h"
+#include <cstdio>
+#include <limits>
+#include <vector>
+int main() {
+    std::vector<float> x(2000001), y(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (int(i) - 1000000) * 1e-5f;
+    jepa::gelu_rows(x.data(), y.data(), x.size());
+    double worst = 0;
+    for (size_t i = 0; i < x.size(); ++i) {
+        double ref = 0.5 * x[i] * std::erfc(-x[i] / std::sqrt(2.));
+        if (!std::isfinite(y[i]))
+            return 1;
+        worst = std::max(worst, std::abs(y[i] - ref));
+    }
+    std::printf("max_abs=%.9g\n", worst);
+    x[0] = std::numeric_limits<float>::quiet_NaN();
+    jepa::gelu_rows(x.data(), y.data(), 1);
+    return !std::isnan(y[0]) || worst > 1.e-6;
+}

@@ -25,6 +25,7 @@ struct graph {
     tensor norm(const std::string &prefix, tensor x, float eps);
     tensor attention(tensor qkv, int heads, const char *rope = nullptr, int64_t groups = 0,
                      bool causal = true);
+    tensor gelu(tensor x);
     tensor project(const std::string &prefix, tensor x, bool silu);
     void finish(tensor result);
     void run(const float *data, float *result, const float *act = nullptr);

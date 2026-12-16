@@ -35,7 +35,7 @@ void build_ac(graph &f, const jepa_model &m) {
         auto *qkv = f.linear(b + "qkv", f.norm(b + "norm1", x, 1e-6f));
         x = ggml_add(g, x, f.linear(b + "proj", f.attention(qkv, c.pred_heads, "predictor")));
         auto *h = f.linear(b + "fc1", f.norm(b + "norm2", x, 1e-6f));
-        x = ggml_add(g, x, f.linear(b + "fc2", ggml_gelu_erf(g, h)));
+        x = ggml_add(g, x, f.linear(b + "fc2", f.gelu(h)));
     }
     // Skip the action token of the last frame and retain all spatial tokens.
     x = ggml_view_2d(g, x, p * n, f.batch, length * x->nb[1], (length - n) * x->nb[1]);
@@ -114,7 +114,7 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
         auto *a = f.linear(b + "to_out.0", mixed);
         x = ggml_add(g, x, ggml_mul(g, a, ggml_cont(g, part(2))));
         auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f));
-        h = f.linear(b + "mlp.4", ggml_gelu_erf(g, h));
+        h = f.linear(b + "mlp.4", f.gelu(h));
         x = ggml_add(g, x, ggml_mul(g, h, ggml_cont(g, part(5))));
     }
     x = f.norm("predictor.norm", x, 1e-5f);

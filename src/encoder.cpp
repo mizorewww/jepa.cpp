@@ -27,7 +27,7 @@ std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t b
         x = ggml_add(g, x,
                      f.linear(b + "proj", f.attention(qkv, c.heads, m.rope ? "encoder" : nullptr)));
         auto *h = f.linear(b + "mlp.0", f.norm(b + "norm2", x, m.eps));
-        x = ggml_add(g, x, f.linear(b + "mlp.3", ggml_gelu_erf(g, h)));
+        x = ggml_add(g, x, f.linear(b + "mlp.3", f.gelu(h)));
     }
     if (m.ac || m.token) {
         if (c.cls) {
