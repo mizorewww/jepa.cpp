@@ -15,6 +15,7 @@ def dense_flops(reader, samples: int, steps: int) -> int:
     if any(name in reader.fields for name in ("jepa.predictor", "jepa.residual")):
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
+    final = int(reader.fields["jepa.pred_depth"].contents()) - 1
     work = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
@@ -23,7 +24,12 @@ def dense_flops(reader, samples: int, steps: int) -> int:
             continue
         if tensor.tensor_type != GGMLQuantizationType.F32:
             raise ValueError("Use FP32 weights for this bound")
-        rows = 1 if tensor.name.startswith("pred_head.") else history
+        last_frame = (
+            "pred_head.",
+            f"predictor.layers.{final}.to_out.",
+            f"predictor.layers.{final}.mlp.",
+        )
+        rows = 1 if tensor.name.startswith(last_frame) else history
         work += 2 * rows * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3

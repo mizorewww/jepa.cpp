@@ -47,11 +47,12 @@ deterministic normalized inputs. It reports load time, first call, median and p9
 The score includes the host-to-device transfers and cost reduction. It excludes image encoding,
 candidate generation and the outer planning loop.
 
-Let W be the number of action encoder and predictor matrix elements, P the prediction head matrix
-elements and I the sum of attention inner widths across layers. The current dense implementation
-evaluates the action encoder and predictor for each of H positions. The prediction head runs only
-on the last position. Attention evaluates two dense matrix products per layer. Counting a fused
-multiply-add as two FLOPs, this gives
+Let W count matrix elements evaluated on every frame. This includes the action encoder,
+adaptive modulation, all QKV projections and all attention output and MLP projections except
+in the final block. Let P count matrix elements in that last block's output projection,
+its two MLP projections and the prediction head. Those projections process only the newest
+frame. I is the sum of attention inner widths across layers. The two attention products still
+run at all H positions. With two FLOPs per multiply-add the work is
 
 ```text
 F = S × K × (2 × H × W + 2 × P + 4 × H² × I)

@@ -74,17 +74,26 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     } else {
         x = ggml_add(g, x, pos);
     }
+    auto last = [&](tensor v, int64_t width) {
+        const auto frame = n * width * sizeof(float);
+        auto *view = ggml_view_2d(g, v, width * n, batch, t * frame, (t - 1) * frame);
+        return ggml_cont_2d(g, view, width, n * batch);
+    };
     for (uint32_t i = 0; i < c.pred_depth; ++i) {
         const auto b = "predictor.layers." + std::to_string(i) + ".";
         auto *ada = f.linear(b + "ada.1", cond);
         // Each branch has independent shift, scale and residual gate.
-        auto part = [&](int n) {
-            auto *v = ggml_view_2d(g, ada, d, rows, ada->nb[1], n * d * sizeof(float));
+        bool final_frame = false;
+        auto part = [&](int index) {
+            const auto frames = final_frame ? batch : rows;
+            const auto stride = final_frame ? t : 1;
+            const auto offset = (stride - 1) * ada->nb[1] + index * d * sizeof(float);
+            auto *v = ggml_view_2d(g, ada, d, frames, stride * ada->nb[1], offset);
             if (m.patches == 1)
                 return v;
-            auto *frame = ggml_reshape_3d(g, ggml_cont(g, v), d, 1, rows);
-            return ggml_reshape_2d(g, ggml_repeat_4d(g, frame, d, m.patches, rows, 1), d,
-                                   rows * m.patches);
+            auto *frame = ggml_reshape_3d(g, ggml_cont(g, v), d, 1, frames);
+            return ggml_reshape_2d(g, ggml_repeat_4d(g, frame, d, m.patches, frames, 1), d,
+                                   frames * m.patches);
         };
         auto modulate = [&](int n) {
             auto *scale = ggml_scale_bias(g, ggml_cont(g, part(n + 1)), 1, 1);
@@ -104,20 +113,21 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
         auto *mixed = f.attention(qkv, c.pred_heads, nullptr, groups, !spatial);
         if (temporal)
             mixed = transpose_grid(mixed, t, n);
+        // No cross-frame operation follows the last attention. Project and run the
+        // final feed-forward layer only for the frame consumed by the rollout.
+        if (i + 1 == c.pred_depth) {
+            final_frame = true;
+            x = last(x, d);
+            mixed = last(mixed, mixed->ne[0]);
+        }
         auto *a = f.linear(b + "to_out.0", mixed);
         x = ggml_add(g, x, ggml_mul(g, a, ggml_cont(g, part(2))));
         auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f));
         h = f.linear(b + "mlp.4", ggml_gelu_erf(g, h));
         x = ggml_add(g, x, ggml_mul(g, h, ggml_cont(g, part(5))));
     }
-    // Only the final token in each window contributes to the next state.
-    auto last = [&](tensor v) {
-        auto *view = ggml_view_2d(g, v, d * n, batch, t * n * d * sizeof(float),
-                                  (t - 1) * n * d * sizeof(float));
-        return ggml_cont_2d(g, view, d, n * batch);
-    };
-    x = f.norm("predictor.norm", last(x), 1e-5f);
-    f.finish(m.residual ? ggml_add(g, last(f.input), f.linear("pred_head", x))
+    x = f.norm("predictor.norm", x, 1e-5f);
+    f.finish(m.residual ? ggml_add(g, last(f.input, d), f.linear("pred_head", x))
                         : f.project("pred_head", x, m.silu));
     set_causal_mask(f, m.factorized ? 1 : n);
     return ptr;
