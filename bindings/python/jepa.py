@@ -147,6 +147,12 @@ def _platform_lib_names() -> tuple[str, ...]:
 
 
 def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
+    lib.jepa_abi_version.argtypes = []
+    lib.jepa_abi_version.restype = ctypes.c_uint32
+    abi = lib.jepa_abi_version()
+    if abi != 1:
+        raise RuntimeError(f"expected libjepa ABI 1, found {abi}")
+
     lib.jepa_error.argtypes = []
     lib.jepa_error.restype = ctypes.c_char_p
 

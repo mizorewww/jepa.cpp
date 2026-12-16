@@ -16,6 +16,10 @@ public final class Model: @unchecked Sendable {
 
     /// Load a JEPA model from a GGUF file on disk.
     public init(path: String) throws {
+        let abi = jepa_abi_version()
+        guard abi == JEPA_ABI_VERSION else {
+            throw JepaError.runtime(code: -1, message: "expected libjepa ABI \(JEPA_ABI_VERSION), found \(abi)")
+        }
         guard !path.utf8.contains(0) else {
             throw JepaError.invalidArgument("model path contains interior NUL byte")
         }

@@ -85,6 +85,7 @@ mod ffi {
     }
 
     extern "C" {
+        pub fn jepa_abi_version() -> u32;
         pub fn jepa_error() -> *const c_char;
         pub fn jepa_model_load(path: *const c_char, out: *mut *mut jepa_model) -> c_int;
         pub fn jepa_model_free(model: *mut jepa_model);
@@ -334,6 +335,10 @@ impl fmt::Debug for Model {
 impl Model {
     /// Load a JEPA model from a GGUF file on disk.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let abi = unsafe { ffi::jepa_abi_version() };
+        if abi != 1 {
+            return Err(Error::invalid(format!("expected libjepa ABI 1, found {abi}")));
+        }
         let c_path = path_to_cstring(path.as_ref())?;
         let mut raw: *mut ffi::jepa_model = ptr::null_mut();
         let rc = unsafe { ffi::jepa_model_load(c_path.as_ptr(), &mut raw) };
