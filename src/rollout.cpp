@@ -45,6 +45,23 @@ void build_ac(graph &f, const jepa_model &m) {
     set_causal_mask(f, n + 1);
 }
 
+// Read the shift, scale and gate directly from the strided AdaLN views.
+// Both paths use the same worker partition, with no intermediate copies.
+template <bool residual>
+void affine(tensor out, const ggml_tensor *x, const ggml_tensor *scale, const ggml_tensor *offset,
+            int id, int nth, void *) {
+    auto row = [](const ggml_tensor *t, int64_t i) {
+        return static_cast<const float *>(t->data) + i * (t->nb[1] / sizeof(float));
+    };
+    const int64_t d = out->ne[0], count = out->ne[1];
+    for (int64_t i = id * count / nth; i < (id + 1) * count / nth; ++i) {
+        const auto *a = row(x, i), *b = row(scale, i), *c = row(offset, i);
+        auto *dst = static_cast<float *>(out->data) + i * d;
+        for (int64_t j = 0; j < d; ++j)
+            dst[j] = a[j] * (residual ? b[j] : b[j] + 1.f) + c[j];
+    }
+}
+
 tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<tensor> &modulation,
                int64_t step) {
     const auto &c = m.cfg;
@@ -86,7 +103,17 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
             return ggml_reshape_2d(g, ggml_repeat_4d(g, frame, d, m.patches, frames, 1), d,
                                    frames * m.patches);
         };
+        const bool fuse = ggml_backend_is_cpu(f.backend) && m.patches == 1;
+        auto residual = [&](tensor branch, int gate) {
+            if (fuse)
+                return ggml_map_custom3(g, branch, part(gate), x, affine<true>, GGML_N_TASKS_MAX,
+                                        nullptr);
+            return ggml_add(g, x, ggml_mul(g, branch, ggml_cont(g, part(gate))));
+        };
         auto modulate = [&](int n) {
+            if (fuse)
+                return ggml_map_custom3(g, ggml_norm(g, x, 1e-6f), part(n + 1), part(n),
+                                        affine<false>, GGML_N_TASKS_MAX, nullptr);
             auto *scale = ggml_scale_bias(g, ggml_cont(g, part(n + 1)), 1, 1);
             auto *h = ggml_mul(g, ggml_norm(g, x, 1e-6f), scale);
             return ggml_add(g, h, ggml_cont(g, part(n)));
@@ -112,10 +139,10 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
             mixed = last(mixed, mixed->ne[0]);
         }
         auto *a = f.linear(b + "to_out.0", mixed);
-        x = ggml_add(g, x, ggml_mul(g, a, ggml_cont(g, part(2))));
+        x = residual(a, 2);
         auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f));
         h = f.linear(b + "mlp.4", f.gelu(h));
-        x = ggml_add(g, x, ggml_mul(g, h, ggml_cont(g, part(5))));
+        x = residual(h, 5);
     }
     x = f.norm("predictor.norm", x, 1e-5f);
     return m.residual ? ggml_add(g, last(input, d), f.linear("pred_head", x))
