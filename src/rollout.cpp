@@ -48,29 +48,43 @@ void build_ac(graph &f, const jepa_model &m) {
 std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t batch) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
-    const int64_t d = c.dim, rows = t * batch;
+    const int64_t d = m.width, rows = t * batch, n = m.patches;
     auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, t, batch, c.pred_depth);
     auto &f = *ptr;
     auto *g = f.g;
-    f.input = f.argument(d, rows);
+    f.input = f.argument(c.dim, rows);
     f.actions = f.argument(c.action_dim, rows);
     if (m.ac) {
         build_ac(f, m);
         return ptr;
     }
-    f.mask = f.argument(t, t);
+    const auto length = m.factorized ? t : t * n;
+    product(product(length, length), product(batch, c.pred_heads));
+    f.mask = f.argument(length, length);
     // The activation allocator may overwrite inputs after their last use. Preserve this constant.
     ggml_set_output(f.mask);
     auto *act = f.linear("action_encoder.net.0", f.actions);
     auto *cond = ggml_silu(g, f.linear("action_encoder.net.2", ggml_silu(g, act)));
     auto *pos = ggml_view_2d(g, f.w.at("predictor.frame_pos"), d, t, d * sizeof(float), 0);
-    auto *x = ggml_add(g, f.input, pos);
+    auto *x = f.input;
+    if (m.token) {
+        x = ggml_reshape_3d(g, x, d, n, rows);
+        x = ggml_add(g, x, ggml_reshape_3d(g, pos, d, 1, t));
+        x = ggml_reshape_2d(g, ggml_add(g, x, f.w.at("predictor.token_pos")), d, n * rows);
+    } else {
+        x = ggml_add(g, x, pos);
+    }
     for (uint32_t i = 0; i < c.pred_depth; ++i) {
         const auto b = "predictor.layers." + std::to_string(i) + ".";
         auto *ada = f.linear(b + "ada.1", cond);
         // Each branch has independent shift, scale and residual gate.
         auto part = [&](int n) {
-            return ggml_view_2d(g, ada, d, rows, ada->nb[1], n * d * sizeof(float));
+            auto *v = ggml_view_2d(g, ada, d, rows, ada->nb[1], n * d * sizeof(float));
+            if (m.patches == 1)
+                return v;
+            auto *frame = ggml_reshape_3d(g, ggml_cont(g, v), d, 1, rows);
+            return ggml_reshape_2d(g, ggml_repeat_4d(g, frame, d, m.patches, rows, 1), d,
+                                   rows * m.patches);
         };
         auto modulate = [&](int n) {
             auto *scale = ggml_scale_bias(g, ggml_cont(g, part(n + 1)), 1, 1);
@@ -78,16 +92,34 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
             return ggml_add(g, h, ggml_cont(g, part(n)));
         };
         auto *qkv = f.linear(b + "to_qkv", f.norm(b + "attn_norm", modulate(0), 1e-5f), false);
-        auto *a = f.linear(b + "to_out.0", f.attention(qkv, c.pred_heads));
+        auto transpose_grid = [&](tensor v, int64_t slots, int64_t times) {
+            auto *u = ggml_reshape_4d(g, v, v->ne[0], slots, times, batch);
+            return ggml_cont_2d(g, ggml_permute(g, u, 0, 2, 1, 3), v->ne[0], rows * n);
+        };
+        const bool temporal = m.factorized && i % 2;
+        const bool spatial = m.factorized && !temporal;
+        if (temporal)
+            qkv = transpose_grid(qkv, n, t);
+        const auto groups = spatial ? rows : temporal ? batch * n : batch;
+        auto *mixed = f.attention(qkv, c.pred_heads, nullptr, groups, !spatial);
+        if (temporal)
+            mixed = transpose_grid(mixed, t, n);
+        auto *a = f.linear(b + "to_out.0", mixed);
         x = ggml_add(g, x, ggml_mul(g, a, ggml_cont(g, part(2))));
         auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f));
         h = f.linear(b + "mlp.4", ggml_gelu_erf(g, h));
         x = ggml_add(g, x, ggml_mul(g, h, ggml_cont(g, part(5))));
     }
     // Only the final token in each window contributes to the next state.
-    x = ggml_cont(g, ggml_view_2d(g, x, d, batch, t * x->nb[1], (t - 1) * x->nb[1]));
-    f.finish(f.project("pred_head", f.norm("predictor.norm", x, 1e-5f), m.silu));
-    set_causal_mask(f, 1);
+    auto last = [&](tensor v) {
+        auto *view = ggml_view_2d(g, v, d * n, batch, t * n * d * sizeof(float),
+                                  (t - 1) * n * d * sizeof(float));
+        return ggml_cont_2d(g, view, d, n * batch);
+    };
+    x = f.norm("predictor.norm", last(x), 1e-5f);
+    f.finish(m.residual ? ggml_add(g, last(f.input), f.linear("pred_head", x))
+                        : f.project("pred_head", x, m.silu));
+    set_causal_mask(f, m.factorized ? 1 : n);
     return ptr;
 }
 

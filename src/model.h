@@ -12,7 +12,8 @@ struct jepa_model {
     float eps;
     uint32_t frames = 1, tubelet = 1;
     bool rope = false, ac = false, normalize = false;
-    uint32_t width = 0, patches = 1;
+    uint32_t width = 0, patches = 1, pool = 1;
+    bool token = false, factorized = false, residual = false, identity = false;
     bool silu = false;
     ggml_context_ptr storage;
     weights tensors;

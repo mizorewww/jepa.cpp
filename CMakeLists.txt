@@ -62,7 +62,7 @@ if(JEPA_TESTS)
         add_test(NAME patches COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/patch_worlds.py ${sample})
         set_tests_properties(patches PROPERTIES FIXTURES_SETUP patches)
-        foreach(model ac-block ac-interleaved)
+        foreach(model ac-block ac-interleaved token factorized)
             add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
         endforeach()

@@ -29,12 +29,21 @@ std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t b
         auto *h = f.linear(b + "mlp.0", f.norm(b + "norm2", x, m.eps));
         x = ggml_add(g, x, f.linear(b + "mlp.3", ggml_gelu_erf(g, h)));
     }
-    if (m.ac) {
+    if (m.ac || m.token) {
         if (c.cls) {
             auto *patches = ggml_view_2d(g, x, d * count, batch, n * x->nb[1], x->nb[1]);
             x = ggml_cont_2d(g, patches, d, count * batch);
         }
         x = f.norm("encoder.norm", x, m.eps);
+        if (m.pool > 1) {
+            const int64_t grid = c.image_size / c.patch_size;
+            x = ggml_reshape_4d(g, x, d, grid, grid, batch);
+            x = ggml_cont(g, ggml_permute(g, x, 2, 0, 1, 3));
+            x = ggml_pool_2d(g, x, GGML_OP_POOL_AVG, m.pool, m.pool, m.pool, m.pool, 0, 0);
+            x = ggml_cont_2d(g, ggml_permute(g, x, 1, 2, 0, 3), d, m.patches * batch);
+        }
+        if (m.token && !m.identity)
+            x = f.project("projector", x, m.silu);
         f.finish(m.normalize ? ggml_norm(g, x, 1e-5f) : x);
         return ptr;
     }
@@ -47,7 +56,7 @@ std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t b
         x = ggml_mean(g, ggml_cont(g, ggml_transpose(g, x)));
         x = ggml_reshape_2d(g, x, d, batch);
     }
-    f.finish(c.action_dim ? f.project("projector", x, m.silu) : x);
+    f.finish(c.action_dim && !m.identity ? f.project("projector", x, m.silu) : x);
     return ptr;
 }
 } // namespace

@@ -20,6 +20,13 @@ struct schema {
     uint32_t number(const char *name) const {
         return gguf_get_val_u32(file, key(name, GGUF_TYPE_UINT32));
     }
+    bool flag(const char *name) const {
+        if (gguf_find_key(file, name) < 0)
+            return false;
+        const auto value = number(name);
+        require(value <= 1, "invalid boolean field");
+        return value == 1;
+    }
     string text(const char *name) const {
         return gguf_get_val_str(file, key(name, GGUF_TYPE_STRING));
     }
@@ -83,8 +90,10 @@ struct schema {
         c.cls = number("jepa.cls");
         c.action_dim = number("jepa.action_dim");
         if (gguf_find_key(file, "jepa.predictor") >= 0) {
-            require(c.action_dim && text("jepa.predictor") == "ac", "unknown predictor");
-            model.ac = true;
+            const auto kind = text("jepa.predictor");
+            model.ac = kind == "ac";
+            model.token = kind == "token";
+            require(c.action_dim && (model.ac || model.token), "unknown predictor");
         }
         model.eps = gguf_get_val_f32(file, key("jepa.norm_eps", GGUF_TYPE_FLOAT32));
         require(c.cls <= 1 && c.image_size && c.image_size <= 16384 && c.patch_size &&
@@ -128,20 +137,35 @@ struct schema {
         c.history = number("jepa.history");
         c.pred_depth = number("jepa.pred_depth");
         c.pred_heads = number("jepa.pred_heads");
-        require((c.cls || model.ac) && c.history && c.history <= 65536 && c.pred_depth &&
-                    c.pred_depth <= 256 && c.pred_heads,
+        require((c.cls || model.ac || model.token) && c.history && c.history <= 65536 &&
+                    c.pred_depth && c.pred_depth <= 256 && c.pred_heads,
                 "invalid predictor dimensions");
-        if (model.ac) {
-            require(side * side * d <= UINT32_MAX, "patch state too large");
-            model.patches = side * side;
+        if (model.ac || model.token) {
+            if (model.token) {
+                model.pool = number("jepa.pool");
+                require(model.pool && side % model.pool == 0, "invalid patch pooling");
+                model.factorized = flag("jepa.factorized");
+                require(!model.factorized || c.pred_depth >= 2, "missing temporal attention");
+            }
+            const int64_t grid = side / model.pool;
+            require(grid * grid * d <= UINT32_MAX, "patch state too large");
+            model.patches = grid * grid;
             c.dim = model.patches * d;
-            return load_ac();
+            if (model.ac)
+                return load_ac();
+            tensor("predictor.token_pos", d, model.patches);
         }
         const auto act = text("jepa.activation");
         require(act == "gelu" || act == "silu", "unsupported activation");
         model.silu = act == "silu";
-        for (string prefix : {"projector.net.", "pred_head.net."})
-            linear(prefix + "3", linear(prefix + "0", d), d);
+        model.identity = flag("jepa.identity");
+        model.residual = flag("jepa.residual");
+        if (!model.identity)
+            linear("projector.net.3", linear("projector.net.0", d), d);
+        if (model.residual)
+            linear("pred_head", d, d);
+        else
+            linear("pred_head.net.3", linear("pred_head.net.0", d), d);
         linear("action_encoder.net.0", c.action_dim, d);
         linear("action_encoder.net.2", d, d);
         tensor("predictor.frame_pos", d, c.history);

@@ -14,6 +14,7 @@ import torch
 from cleanjepa.hub import CONFIG_FILENAME, HUB_FORMAT, WEIGHTS_FILENAME, from_pretrained
 from cleanjepa.models import ARPredictor, JEPAWorldModel, MLPProjector, ViTEncoder
 from cleanjepa.models.ac_predictor import VJEPA2ACWorldModel, ac_rope_cos_sin_3d
+from cleanjepa.models.predictor import TokenPredictor
 from cleanjepa.models.video_vit import VideoViTEncoder, rope_cos_sin_3d
 from torch import nn
 
@@ -108,18 +109,27 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
         return fields, state
     if wm:
         if (
-            not enc.use_cls_token
-            or wm.representation != "cls"
-            or wm.head_mode != "direct"
-            or not isinstance(wm.predictor, ARPredictor)
+            (wm.representation == "cls" and not enc.use_cls_token)
+            or not isinstance(wm.predictor, (ARPredictor, TokenPredictor))
+            or wm.pred_input is not None
             or wm.embed_dim != enc.embed_dim
             or any(
                 x is not None
                 for x in (wm.intent_actor, wm.goal_critic, wm.action_proposer, wm.dsreg_head)
             )
         ):
-            raise ValueError("Expected a direct CLS LeWM without auxiliary heads")
+            raise ValueError("Expected a ViT world model without auxiliary heads")
+        if isinstance(wm.predictor, TokenPredictor):
+            fields.update(predictor="token", pool=wm.pool, factorized=int(wm.predictor.factorized))
+        if wm.head_mode == "residual":
+            fields["residual"] = 1
+        elif wm.head_mode != "direct" or not isinstance(wm.pred_head, MLPProjector):
+            raise ValueError("Unsupported prediction head")
+        if isinstance(wm.projector, nn.Identity):
+            fields["identity"] = 1
         for projector in (wm.projector, wm.pred_head):
+            if isinstance(projector, (nn.Linear, nn.Identity)):
+                continue
             if not isinstance(projector, MLPProjector) or projector.relu_out:
                 raise ValueError("Expected an unconstrained MLP projector")
             net = projector.net
@@ -130,7 +140,14 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
             history=wm.history_size,
             pred_depth=len(wm.predictor.layers),
             pred_heads=wm.predictor.layers[0].heads,
-            activation={nn.GELU: "gelu", nn.SiLU: "silu"}[type(wm.projector.net[2])],
+            activation=next(
+                (
+                    {nn.GELU: "gelu", nn.SiLU: "silu"}[type(p.net[2])]
+                    for p in (wm.projector, wm.pred_head)
+                    if isinstance(p, MLPProjector)
+                ),
+                "gelu",
+            ),
         )
     return fields, model.state_dict(prefix="" if wm else "encoder.")
 
@@ -179,6 +196,8 @@ def convert_bundle(bundle_dir: Path, out_path: Path, quant_type: str = "f32") ->
         for name, tensor in state.items():
             if name == "encoder.patch_embed.weight":
                 tensor = tensor.flatten(1)
+            elif name in ("predictor.frame_pos", "predictor.token_pos"):
+                tensor = tensor.reshape(-1, tensor.shape[-1])
             elif tensor.ndim == 3:
                 tensor = tensor.squeeze(0)
             arr = tensor.float().contiguous().numpy()
