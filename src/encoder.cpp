@@ -65,6 +65,7 @@ int jepa_encode(jepa_context *ctx, jepa_input pixels, jepa_output states) {
     return jepa::call([&] {
         require(ctx && pixels.data && states.data, "missing encoder buffers");
         const auto &c = ctx->model.cfg;
+        require(c.image_size, "upper levels require jepa_compress_states");
         const size_t frames = ctx->model.frames, tube = ctx->model.tubelet;
         const size_t s = c.image_size, p = c.patch_size, frame = 3 * frames * s * s;
         const size_t batch = pixels.size / frame, count = (s / p) * (s / p) * (frames / tube);

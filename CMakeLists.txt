@@ -14,7 +14,7 @@ set(GGML_BUILD_TESTS OFF)
 set(GGML_BUILD_EXAMPLES OFF)
 FetchContent_MakeAvailable(ggml)
 
-add_library(jepa src/model.cpp src/graph.cpp src/encoder.cpp src/rollout.cpp src/plan.cpp)
+add_library(jepa src/model.cpp src/graph.cpp src/encoder.cpp src/hierarchy.cpp src/rollout.cpp src/plan.cpp)
 target_compile_features(jepa PRIVATE cxx_std_17)
 target_include_directories(jepa PUBLIC include)
 target_link_libraries(jepa PRIVATE ggml)
@@ -67,6 +67,9 @@ if(JEPA_TESTS)
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
         endforeach()
         if(BUILD_SHARED_LIBS)
+            add_test(NAME hierarchy COMMAND ${CMAKE_COMMAND} -E env
+                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/hierarchy.py ${sample}/hjepa)
             add_test(NAME python_api COMMAND ${CMAKE_COMMAND} -E env
                 "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/python_api.py ${sample})

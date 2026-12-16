@@ -82,6 +82,10 @@ class Plan:
         return _JepaPlanParams(**(vars(self) | {"method": int(self.method == "mppi")}))
 
 
+class _Hierarchy(ctypes.Structure):
+    _fields_ = [(k, ctypes.c_uint32) for k in ("level", "lower_dim", "stride", "window")]
+
+
 class _JepaInput(ctypes.Structure):
     _fields_ = [
         ("data", _FLOAT_PTR),
@@ -154,6 +158,11 @@ def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
 
     lib.jepa_model_config.argtypes = [ctypes.c_void_p]
     lib.jepa_model_config.restype = _JepaConfig
+    lib.jepa_model_hierarchy.argtypes = [ctypes.c_void_p]
+    lib.jepa_model_hierarchy.restype = _Hierarchy
+    for fn in (lib.jepa_compress_states, lib.jepa_compress_actions, lib.jepa_embed_actions):
+        fn.argtypes = [ctypes.c_void_p, _JepaInput, _JepaOutput]
+        fn.restype = ctypes.c_int
     lib.jepa_model_frames.argtypes = [ctypes.c_void_p]
     lib.jepa_model_frames.restype = ctypes.c_uint32
 
@@ -284,6 +293,46 @@ class Context:
             if rc != 0:
                 raise JepaError(rc, _last_error(self._lib))
         return out
+
+    def _transform(self, fn, values, shape):
+        out = np.empty(shape, dtype=np.float32)
+        with self._lock:
+            if self._handle is None:
+                raise RuntimeError("jepa context is closed")
+            rc = fn(self._handle, _to_input(values), _to_output(out))
+            if rc:
+                raise JepaError(rc, _last_error(self._lib))
+        return out
+
+    def embed_actions(self, actions: np.ndarray) -> np.ndarray:
+        cfg = self._model.config
+        values = _as_f32(actions, ndim=2, name="actions")
+        if not cfg.action_dim or values.shape[1] != cfg.action_dim:
+            raise ValueError("invalid action dimension")
+        return self._transform(
+            self._lib.jepa_embed_actions, values, (len(values), cfg.dim // self._model.tokens)
+        )
+
+    def _compress(self, lower, actions):
+        m = self._model
+        x = _as_f32(lower, ndim=2, name="lower")
+        if m.level < 2 or x.shape[1] != m.lower_dim:
+            raise ValueError("expected lower-level embeddings")
+        if actions:
+            n = (len(x) - m.window + 1) // m.stride
+            fn, width = self._lib.jepa_compress_actions, m.config.action_dim
+        else:
+            n = 1 + (len(x) - m.window) // m.stride
+            fn, width = self._lib.jepa_compress_states, m.config.dim
+        if n < 1:
+            raise ValueError("incomplete window")
+        return self._transform(fn, x, (n, width))
+
+    def compress_states(self, lower: np.ndarray) -> np.ndarray:
+        return self._compress(lower, False)
+
+    def compress_actions(self, lower: np.ndarray) -> np.ndarray:
+        return self._compress(lower, True)
 
     def rollout(self, states: np.ndarray, actions: np.ndarray) -> np.ndarray:
         """Roll out [H, D] states and [H-1+K, A] actions to [H+K, D] trajectory."""
@@ -431,6 +480,13 @@ class Model:
         self._handle = raw
         self.tokens = int(self._lib.jepa_model_tokens(raw))
         self.cost = "mean_l1" if self._lib.jepa_model_cost(raw) else "squared_l2"
+        h = self._lib.jepa_model_hierarchy(raw)
+        self.level, self.lower_dim, self.stride, self.window = (
+            h.level,
+            h.lower_dim,
+            h.stride,
+            h.window,
+        )
         self.frames = int(self._lib.jepa_model_frames(raw))
         self.config = Config._from_raw(self._lib.jepa_model_config(self._handle))
 

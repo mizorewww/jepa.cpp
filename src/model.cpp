@@ -78,10 +78,60 @@ struct schema {
         linear("predictor.proj", p, d);
     }
 
+    void sequence(const string &prefix, int64_t count, int64_t out) {
+        const auto width = linear(prefix + ".step_proj", model.hierarchy.lower_dim);
+        require(width % model.sequence_heads == 0 && tensor(prefix + ".pos", width, 0) > count,
+                "invalid sequence encoder dimensions");
+        for (uint32_t i = 0; i < model.sequence_depth; ++i) {
+            const auto b = prefix + ".encoder.layers." + std::to_string(i) + ".";
+            norm(b + "norm1", width);
+            linear(b + "qkv", width, 3 * width);
+            linear(b + "proj", width, width);
+            norm(b + "norm2", width);
+            linear(b + "linear2", linear(b + "linear1", width), width);
+        }
+        linear(prefix + ".head.0", width, width);
+        norm(prefix + ".head.2", width);
+        linear(prefix + ".head.3", width, out);
+        norm(prefix + ".final_ln", out);
+    }
+    void upper() {
+        auto &h = model.hierarchy;
+        h = {number("jepa.level"), number("jepa.lower_dim"), number("jepa.stride"),
+             number("jepa.window")};
+        model.sequence_depth = number("jepa.sequence_depth");
+        model.sequence_heads = number("jepa.sequence_heads");
+        const auto d = model.width;
+        require(h.level >= 2 && h.lower_dim && h.stride && h.window && model.sequence_depth &&
+                    model.sequence_depth <= 256 && model.sequence_heads && model.cfg.action_dim &&
+                    d,
+                "invalid H-JEPA dimensions");
+        const auto name = text("jepa.state_encoder");
+        if (name == "sequence") {
+            sequence("encoder", h.window, d);
+        } else if (name == "mlp" && h.window == 1) {
+            model.state_mlp = true;
+            norm("encoder.input_norm", h.lower_dim);
+            linear("encoder.fc2", linear("encoder.fc1", h.lower_dim), d);
+            model.final_norm = flag("jepa.final_norm");
+            if (model.final_norm)
+                norm("encoder.final_norm", d);
+        } else {
+            require(name == "identity" && h.window == 1 && h.lower_dim == d,
+                    "invalid H-JEPA encoder");
+        }
+        sequence("macro", h.stride, model.cfg.action_dim);
+    }
     void load() {
         require(text("general.architecture") == "jepa" && number("jepa.version") == 1,
                 "unsupported GGUF architecture or schema version");
         auto &c = model.cfg;
+        if (gguf_find_key(file, "jepa.level") >= 0) {
+            model.width = c.dim = number("jepa.dim");
+            c.action_dim = number("jepa.action_dim");
+            upper();
+            return predictor(0);
+        }
         c.image_size = number("jepa.image_size");
         c.patch_size = number("jepa.patch_size");
         const int64_t d = model.width = c.dim = number("jepa.dim");
@@ -134,11 +184,16 @@ struct schema {
         norm("encoder.norm");
         if (!c.action_dim)
             return;
+        predictor(side);
+    }
+    void predictor(int64_t side) {
+        auto &c = model.cfg;
+        const int64_t d = model.width;
         c.history = number("jepa.history");
         c.pred_depth = number("jepa.pred_depth");
         c.pred_heads = number("jepa.pred_heads");
-        require((c.cls || model.ac || model.token) && c.history && c.history <= 65536 &&
-                    c.pred_depth && c.pred_depth <= 256 && c.pred_heads,
+        require((c.cls || model.ac || model.token || model.hierarchy.level > 1) && c.history &&
+                    c.history <= 65536 && c.pred_depth && c.pred_depth <= 256 && c.pred_heads,
                 "invalid predictor dimensions");
         if (model.ac || model.token) {
             if (model.token) {
@@ -202,6 +257,9 @@ int jepa_model_load(const char *path, jepa_model **out) {
                 "unexpected model tensors");
         *out = m.release();
     });
+}
+jepa_hierarchy jepa_model_hierarchy(const jepa_model *m) {
+    return m ? m->hierarchy : jepa_hierarchy{};
 }
 uint32_t jepa_model_tokens(const jepa_model *m) {
     return m ? m->patches : 0;

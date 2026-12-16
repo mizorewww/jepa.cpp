@@ -9,7 +9,10 @@
 using weights = std::unordered_map<std::string, ggml_tensor *>;
 struct jepa_model {
     jepa_config cfg{};
-    float eps;
+    jepa_hierarchy hierarchy{1, 0, 1, 1};
+    uint32_t sequence_depth = 0, sequence_heads = 0;
+    bool state_mlp = false, final_norm = false;
+    float eps = 0;
     uint32_t frames = 1, tubelet = 1;
     bool rope = false, ac = false, normalize = false;
     uint32_t width = 0, patches = 1, pool = 1;

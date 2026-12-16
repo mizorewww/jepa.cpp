@@ -46,6 +46,18 @@ typedef struct {
 
 // [B,3,frames,image_size,image_size] -> [B,D]. CLS or mean of patches for a CLS-free encoder.
 int jepa_encode(jepa_context *ctx, jepa_input pixels, jepa_output states);
+// H-JEPA exports one model per level. An upper level consumes lower-level vectors.
+typedef struct {
+    uint32_t level, lower_dim, stride, window;
+} jepa_hierarchy;
+jepa_hierarchy jepa_model_hierarchy(const jepa_model *model);
+// [T,A] -> [T,D] for LeWM and H-JEPA.
+int jepa_embed_actions(jepa_context *ctx, jepa_input actions, jepa_output embeddings);
+// [T,lower_dim] -> [1+(T-window)/stride,D], complete windows only.
+int jepa_compress_states(jepa_context *ctx, jepa_input lower, jepa_output states);
+// [T,lower_dim] -> [(T-window+1)/stride,A], using complete action chunks.
+int jepa_compress_actions(jepa_context *ctx, jepa_input lower, jepa_output actions);
+
 // [H,D], [H-1+K,A] -> [H+K,D]. Includes initial history. 1 <= H <= history.
 int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_output trajectory);
 // [H,D], [H-1,A], [S,K,A], [D] -> [S]. Uses jepa_model_cost on the last state.

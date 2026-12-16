@@ -14,6 +14,7 @@ import torch
 from cleanjepa.hub import CONFIG_FILENAME, HUB_FORMAT, WEIGHTS_FILENAME, from_pretrained
 from cleanjepa.models import ARPredictor, JEPAWorldModel, MLPProjector, ViTEncoder
 from cleanjepa.models.ac_predictor import VJEPA2ACWorldModel, ac_rope_cos_sin_3d
+from cleanjepa.models.hjepa import HJEPAWorldModel, SequenceActionEncoder
 from cleanjepa.models.predictor import TokenPredictor
 from cleanjepa.models.video_vit import VideoViTEncoder, rope_cos_sin_3d
 from torch import nn
@@ -60,6 +61,57 @@ def prepare_ac(model):
     state.update(
         rope_tables("predictor", width, *ac_rope_cos_sin_3d(width, pos, layout=pred.rope_layout))
     )
+    return fields, state
+
+
+def fold_projector(projector):
+    if isinstance(projector, (nn.Linear, nn.Identity)):
+        return
+    if not isinstance(projector, MLPProjector) or projector.relu_out:
+        raise ValueError("Expected an unconstrained MLP projector")
+    net = projector.net
+    net[0] = torch.nn.utils.fusion.fuse_linear_bn_eval(net[0], net[1])
+    net[1] = nn.Identity()
+
+
+def prepare_upper(model, level):
+    """Keep each timescale independently loadable, including both learned compression paths."""
+    upper = model.get_level(level)
+    fold_projector(upper.pred_head)
+    sequence = upper.action_encoder.encoder.layers
+    fields = dict(
+        version=1,
+        level=level,
+        lower_dim=upper.input_dim,
+        dim=upper.embed_dim,
+        stride=upper.temporal_stride,
+        window=upper.temporal_window_size,
+        sequence_depth=len(sequence),
+        sequence_heads=sequence[0].self_attn.num_heads,
+        action_dim=upper.action_dim,
+        history=upper.history_size,
+        identity=1,
+        pred_depth=len(upper.predictor.layers),
+        pred_heads=upper.predictor.layers[0].heads,
+        residual=int(upper.head_mode == "residual"),
+        activation="silu"
+        if isinstance(upper.pred_head, MLPProjector) and isinstance(upper.pred_head.net[2], nn.SiLU)
+        else "gelu",
+    )
+    if isinstance(upper.encoder, SequenceActionEncoder):
+        fields["state_encoder"] = "sequence"
+    elif isinstance(upper.encoder, nn.Identity):
+        fields["state_encoder"] = "identity"
+    else:
+        fields["state_encoder"] = "mlp"
+        fields["final_norm"] = int(isinstance(upper.encoder.final_norm, nn.LayerNorm))
+    state = {}
+    for key, tensor in upper.state_dict().items():
+        if key == "latent_action_queue":
+            continue
+        key = key.replace("action_encoder.", "macro.").replace("action_embed.", "action_encoder.")
+        key = key.replace("self_attn.in_proj_", "qkv.").replace("self_attn.out_proj.", "proj.")
+        state[key] = tensor
     return fields, state
 
 
@@ -127,14 +179,8 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
             raise ValueError("Unsupported prediction head")
         if isinstance(wm.projector, nn.Identity):
             fields["identity"] = 1
-        for projector in (wm.projector, wm.pred_head):
-            if isinstance(projector, (nn.Linear, nn.Identity)):
-                continue
-            if not isinstance(projector, MLPProjector) or projector.relu_out:
-                raise ValueError("Expected an unconstrained MLP projector")
-            net = projector.net
-            net[0] = torch.nn.utils.fusion.fuse_linear_bn_eval(net[0], net[1])
-            net[1] = nn.Identity()
+        fold_projector(wm.projector)
+        fold_projector(wm.pred_head)
         fields.update(
             action_dim=wm.action_dim,
             history=wm.history_size,
@@ -152,14 +198,23 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
     return fields, model.state_dict(prefix="" if wm else "encoder.")
 
 
-def convert_bundle(bundle_dir: Path, out_path: Path, quant_type: str = "f32") -> dict:
+def convert_bundle(
+    bundle_dir: Path, out_path: Path, quant_type: str = "f32", *, level: int | None = None
+) -> dict:
     """Export local weights atomically. Quantize only block-aligned linear matrices."""
     config = json.loads((bundle_dir / CONFIG_FILENAME).read_text(encoding="utf-8"))
     if config.get("format") != HUB_FORMAT:
         raise ValueError(f"Expected a {HUB_FORMAT} bundle")
     weights = bundle_dir / WEIGHTS_FILENAME
     model = from_pretrained(bundle_dir, device="cpu", strict=True).eval()
-    fields, state = prepare(model)
+    if isinstance(model, HJEPAWorldModel):
+        if level is None or not 1 <= level <= model.num_levels:
+            raise ValueError(f"Select an H-JEPA level from 1 to {model.num_levels}")
+        fields, state = prepare(model.level1) if level == 1 else prepare_upper(model, level)
+    else:
+        if level is not None:
+            raise ValueError("--level requires H-JEPA")
+        fields, state = prepare(model)
     with weights.open("rb") as file:
         fields["source.sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
     revision = config.get("provenance", {}).get("git_commit")
@@ -175,7 +230,7 @@ def convert_bundle(bundle_dir: Path, out_path: Path, quant_type: str = "f32") ->
     if stride is not None:
         fields["frameskip"] = stride
     stats = config.get("metadata", {}).get("action_stats")
-    if stats:
+    if stats and level in (None, 1):
         for stat in ("mean", "std"):
             fields["action." + stat] = [float(v) for v in stats[stat]]
 
@@ -226,5 +281,6 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--type", choices=TYPES, default="f32")
+    parser.add_argument("--level", type=int, help="H-JEPA level, starting from 1")
     args = parser.parse_args()
-    convert_bundle(args.bundle, args.output, args.type)
+    convert_bundle(args.bundle, args.output, args.type, level=args.level)

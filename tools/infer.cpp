@@ -216,6 +216,8 @@ int main(int argc, char **argv) try {
     };
 
     if (cmd == "encode") {
+        if (!cfg.image_size)
+            fail("upper levels require lower-level states");
         const size_t frame =
             mul_checked(3u * jepa_model_frames(model.get()),
                         mul_checked(cfg.image_size, cfg.image_size, "frame"), "frame");

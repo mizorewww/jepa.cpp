@@ -41,7 +41,7 @@ struct jepa_context {
     ggml_context_ptr device_meta;
     ggml_backend_buffer_ptr device_memory;
     weights params;
-    std::unique_ptr<jepa::graph> encoder, predictor;
+    std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;
 
     jepa_context(const jepa_model &m, const char *name, int threads);
