@@ -1,3 +1,4 @@
+#include "cycles.h"
 #include "jepa.h"
 #include <algorithm>
 #include <charconv>
@@ -5,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -125,13 +127,17 @@ int main(int argc, char **argv) try {
     floats costs(s);
     const auto ref_best = std::min_element(reference.begin(), reference.end()) - reference.begin();
     float max_error = 0;
+    cycle_counter counter(std::getenv("JEPA_BENCH_CYCLES") != nullptr, threads, argv[2]);
+    std::uint64_t cycles = 0;
     auto run = [&] {
+        const auto begin = counter.read_count();
         const auto t = clock_type::now();
         check(jepa_score(handle, {states.data(), states.size()},
                          {past.empty() ? nullptr : past.data(), past.size()},
                          {candidates.data(), candidates.size()}, {goal.data(), goal.size()},
                          {costs.data(), costs.size()}));
         const auto elapsed = ms(t);
+        cycles = counter.read_count() - begin;
         for (size_t i = 0; i < s; ++i) {
             if (!std::isfinite(costs[i]))
                 throw std::runtime_error("nonfinite cost");
@@ -152,7 +158,19 @@ int main(int argc, char **argv) try {
     for (int i = 0; i < 3; ++i)
         run();
     std::vector<double> times(n_runs);
-    std::generate(times.begin(), times.end(), run);
+    std::vector<std::uint64_t> counts;
+    if (counter.enabled())
+        counts.reserve(n_runs);
+    for (auto &time : times) {
+        time = run();
+        if (counter.enabled())
+            counts.push_back(cycles);
+    }
+    if (counter.enabled()) {
+        std::sort(counts.begin(), counts.end());
+        std::printf("median_user_cycles=%.1f\n",
+                    0.5 * (double(counts[(n_runs - 1) / 2]) + double(counts[n_runs / 2])));
+    }
     std::sort(times.begin(), times.end());
     const auto median = 0.5 * (times[(n_runs - 1) / 2] + times[n_runs / 2]);
     const auto p95 =

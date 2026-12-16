@@ -122,3 +122,24 @@ Each hidden width is 2,048. The extra count is
 The script checks the weight type, activation, widths, row counts and packing limits
 before counting any of these terms. [Regression tests](https://github.com/mizorewww/jepa.cpp/blob/main/tests/bound.py)
 calculate the work independently from the small reference architecture.
+
+## Separate core cycles from wall time
+
+For a single-worker Linux CPU run, enable the calling thread's pinned hardware
+cycle counter. Use one physical core, keep any linked BLAS runtime single-threaded
+and ensure that no other workers perform part of the score. For example, with CPU
+4 available:
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JEPA_BENCH_CYCLES=1 \
+  taskset -c 4 build/jepa-bench build/trained/model.gguf CPU 1 64 8 50 build/reference.bin
+```
+
+The counter includes the two clock reads around scoring. It excludes kernel time,
+hypervisor time and intervals when the thread is descheduled. If the event cannot
+be opened or read, the requested measurement fails. The default benchmark runs
+without a counter. For a processor with a peak of 32 FP32 FLOPs per core cycle,
+divide the dense FLOPs by 32 and round up to get the cycle lower bound. Report
+the median user cycles divided by this bound alongside the wall-time ratio.
+Dynamic clock frequency, scheduling and system calls affect elapsed time. A good
+cycle ratio alone cannot establish the wall-time target.
