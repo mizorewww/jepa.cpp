@@ -239,6 +239,9 @@ struct schema {
 };
 } // namespace
 
+uint32_t jepa_abi_version() {
+    return JEPA_ABI_VERSION;
+}
 const char *jepa_error() {
     return jepa::error;
 }

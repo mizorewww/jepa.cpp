@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.24)
+project(jepa_consumer LANGUAGES C)
+find_package(jepa CONFIG REQUIRED)
+add_executable(check-install main.c)
+target_link_libraries(check-install PRIVATE jepa::jepa)

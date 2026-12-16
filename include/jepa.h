@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+// Increment on any incompatible change to public layouts or calling conventions.
+#define JEPA_ABI_VERSION 1u
+uint32_t jepa_abi_version(void);
+
 typedef struct jepa_model jepa_model;
 typedef struct jepa_context jepa_context;
 

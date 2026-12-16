@@ -1,0 +1,20 @@
+@PACKAGE_INIT@
+
+if(NOT TARGET jepa::jepa)
+    set_and_check(_jepa_include "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+    if(WIN32)
+        set_and_check(_jepa_library "@PACKAGE_CMAKE_INSTALL_BINDIR@/@CMAKE_SHARED_LIBRARY_PREFIX@jepa@CMAKE_SHARED_LIBRARY_SUFFIX@")
+    else()
+        set_and_check(_jepa_library "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@CMAKE_SHARED_LIBRARY_PREFIX@jepa@CMAKE_SHARED_LIBRARY_SUFFIX@")
+    endif()
+    add_library(jepa::jepa SHARED IMPORTED)
+    if(WIN32)
+        set_target_properties(jepa::jepa PROPERTIES IMPORTED_IMPLIB
+            "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@CMAKE_IMPORT_LIBRARY_PREFIX@jepa@CMAKE_IMPORT_LIBRARY_SUFFIX@")
+    endif()
+    set_target_properties(jepa::jepa PROPERTIES
+        IMPORTED_LOCATION "${_jepa_library}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_jepa_include}")
+    unset(_jepa_include)
+    unset(_jepa_library)
+endif()
