@@ -66,6 +66,12 @@ if(JEPA_TESTS)
             add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
         endforeach()
+        if(BUILD_SHARED_LIBS)
+            add_test(NAME quantization COMMAND ${CMAKE_COMMAND} -E env
+                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/bench/quantize.py ${sample}/bundle ${sample}/quantized)
+            set_tests_properties(quantization PROPERTIES FIXTURES_REQUIRED reference)
+        endif()
         if(JEPA_TOOLS)
             add_test(NAME cli COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:jepa-cli> ${sample})

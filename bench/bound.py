@@ -12,6 +12,8 @@ def dense_flops(reader, samples: int, steps: int) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
+    if any(name in reader.fields for name in ("jepa.predictor", "jepa.residual")):
+        raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     work = 0
     for tensor in reader.tensors:
