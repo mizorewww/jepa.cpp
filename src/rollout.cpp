@@ -1,3 +1,4 @@
+#include "dispatch.h"
 #include "graph.h"
 #include <algorithm>
 #include <cmath>
@@ -118,7 +119,17 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
             auto *h = ggml_mul(g, ggml_norm(g, x, 1e-6f), scale);
             return ggml_add(g, h, ggml_cont(g, part(n)));
         };
-        auto *qkv = f.linear(b + "to_qkv", f.norm(b + "attn_norm", modulate(0), 1e-5f), false);
+        auto conditioned = [&](const std::string &name, int start) {
+#ifdef JEPA_AVX512
+            if (fuse && d == 64 && has_avx512() && ggml_is_contiguous(x) && ggml_is_matrix(x) &&
+                f.w.at(name + ".weight")->type == GGML_TYPE_F32 &&
+                f.w.at(name + ".bias")->type == GGML_TYPE_F32)
+                return modulated_norm64(f, x, part(start + 1), part(start),
+                                        f.w.at(name + ".weight"), f.w.at(name + ".bias"));
+#endif
+            return f.norm(name, modulate(start), 1e-5f);
+        };
+        auto *qkv = f.linear(b + "to_qkv", conditioned(b + "attn_norm", 0), false);
         auto transpose_grid = [&](tensor v, int64_t slots, int64_t times) {
             auto *u = ggml_reshape_4d(g, v, v->ne[0], slots, times, batch);
             return ggml_cont_2d(g, ggml_permute(g, u, 0, 2, 1, 3), v->ne[0], rows * n);
@@ -140,7 +151,7 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
         }
         auto *a = f.linear(b + "to_out.0", mixed);
         x = residual(a, 2);
-        auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f), true, true);
+        auto *h = f.linear(b + "mlp.1", conditioned(b + "mlp.0", 3), true, true);
         h = f.linear(b + "mlp.4", h);
         x = residual(h, 5);
     }
