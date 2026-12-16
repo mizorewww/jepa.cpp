@@ -27,3 +27,11 @@ jobs:
       - name: Swift binding
         if: runner.os == 'macOS'
         run: swift test --package-path bindings/swift
+      - name: Install and link an external C project
+        run: |
+          cmake --install build --prefix "$PWD/build/stage"
+          mv build/stage build/installed
+          cmake -S tests/consumer -B build/consumer -DCMAKE_PREFIX_PATH="$PWD/build/installed"
+          cmake --build build/consumer
+          build/consumer/check-install build/sample/model.gguf
+          build/installed/bin/jepa-info build/sample/model.gguf
