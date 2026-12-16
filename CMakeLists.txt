@@ -80,7 +80,7 @@ if(JEPA_TESTS)
         add_test(NAME encoders COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/encoders.py ${sample})
         set_tests_properties(encoders PROPERTIES FIXTURES_SETUP encoders)
-        foreach(model ijepa lejepa vjepa vjepa2)
+        foreach(model ijepa lejepa vjepa vjepa2 long-video)
             add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED encoders)
         endforeach()

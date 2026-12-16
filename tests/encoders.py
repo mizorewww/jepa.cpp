@@ -33,17 +33,22 @@ def generate(root):
         x.numpy().tofile(folder / "pixels.bin")
         ref.numpy().tofile(folder / "states.bin")
 
-    clip = torch.randn(2, 3, 4, 16, 16)
-    for name, position in [("vjepa", "sincos"), ("vjepa2", "rope")]:
+    for name, position, size, dim, heads in [
+        ("vjepa", "sincos", 16, 64, 4),
+        ("vjepa2", "rope", 16, 64, 4),
+        # 512 tokens and 64 channels per head exercise long-clip attention.
+        ("long-video", "rope", 64, 128, 2),
+    ]:
+        clip = torch.randn(2, 3, 4, size, size)
         folder = root / name
         model = VideoViTEncoder(
             num_frames=4,
-            img_size=16,
+            img_size=size,
             patch_size=4,
             tubelet_size=2,
-            embed_dim=64,
+            embed_dim=dim,
             depth=2,
-            heads=4,
+            heads=heads,
             pos_embed_type=position,
         ).eval()
         save_pretrained(model, folder / "bundle")

@@ -151,7 +151,15 @@ tensor graph::attention(tensor qkv, int heads, const char *rope, int64_t groups,
         return ggml_add(g, ggml_mul(g, original, table(".rope_cos")),
                         ggml_mul(g, swapped, table(".rope_sin")));
     };
-    auto *scores = ggml_mul_mat(g, rotate(part(1)), rotate(part(0)));
+    auto *q = rotate(part(0)), *k = rotate(part(1));
+    if (!mask && length >= 512 && h == 64) {
+        auto *mixed =
+            ggml_flash_attn_ext(g, q, k, part(2), nullptr, 1.f / std::sqrt(float(h)), 0, 0);
+        ggml_prec_set_acc(mixed, GGML_PREC_F32);
+        if (ggml_backend_supports_op(backend, mixed))
+            return ggml_reshape_2d(g, mixed, inner, length * groups);
+    }
+    auto *scores = ggml_mul_mat(g, k, q);
     auto *prob =
         ggml_soft_max_ext(g, scores, causal ? mask : nullptr, 1.0f / std::sqrt(float(h)), 0);
     auto *v = ggml_cont(g, ggml_transpose(g, part(2)));
