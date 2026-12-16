@@ -8,8 +8,8 @@ fixtures. The examples below use the same directory layout.
 | --- | --- | --- |
 | I-JEPA | Mean of the normalized patch tokens | Meta ViT-H/14 IN1K and a small generated encoder |
 | LeJEPA ViT | Normalized CLS vector | Trained PushT image encoder and a generated encoder |
-| V-JEPA | Mean of space-time tubelets with absolute positions | Generated encoder |
-| V-JEPA 2 | Mean of space-time tubelets with 3D RoPE | Generated encoder |
+| V-JEPA | Mean of space-time tubelets with absolute positions | Meta ViT-L/16 and a generated encoder |
+| V-JEPA 2 | Mean of space-time tubelets with 3D RoPE | Meta ViT-L/16 and a generated encoder |
 | LeWM | Projected CLS per frame | Trained Toy Square and generated models |
 | Token WM | Flattened patch grid after spatial pooling | Generated joint and factorized predictors |
 | V-JEPA 2-AC | Flattened frame tokens | Generated action-only models with both RoPE layouts |
@@ -61,6 +61,43 @@ on frames from the [PushT collection](results.md#pusht-control). The 32 × 32 in
 8 × 8 patches produce a 64-dimensional CLS vector. Relative L2 error against CleanJepa
 was 3.79 × 10⁻⁷ on the M3 Max CPU and 4.32 × 10⁻⁷ on Metal. These errors measure
 conversion fidelity. They do not measure feature quality.
+
+## Import Meta video weights
+
+Use the local [V-JEPA ViT-L/16 checkpoint](https://dl.fbaipublicfiles.com/jepa/vitl16/vitl16.pth.tar)
+or [V-JEPA 2 ViT-L/16 checkpoint](https://dl.fbaipublicfiles.com/vjepa2/vitl.pt).
+Both downloads are about 5 GB. Review the model terms before use. The importer extracts
+the target encoder with PyTorch's weights-only loader. It does not import training state
+or the masked prediction head.
+
+```sh
+python convert/vjepa.py vjepa-vitl16 vitl16.pth.tar build/v1
+python convert/vjepa.py vjepa2-vitl16 vitl.pt build/v2
+for model in v1 v2; do
+  python convert/convert_to_gguf.py build/$model build/$model.gguf
+  python bench/encoder.py build/$model build/$model.gguf CPU MTL0 --runs 3
+done
+```
+
+The reference clips use one batch of RGB frames in `[B,3,T,H,W]` order at seed 41.
+Both encoders return 1,024 channels after averaging the normalized token vectors.
+The table reports relative L2 error against the same weights loaded through CleanJepa.
+
+| Model | Clip | Tokens | M3 Max CPU | M3 Max Metal |
+| --- | --- | ---: | ---: | ---: |
+| V-JEPA | 16 × 224 × 224 | 1,568 | 1.34 × 10⁻⁶ | 8.16 × 10⁻⁶ |
+| V-JEPA 2 | 64 × 256 × 256 | 8,192 | 2.93 × 10⁻⁶ | 2.70 × 10⁻⁷ |
+
+On V-JEPA 2 the initial Metal flash kernel exceeded the elementwise tolerance at three
+out of 1,024 channels. The runtime partitions rotary queries into at most eight groups
+and evaluates every group against all keys in FP32. Peak absolute error fell from
+0.000208 to 0.00000322. For a shorter fixed V-JEPA 2 grid, pass an even clip length
+with `--frames` at import time and regenerate the GGUF.
+
+The original checkpoint SHA-256 values are
+
+- V-JEPA `0cd3bfce97d04891a31eac70d573ef94f423d858a6b0dc0b3ddf5f8d00b33fe4`
+- V-JEPA 2 `5346856ec9df69487fe72a25bf2632aaa8112df33fb67708e3f7374edc1f7012`
 
 ## H-JEPA levels
 

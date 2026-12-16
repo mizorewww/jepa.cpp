@@ -10,7 +10,7 @@ Its milestones describe scope and do not imply that a tag has been published.
 | 0.3 | CEM, adaptive MPPI and receding-horizon control | CEM solved 28 of 32 Toy Square tasks. PushT solved zero of eight with exploratory training data. |
 | 0.4 | Metal execution and reuse across overlapping windows | Checked Metal outputs on trained models. Short full-history CLS plans use one graph submission. |
 | 0.5 | FP16, Q8_0 and Q4_0 weights | Published trajectory, ranking and control results. Q4_0 degraded control substantially. |
-| 0.6 | V-JEPA and V-JEPA 2 fixed-clip encoders | Test absolute and rotary position encodings against CleanJepa. |
+| 0.6 | V-JEPA and V-JEPA 2 fixed-clip encoders | Verified Meta ViT-L/16 weights at 16 and 64 frames on CPU and Metal. |
 | 0.7 | V-JEPA 2-AC, Token WM and H-JEPA | Generated fixtures cover action-only prediction, factorized and joint attention and three hierarchy levels. |
 | 0.8 | ARM and x86 CPU, CUDA, ROCm and Vulkan | CUDA and Vulkan use separate mixed precision acceptance. MLX and Core ML are comparison programs. |
 | 0.9 | Python, Swift, Rust, CMake install and C ABI checks | Linux and macOS CI verify numerical fixtures, bindings and downstream linkage. |
