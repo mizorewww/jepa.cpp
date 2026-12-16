@@ -67,15 +67,24 @@ if(JEPA_TESTS)
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
         endforeach()
         if(BUILD_SHARED_LIBS)
+            # Python dlopens the instrumented library. Load the same sanitizer runtime first.
+            set(binding_env "JEPA_LIB=$<TARGET_FILE:jepa>")
+            if(APPLE AND CMAKE_CXX_FLAGS MATCHES "fsanitize=[^ ]*address")
+                execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-resource-dir
+                    OUTPUT_VARIABLE clang_resource OUTPUT_STRIP_TRAILING_WHITESPACE
+                    COMMAND_ERROR_IS_FATAL ANY)
+                list(APPEND binding_env
+                    "DYLD_INSERT_LIBRARIES=${clang_resource}/lib/darwin/libclang_rt.asan_osx_dynamic.dylib")
+            endif()
             add_test(NAME hierarchy COMMAND ${CMAKE_COMMAND} -E env
-                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${binding_env} ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/hierarchy.py ${sample}/hjepa)
             add_test(NAME python_api COMMAND ${CMAKE_COMMAND} -E env
-                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${binding_env} ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/python_api.py ${sample})
             set_tests_properties(python_api PROPERTIES FIXTURES_REQUIRED "reference;encoders;patches")
             add_test(NAME quantization COMMAND ${CMAKE_COMMAND} -E env
-                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${binding_env} ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/bench/quantize.py ${sample}/bundle ${sample}/quantized)
             set_tests_properties(quantization PROPERTIES FIXTURES_REQUIRED reference)
         endif()
