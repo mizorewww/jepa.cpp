@@ -86,8 +86,8 @@ tensor graph::linear(const string &prefix, tensor x, bool bias, bool activate) {
 #ifdef JEPA_AVX512
     const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
     if (has_avx512() && ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 &&
-        ggml_is_contiguous(x) && ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 && k >= 32 &&
-        n % 32 == 0 && k * n <= 1024 * 1024) {
+        ggml_is_contiguous(x) && ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 &&
+        (k >= 32 || (k == 2 && !activate)) && n % 32 == 0 && k * n <= 1024 * 1024) {
         return packed_linear(*this, x, weight, bias ? w.at(prefix + ".bias") : nullptr, activate);
     }
 #endif
