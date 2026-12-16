@@ -110,6 +110,8 @@ def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
 
     lib.jepa_model_config.argtypes = [ctypes.c_void_p]
     lib.jepa_model_config.restype = _JepaConfig
+    lib.jepa_model_frames.argtypes = [ctypes.c_void_p]
+    lib.jepa_model_frames.restype = ctypes.c_uint32
 
     lib.jepa_context_create.argtypes = [
         ctypes.c_void_p,
@@ -206,15 +208,14 @@ class Context:
         self.close()
 
     def encode(self, pixels: np.ndarray) -> np.ndarray:
-        """Encode [T, 3, image_size, image_size] normalized float32 frames to [T, D]."""
+        """Encode BCHW images or BCTHW video clips to one state per sample."""
         cfg = self._model.config
-        px = _as_f32(pixels, ndim=4, name="pixels")
-        t, c, h, w = px.shape
-        if t < 1 or (c, h, w) != (3, cfg.image_size, cfg.image_size):
-            raise ValueError(
-                f"pixels must have shape (T, 3, {cfg.image_size}, {cfg.image_size}) "
-                f"with T >= 1, got {px.shape}"
-            )
+        frames = self._model.frames
+        shape = (3,) + ((frames,) if frames > 1 else ()) + (cfg.image_size, cfg.image_size)
+        px = _as_f32(pixels, ndim=len(shape) + 1, name="pixels")
+        t = px.shape[0]
+        if not t or px.shape[1:] != shape:
+            raise ValueError(f"expected a nonempty batch of {shape}, got {px.shape}")
 
         out = np.empty((t, cfg.dim), dtype=np.float32)
         with self._lock:
@@ -341,6 +342,7 @@ class Model:
             raise JepaError(rc if rc != 0 else -1, msg)
 
         self._handle = raw
+        self.frames = int(self._lib.jepa_model_frames(raw))
         self.config = Config._from_raw(self._lib.jepa_model_config(self._handle))
 
     def context(self, *, device: str | None = None, threads: int | None = None) -> Context:
