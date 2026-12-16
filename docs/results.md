@@ -1,7 +1,9 @@
 # Measurements
 
 These runs separate candidate scoring, full trajectory prediction and closed-loop control.
-Only candidate scoring uses the [dense work bound](performance.md). The 1.5× target remains open.
+Only candidate scoring uses the [dense work bound](performance.md). The 1.5× median target
+was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
+eight-worker run had lower absolute latency but missed its own theoretical target.
 
 ## Candidate scoring
 
@@ -168,7 +170,62 @@ python bench/pusht.py build/pt-trained/pretrained build/pt.gguf --tasks 8 \
   --iterations 3 --horizon 5 --receding-horizon 5
 ```
 
-## Native Zen 4 repeated runs
+## Checked Zen 4 series
+
+Revision [a37f206](https://github.com/mizorewww/jepa.cpp/commit/a37f206) specializes input
+strides 64, 256 and 2,048. It also includes fused 64-channel normalization and a
+piecewise GELU. The table uses the same 30-epoch GGUF, input seed and dense count
+as the single-worker comparison. The CPU was a Ryzen Z1 Extreme running Linux
+with GCC 16.2.1. Both Release builds selected the AVX-512 kernel at runtime.
+Each process timed 50 warmed calls. The reported summary is the median of five
+process medians. The p95 range shows variation across processes.
+
+| GGML_NATIVE | Process medians (ms) | Summary (ms) | p95 range (ms) | Dense ratio |
+| --- | --- | ---: | ---: | ---: |
+| ON | 15.777, 15.800, 15.802, 15.852, 15.806 | 15.802 | 15.935–16.348 | 1.455× |
+| OFF | 15.987, 16.002, 16.417, 15.972, 16.253 | 16.002 | 16.442–18.542 | 1.473× |
+
+One core can perform at most 32 FP32 FLOPs per cycle under the assumptions above.
+At 5.135 GHz that gives 164.32 GFLOP/s. Dividing 1,784,840,192 dense FLOPs by
+that ceiling gives 10.861978 ms and a 1.5× threshold of 16.292967 ms. No GELU,
+normalization or transfer cost was added to this lower bound. Both summary
+medians met the threshold. One distribution process missed it. The threshold
+does not apply to p95. Clock speed and other workloads can change the result.
+
+In separate eight-worker checks, the native and distribution medians were
+4.453 and 4.532 ms. The eight-worker bound of 1.430509 ms gives ratios of
+3.113× and 3.168×. Other processors and GPU backends have no verified ratio.
+
+The [process records](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-a37f206.tsv)
+include cycle counts, latency, memory and cost errors. Every call selected candidate
+26. Maximum absolute errors across 64 costs were 0.0000611 for the native build and
+0.0000420 for the distribution build. Reference file SHA-256 was
+`7f5556b385d3cf7894d2f1d4a489503d01ba0af6c88b0c03bde84590204d2d05`.
+
+After [generating the trained fixture](#reproduce-the-experiment), run the following
+for each build on a Linux CPU with user cycle counters enabled. Substitute the build
+directory and measured median as needed.
+
+```sh
+python bench/score_reference.py build/training/pretrained 64 8 build/reference64.bin
+for trial in 1 2 3 4 5; do
+  JEPA_BENCH_CYCLES=1 OMP_NUM_THREADS=1 taskset -c 4 \
+    build/jepa-bench build/trained/model.gguf CPU 1 64 8 50 build/reference64.bin
+done
+python bench/bound.py build/trained/model.gguf 64 8 --avx512-single \
+  --peak-gflops 164.32 --median-ms 15.802081
+```
+
+## GPU regression checks
+
+At `b3cdfc8`, four device paths each passed checks on the trained LeWM and four
+generated fixtures covering 64-channel LeWM, V-JEPA 2, V-JEPA 2-AC and factorized
+Token WM. ROCm used the strict elementwise tolerance. Maximum relative L2 errors
+under the 1% mixed-precision criterion were 0.176% on CUDA, 0.0842% on AMD Vulkan
+and 0.0712% on NVIDIA Vulkan. All checked candidate sets kept their PyTorch
+winner. The machine was shared. These checks measure correctness only.
+
+## Earlier Zen 4 repeated runs
 
 At `c7c3e2f` five fresh processes each recorded 50 warmed calls using the 30-epoch
 GGUF, 64 candidates and horizon eight. All ten processes selected candidate 26.
