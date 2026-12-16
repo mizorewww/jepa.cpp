@@ -7,7 +7,7 @@ fixtures. The examples below use the same directory layout.
 | Family | State returned by the runtime | Tested weights |
 | --- | --- | --- |
 | I-JEPA | Mean of the normalized patch tokens | Meta ViT-H/14 IN1K and a small generated encoder |
-| LeJEPA-style ViT | Normalized CLS vector | Generated encoder |
+| LeJEPA ViT | Normalized CLS vector | Trained PushT image encoder and a generated encoder |
 | V-JEPA | Mean of space-time tubelets with absolute positions | Generated encoder |
 | V-JEPA 2 | Mean of space-time tubelets with 3D RoPE | Generated encoder |
 | LeWM | Projected CLS per frame | Trained Toy Square and generated models |
@@ -44,8 +44,23 @@ python tests/ijepa.py SNAPSHOT build/ijepa.gguf CPU
 The reference test used Transformers 4.57.3, revision
 `f157467ea509bc356ff9f61fd3c0d840eec5e04e` of the snapshot and weight SHA-256
 `ad6c1f6e318ace5633bea4496bc5c76248f6dc59c9a0d8a010cf31ed9dee2da8`.
-On a single seeded FP32 input, pooled-state relative L2 error was 0.00001521 on
+On a single seeded FP32 input, pooled-state relative L2 error was 0.00001428 on
 M3 Max CPU and 0.00000142 on Metal.
+
+## Verify a trained encoder
+
+`bench/encoder.py` compares a seeded normalized input with CleanJepa in evaluation mode,
+then times the Python binding with the model already loaded. Pass one or more device names.
+
+```sh
+python bench/encoder.py build/sample/lejepa/bundle build/sample/lejepa/model.gguf CPU
+```
+
+For LeJEPA we also trained a two-block, 64-channel ViT for two epochs with SIGReg
+on frames from the [PushT collection](results.md#pusht-control). The 32 × 32 input and
+8 × 8 patches produce a 64-dimensional CLS vector. Relative L2 error against CleanJepa
+was 3.79 × 10⁻⁷ on the M3 Max CPU and 4.32 × 10⁻⁷ on Metal. These errors measure
+conversion fidelity. They do not measure feature quality.
 
 ## H-JEPA levels
 

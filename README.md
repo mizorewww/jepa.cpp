@@ -21,6 +21,11 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ```
 
+For a relocatable shared installation on macOS or Linux, run
+`cmake --install build --prefix "$PWD/build/installed"`. Link a C or C++ application
+with `find_package(jepa CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE jepa::jepa)`.
+Set `CMAKE_PREFIX_PATH` to the installation directory. See the [C example](tests/consumer).
+
 ## Try it with a small model
 
 Use Python 3.11 or newer in a virtual environment. The test creates deterministic weights and
@@ -55,7 +60,12 @@ normalized tensors. See [file formats and planner options](https://mizorewww.git
 
 ## Development status
 
-The API and model schema are under development. The C interface is in [jepa.h](include/jepa.h)
+Version 0.9.0 is under development. In a 32-task Toy Square run, CEM reached the goal
+28 times with FP32, FP16 and Q8_0 weights and five times with Q4_0. PushT remains unsolved
+in our small test. The [measurements](https://mizorewww.github.io/jepa.cpp/results/)
+include reproducible commands, hardware details and the gap to our 1.5× latency target.
+
+The C interface is in [jepa.h](include/jepa.h)
 and [jepa-plan.h](include/jepa-plan.h). [Language examples](https://mizorewww.github.io/jepa.cpp/bindings/)
 cover encoding, rollout and scoring in Python, Rust and Swift. Python also supports planning.
 

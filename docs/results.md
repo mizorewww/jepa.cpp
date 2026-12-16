@@ -11,10 +11,21 @@ and times one synchronous C call. It measures the first call separately, perform
 warmups and records 40 calls. The model was trained for 30 epochs on Toy Square. Its GGUF
 SHA-256 is `780b4c3a46af18797ee338819ebce7c89a1c3cb3036490fa0b2b19704457b14a`.
 
-At revision `b3a6e9c`, an AMD Ryzen Z1 Extreme took 10.926 ms with four workers and
-7.844 ms with eight workers (p95 8.091 ms). Both selected candidate 26 with cost 33.652737.
-The native Release build used eight physical cores with OpenMP affinity. The first call
-on eight workers took 10.851 ms including graph construction and FP32 weight packing.
+The native Release build used OpenMP core affinity on Linux. On Apple Silicon the CPU build
+used Accelerate. Metal submitted the entire horizon as one graph. Every row below selected
+candidate 26 at a cost of approximately 33.65274.
+
+| Device | Revision | Workers | Load (ms) | First (ms) | Median (ms) | p95 (ms) | Peak RSS (KiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| M3 Max CPU | `9a006ce` | 8 | 1.01 | 4.71 | 4.13 | 4.26 | 20,512 |
+| M3 Max Metal | `9a006ce` | 8 | 45.03 | 13.22 | 5.07 | 5.62 | 116,336 |
+| Ryzen Z1 Extreme | `9a006ce` | 8 | 2.98 | 9.43 | 5.69 | 5.81 | 20,168 |
+| Ryzen Z1 Extreme | `103f41a` | 8 | 2.97 | 9.15 | 5.71 | 5.85 | 18,620 |
+
+On Zen 4, packing FP32 weights into AVX-512 tiles gave 7.84 ms at `b3a6e9c`.
+Fusing adaptive modulation and then short causal attention brought that to 5.69 ms.
+Applying GELU in the final projection tile saved about 1.5 MiB of peak resident memory
+with little change in latency. The remote host was shared during the CPU tests.
 
 ### A conditional ceiling for Zen 4
 
@@ -25,18 +36,18 @@ per cycle. A 512-bit instruction uses both halves. The host reported a maximum c
 
 ```text
 8 cores × 5.135 GHz × 2 units × 8 lanes × 2 FLOPs = 1,314.56 GFLOP/s
-1,884,684,288 FLOPs / 1,314.56 GFLOP/s = 1.433700 ms
-1.5 × 1.433700 ms = 2.150550 ms
-7.843820 ms / 1.433700 ms = 5.471
+1,880,489,984 FLOPs / 1,314.56 GFLOP/s = 1.430509 ms
+1.5 × 1.430509 ms = 2.145764 ms
+5.711422 ms / 1.430509 ms = 3.993
 ```
 
-This optimistic bound allows ideal utilization with no stalls. Shared power limits,
+The ratio uses the last row above. This optimistic bound allows ideal utilization with no stalls. Shared power limits,
 synchronization, activation functions and memory traffic all affect observed latency.
 The estimate applies only to this dense algorithm on this processor.
 
 ```sh
 OMP_PROC_BIND=close OMP_PLACES=cores build/jepa-bench build/trained/model.gguf CPU 8 64 8 40
-python bench/bound.py build/trained/model.gguf 64 8 --peak-gflops 1314.56 --median-ms 7.843820
+python bench/bound.py build/trained/model.gguf 64 8 --cpu --peak-gflops 1314.56 --median-ms 5.711422
 ```
 
 ### Discrete and integrated GPUs
