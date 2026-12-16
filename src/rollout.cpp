@@ -140,8 +140,8 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
         }
         auto *a = f.linear(b + "to_out.0", mixed);
         x = residual(a, 2);
-        auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f));
-        h = f.linear(b + "mlp.4", f.gelu(h));
+        auto *h = f.linear(b + "mlp.1", f.norm(b + "mlp.0", modulate(3), 1e-5f), true, true);
+        h = f.linear(b + "mlp.4", h);
         x = residual(h, 5);
     }
     x = f.norm("predictor.norm", x, 1e-5f);

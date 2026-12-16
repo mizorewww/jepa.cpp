@@ -1,4 +1,5 @@
 #pragma once
+#include "gelu.h"
 #include <algorithm>
 #include <cstddef>
 #include <immintrin.h>
@@ -14,6 +15,7 @@ inline void pack(const float *weight, float *panel, size_t n, size_t k) {
 
 // The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint
 // output tiles and retains its partial sums across contiguous K panels.
+template <bool activate = false>
 inline void project(const float *x, const float *panels, const float *bias, float *y, size_t m,
                     size_t n, size_t k, int tid, int threads) {
     const size_t tiles = m / 8, total = tiles * (n / 32), end = total * (tid + 1) / threads;
@@ -46,6 +48,9 @@ inline void project(const float *x, const float *panels, const float *bias, floa
                 for (int r = 0; r < 8; ++r) {
                     _mm512_storeu_ps(dst + r * n, lo[r]);
                     _mm512_storeu_ps(dst + r * n + 16, hi[r]);
+                    if constexpr (activate)
+                        if (stop == k)
+                            gelu_rows(dst + r * n, dst + r * n, 32);
                 }
             }
         }

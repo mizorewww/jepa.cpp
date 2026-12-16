@@ -22,7 +22,7 @@ struct graph {
 
     graph(ggml_backend_t device, const weights &params, int64_t steps, int64_t batch, int layers);
     tensor argument(int64_t width, int64_t rows);
-    tensor linear(const std::string &prefix, tensor x, bool bias = true);
+    tensor linear(const std::string &prefix, tensor x, bool bias = true, bool activate = false);
     tensor norm(const std::string &prefix, tensor x, float eps);
     tensor attention(tensor qkv, int heads, const char *rope = nullptr, int64_t groups = 0,
                      bool causal = true);

@@ -77,7 +77,18 @@ tensor graph::argument(int64_t width, int64_t rows) {
     return x;
 }
 
-tensor graph::linear(const string &prefix, tensor x, bool bias) {
+#ifdef __AVX512F__
+template <bool activate> static void packed_projection(tensor dst, int id, int nth, void *packed) {
+    const auto *x = dst->src[0];
+    const auto *bias = dst->src[1];
+    avx512::project<activate>(
+        static_cast<const float *>(x->data), static_cast<const float *>(packed),
+        bias ? static_cast<const float *>(bias->data) : nullptr, static_cast<float *>(dst->data),
+        x->ne[1], dst->ne[0], x->ne[0], id, nth);
+}
+#endif
+
+tensor graph::linear(const string &prefix, tensor x, bool bias, bool activate) {
     auto *weight = w.at(prefix + ".weight");
 #ifdef __AVX512F__
     const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
@@ -86,21 +97,16 @@ tensor graph::linear(const string &prefix, tensor x, bool bias) {
         k * n <= 1024 * 1024) {
         auto &packed = panels.emplace_back(k * n);
         avx512::pack(static_cast<const float *>(weight->data), packed.data(), n, k);
-        auto run = [](tensor dst, int id, int nth, void *packed) {
-            const auto *x = dst->src[0];
-            const auto *bias = dst->src[1];
-            avx512::project(static_cast<const float *>(x->data), static_cast<const float *>(packed),
-                            bias ? static_cast<const float *>(bias->data) : nullptr,
-                            static_cast<float *>(dst->data), x->ne[1], dst->ne[0], x->ne[0], id,
-                            nth);
-        };
         tensor inputs[] = {x, bias ? w.at(prefix + ".bias") : nullptr};
-        return ggml_custom_4d(g, GGML_TYPE_F32, n, rows, 1, 1, inputs, bias ? 2 : 1, run,
+        return ggml_custom_4d(g, GGML_TYPE_F32, n, rows, 1, 1, inputs, bias ? 2 : 1,
+                              activate ? packed_projection<true> : packed_projection<false>,
                               GGML_N_TASKS_MAX, packed.data());
     }
 #endif
     auto *y = ggml_mul_mat(g, weight, x);
-    return bias ? ggml_add(g, y, w.at(prefix + ".bias")) : y;
+    if (bias)
+        y = ggml_add(g, y, w.at(prefix + ".bias"));
+    return activate ? gelu(y) : y;
 }
 tensor graph::norm(const string &prefix, tensor x, float eps) {
     x = ggml_norm(g, x, eps);
@@ -166,8 +172,8 @@ tensor graph::gelu(tensor x) {
     return ggml_map_custom1(g, x, run, GGML_N_TASKS_MAX, nullptr);
 }
 tensor graph::project(const string &prefix, tensor x, bool silu) {
-    auto *h = linear(prefix + ".net.0", x);
-    return linear(prefix + ".net.3", silu ? ggml_silu(g, h) : gelu(h));
+    auto *h = linear(prefix + ".net.0", x, true, !silu);
+    return linear(prefix + ".net.3", silu ? ggml_silu(g, h) : h);
 }
 void graph::finish(tensor result) {
     output = result;
