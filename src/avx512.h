@@ -1,5 +1,4 @@
 #pragma once
-#include "gelu.h"
 #include <algorithm>
 #include <cstddef>
 #include <immintrin.h>
@@ -13,27 +12,47 @@ inline void pack(const float *weight, float *panel, size_t n, size_t k) {
                 panel[(j * k) + i * 32 + c] = weight[(j + c) * k + i];
 }
 
-// Interleave four independent Horner chains to hide FMA latency.
 inline void activate4(__m512 *values) {
-    __m512 p[4], u[4];
-    __mmask16 live[4];
-    const auto z = _mm512_setzero_ps();
+    // GELU(x) = max(x, 0) - a * Phi(-a), a = abs(x). Interpolate the tail
+    // on 12 half-unit intervals with degree-five Chebyshev polynomials in
+    // t = 2*a - slot - 0.5. Slot 12 is all zero for a >= 6.
+    alignas(64) static constexpr float table[6][16] = {
+        {-1.003233583e-01f, -1.699705324e-01f, -1.320622677e-01f, -7.010354001e-02f,
+         -2.750505022e-02f, -8.194337861e-03f, -1.875329489e-03f, -3.315659786e-04f,
+         -4.542703199e-05f, -4.831386501e-06f, -3.993058673e-07f, -2.566335282e-08f},
+        {-1.523133307e-01f, -3.871496562e-04f, 6.133079317e-02f, 5.546308172e-02f, 2.959487352e-02f,
+         1.101376540e-02f, 3.008689667e-03f, 6.169081854e-04f, 9.605794199e-05f, 1.143658829e-05f,
+         1.045710915e-06f, 7.364900539e-08f},
+        {9.364183981e-02f, 5.411193789e-02f, 9.992270039e-03f, -1.145759105e-02f, -1.215129063e-02f,
+         -6.323662320e-03f, -2.171852070e-03f, -5.315646663e-04f, -9.575266026e-05f,
+         -1.291005349e-05f, -1.315906320e-06f, -1.020553353e-07f},
+        {-7.929128839e-03f, -1.617361570e-02f, -1.159405414e-02f, -2.949377105e-03f,
+         1.580673023e-03f, 1.856112517e-03f, 9.016441427e-04f, 2.771925310e-04f, 5.940793152e-05f,
+         9.235165928e-06f, 1.063098692e-06f, 9.175074408e-08f},
+        {-3.544740510e-03f, -3.111338225e-04f, 2.099561764e-03f, 1.798726755e-03f, 4.903387005e-04f,
+         -1.869804297e-04f, -2.185177802e-04f, -9.576131677e-05f, -2.594005471e-05f,
+         -4.836011226e-06f, -6.483473170e-07f, -6.396626234e-08f},
+        {4.296269137e-04f, 7.052716706e-04f, 1.947326102e-04f, -2.432894095e-04f, -2.230838372e-04f,
+         -5.316652484e-05f, 2.228033543e-05f, 2.096912418e-05f, 7.766589702e-06f, 1.773459466e-06f,
+         2.770799559e-07f, 3.095202463e-08f}};
+    const auto zero = _mm512_setzero_ps();
+#pragma GCC unroll 4
     for (int i = 0; i < 4; ++i) {
-        const auto a = _mm512_abs_ps(values[i]);
-        live[i] = _mm512_cmp_ps_mask(a, z, _CMP_GT_OQ) &
-                  _mm512_cmp_ps_mask(a, _mm512_set1_ps(6.f), _CMP_LT_OQ);
-        u[i] = _mm512_maskz_sub_ps(live[i], a, _mm512_set1_ps(3.f));
-        values[i] = _mm512_max_ps(z, values[i]);
-        p[i] = _mm512_set1_ps(gelu_coeff[19]);
+        const auto x = values[i];
+        const auto a = _mm512_abs_ps(x);
+        const auto twice = _mm512_min_ps(_mm512_add_ps(a, a), _mm512_set1_ps(12.f));
+        const auto slot = _mm512_cvttps_epi32(twice);
+        const auto t =
+            _mm512_sub_ps(twice, _mm512_add_ps(_mm512_cvtepi32_ps(slot), _mm512_set1_ps(.5f)));
+        auto pick = [&](int j) { return _mm512_permutexvar_ps(slot, _mm512_load_ps(table[j])); };
+        auto value = pick(5);
+#pragma GCC unroll 5
+        for (int j = 4; j >= 0; --j)
+            value = _mm512_fmadd_ps(value, t, pick(j));
+        const auto result = _mm512_mask_add_ps(x, _mm512_cmp_ps_mask(a, zero, _CMP_GT_OQ),
+                                               _mm512_max_ps(zero, x), value);
+        values[i] = result;
     }
-#pragma GCC unroll 19
-    for (int k = 18; k >= 0; --k) {
-        auto c = _mm512_set1_ps(gelu_coeff[k]);
-        for (int i = 0; i < 4; ++i)
-            p[i] = _mm512_fmadd_ps(p[i], u[i], c);
-    }
-    for (int i = 0; i < 4; ++i)
-        values[i] = _mm512_mask_add_ps(values[i], live[i], values[i], p[i]);
 }
 
 // The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint

@@ -29,7 +29,7 @@ def check(model, samples, horizon, *, causal=False, reuse=False, **backend):
 if __name__ == "__main__":
     fixture = GGUFReader(sys.argv[1])
     for samples, rows in [(8, 24), (16, 80), (17, 0), (64, 320)]:
-        expected = rows * 2048 * 8 * 19 * 2
+        expected = rows * 2048 * 8 * 5 * 2
         if packed_gelu_flops(fixture, samples, 8) != expected:
             raise AssertionError(f"wrong packed GELU count for batch {samples}")
     for s in (8, 16, 17, 64):

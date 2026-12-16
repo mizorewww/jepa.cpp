@@ -54,7 +54,7 @@ def dense_flops(
 
 
 def packed_gelu_flops(reader, samples: int, steps: int) -> int:
-    """Additional work in activate4, conditional on native AVX-512 dispatch."""
+    """Additional work in activate4, conditional on AVX-512 dispatch."""
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
     gelu_head = reader.fields["jepa.activation"].contents() == "gelu"
@@ -79,7 +79,7 @@ def packed_gelu_flops(reader, samples: int, steps: int) -> int:
             and k * n <= 1024 * 1024
         ):
             outputs += rows * n * steps
-    return 2 * 19 * outputs
+    return 2 * 5 * outputs
 
 
 def main():
@@ -89,7 +89,7 @@ def main():
     parser.add_argument("horizon", type=int)
     backend = parser.add_mutually_exclusive_group()
     backend.add_argument(
-        "--avx512-single", action="store_true", help="Native AVX-512, one CPU worker"
+        "--avx512-single", action="store_true", help="AVX-512, one CPU worker"
     )
     backend.add_argument("--cpu", action="store_true", help="Count short causal CPU attention")
     backend.add_argument(
@@ -98,7 +98,7 @@ def main():
     parser.add_argument(
         "--packed-gelu",
         action="store_true",
-        help="Also report a separate implementation bound for the native AVX-512 polynomial",
+        help="Also report a separate implementation bound for the AVX-512 polynomial",
     )
     parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
     parser.add_argument("--median-ms", type=float, required=True)
@@ -106,7 +106,7 @@ def main():
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
     if args.packed_gelu and not (args.cpu or args.avx512_single):
-        parser.error("Packed GELU requires a native AVX-512 CPU build")
+        parser.error("Packed GELU requires an AVX-512 CPU build")
     reader = GGUFReader(args.model)
     work = dense_flops(
         reader,

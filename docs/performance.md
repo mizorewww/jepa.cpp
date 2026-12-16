@@ -83,7 +83,7 @@ For full-history CLS scoring on Metal, horizons 2 through 16 with at most 128 to
 predictor blocks use one graph submission. Each action is embedded and projected into
 the adaptive modulation coefficients once. For A matrix elements in these projections,
 subtract `2 × S × (H × K − (H + K − 1)) × A` from F. Pass `--metal` to apply this rule.
-Native AVX-512 builds with one worker also reuse these projections for at least 16
+AVX-512 builds with one worker also reuse these projections for at least 16
 candidates in multiples of eight. Use `--avx512-single` to combine this rule with
 the causal CPU count. Use a single core's peak for that configuration.
 Other devices, short histories, larger graphs and full trajectory calls retain sliding-window
@@ -99,14 +99,14 @@ matrix dimensions directly from the GGUF file. Keep the device specification wit
 
 ## Audit the AVX-512 activation cost separately
 
-Use `--packed-gelu` only for a native AVX-512 build with the fused degree-19 kernel.
+Use `--packed-gelu` only for an AVX-512 build with the fused piecewise degree-five kernel.
 The first output line always preserves the dense bound. A second line reports the
 extra work imposed by this particular implementation. Changing the polynomial,
 fusion policy or ISA invalidates the second calculation.
 
-For each eligible output element, `activate4` evaluates 19 vector multiply-adds in
-Horner order. The kernel masks the input and result outside the approximation interval.
-The polynomial itself executes for all lanes. That adds 38 operations per output
+For each eligible output element, `activate4` evaluates five vector multiply-adds in
+Horner order. Each lane selects a half-unit interval or a zero coefficient column above six.
+The polynomial itself executes for all lanes. That adds 10 operations per output
 on the same floating-point units as the projections. The count excludes clipping,
 transcendentals, normalization and other elementwise work. Use the original dense
 bound to compare different activation implementations.
@@ -116,7 +116,7 @@ The respective numbers of rows per candidate at each step are three, one and one
 Each hidden width is 2,048. The extra count is
 
 ```text
-64 × 8 × (3 + 1 + 1) × 2,048 × 19 × 2 = 199,229,440 FLOPs
+64 × 8 × (3 + 1 + 1) × 2,048 × 5 × 2 = 52,428,800 FLOPs
 ```
 
 The script checks the weight type, activation, widths, row counts and packing limits

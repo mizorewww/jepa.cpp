@@ -52,7 +52,7 @@ python bench/bound.py build/trained/model.gguf 64 8 --cpu --peak-gflops 1314.56 
 
 ### Single-worker comparison
 
-A native AVX-512 build at `9be7dcf` shares action projections between overlapping
+An AVX-512 build at `9be7dcf` shares action projections between overlapping
 windows when using one CPU worker. On the same Z1 Extreme it took 17.960 ms median
 and 18.319 ms p95. The work falls to 1,784,840,192 FLOPs. Allowing one core
 164.32 GFLOP/s gives a lower bound of 10.862 ms and a ratio of 1.65×. This run
@@ -180,7 +180,9 @@ only to the [specific AVX-512 activation implementation](performance.md#audit-th
 | 1 | 17.847, 17.909, 17.802, 17.826, 17.872 | 17.847 | 1.643× | 1.478× |
 | 8 | 5.581, 5.752, 5.734, 5.716, 5.701 | 5.716 | 3.996× | 3.613× |
 
-The single-worker fixed implementation bound is 12.074 ms. The original dense bound
+These historical runs used the degree-19 polynomial at `c7c3e2f`. To reproduce the
+fixed count below, run that revision of the script. The current kernel uses a
+different polynomial. The historical single-worker fixed bound is 12.074 ms. The original dense bound
 is 10.862 ms. Only the implementation-specific single-worker ratio falls within 1.5×.
 The eight-worker configuration remains faster in absolute time.
 
