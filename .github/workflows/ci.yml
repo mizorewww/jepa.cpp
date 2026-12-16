@@ -22,3 +22,8 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF -DJEPA_PARITY=ON
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
+      - name: Rust binding
+        run: cargo test --manifest-path bindings/rust/Cargo.toml
+      - name: Swift binding
+        if: runner.os == 'macOS'
+        run: swift test --package-path bindings/swift
