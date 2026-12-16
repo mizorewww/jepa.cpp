@@ -130,6 +130,16 @@ int main(int argc, char **argv) try {
     check(jepa_score(ctx, initial, past, {many.data(), many.size()}, goal,
                      {repeated.data(), repeated.size()}));
     compare("repeated candidates", repeated, expected);
+    if (argc == 2 || std::string(argv[2]) == "CPU") {
+        // Native AVX-512 single-worker builds reuse action projections across steps.
+        jepa_context *single = nullptr;
+        check(jepa_context_create(raw, "CPU", 1, &single));
+        std::unique_ptr<jepa_context, decltype(&jepa_context_free)> worker(single,
+                                                                           jepa_context_free);
+        check(jepa_score(single, initial, past, {many.data(), many.size()}, goal,
+                         {repeated.data(), repeated.size()}));
+        compare("single-worker batch", repeated, expected);
+    }
     floats short_path(9 * d);
     check(jepa_rollout(ctx, {states.data(), d}, {actions.data(), 8 * a},
                        {short_path.data(), short_path.size()}));

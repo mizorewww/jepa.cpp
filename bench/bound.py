@@ -8,9 +8,11 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
-def dense_flops(reader, samples: int, steps: int, *, metal=False, cpu=False) -> int:
+def dense_flops(
+    reader, samples: int, steps: int, *, metal=False, cpu=False, avx512_single=False
+) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
-    if metal and cpu:
+    if sum((metal, cpu, avx512_single)) > 1:
         raise ValueError("Choose only one backend")
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
@@ -18,7 +20,8 @@ def dense_flops(reader, samples: int, steps: int, *, metal=False, cpu=False) -> 
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
-    reuse = metal and 1 < steps <= 16 and steps * (final + 1) <= 128
+    packed = avx512_single and samples >= 16 and samples % 8 == 0
+    reuse = (metal or packed) and 1 < steps <= 16 and steps * (final + 1) <= 128
     work = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
@@ -41,7 +44,7 @@ def dense_flops(reader, samples: int, steps: int, *, metal=False, cpu=False) -> 
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
-            if cpu and history <= 8 and width <= 128 and width % 16 == 0:
+            if (cpu or avx512_single) and history <= 8 and width <= 128 and width % 16 == 0:
                 # The first causal row is copied directly. Count both QK and weighted V.
                 pairs = history * (history + 1) // 2 - 1
             work += steps * 4 * pairs * inner
@@ -56,6 +59,9 @@ def main():
     parser.add_argument("samples", type=int)
     parser.add_argument("horizon", type=int)
     backend = parser.add_mutually_exclusive_group()
+    backend.add_argument(
+        "--avx512-single", action="store_true", help="Native AVX-512, one CPU worker"
+    )
     backend.add_argument("--cpu", action="store_true", help="Count short causal CPU attention")
     backend.add_argument(
         "--metal", action="store_true", help="Account for device-resident action reuse"
@@ -66,7 +72,12 @@ def main():
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
     work = dense_flops(
-        GGUFReader(args.model), args.samples, args.horizon, metal=args.metal, cpu=args.cpu
+        GGUFReader(args.model),
+        args.samples,
+        args.horizon,
+        metal=args.metal,
+        cpu=args.cpu,
+        avx512_single=args.avx512_single,
     )
     lower_ms = work / (args.peak_gflops * 1e6)
     ratio = args.median_ms / lower_ms

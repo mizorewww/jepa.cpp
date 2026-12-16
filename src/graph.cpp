@@ -19,6 +19,11 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
                                               : ggml_backend_init_by_name(name, nullptr)) {
     require(backend != nullptr, "backend unavailable");
     if (ggml_backend_is_cpu(backend.get())) {
+#ifdef __AVX512F__
+        // Reusing a packed projection across all windows helps a single worker.
+        // On larger pools the extra graph memory outweighed the small speedup.
+        reuse_actions = threads == 1;
+#endif
         ggml_backend_cpu_set_n_threads(backend.get(), threads);
         auto config = ggml_threadpool_params_default(threads);
         workers.reset(ggml_threadpool_new(&config));
@@ -95,8 +100,11 @@ tensor graph::linear(const string &prefix, tensor x, bool bias, bool activate) {
     if (ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 && ggml_is_contiguous(x) &&
         ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 && k >= 32 && n % 32 == 0 &&
         k * n <= 1024 * 1024) {
-        auto &packed = panels.emplace_back(k * n);
-        avx512::pack(static_cast<const float *>(weight->data), packed.data(), n, k);
+        auto &packed = panels[weight];
+        if (packed.empty()) {
+            packed.resize(k * n);
+            avx512::pack(static_cast<const float *>(weight->data), packed.data(), n, k);
+        }
         tensor inputs[] = {x, bias ? w.at(prefix + ".bias") : nullptr};
         return ggml_custom_4d(g, GGML_TYPE_F32, n, rows, 1, 1, inputs, bias ? 2 : 1,
                               activate ? packed_projection<true> : packed_projection<false>,

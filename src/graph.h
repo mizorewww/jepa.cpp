@@ -1,6 +1,7 @@
 #pragma once
 #include "model.h"
 #include <ggml-cpu.h>
+#include <unordered_map>
 #include <vector>
 
 namespace jepa {
@@ -15,7 +16,7 @@ struct graph {
     ggml_cgraph *ops;
     ggml_context *g;
     const weights &w;
-    std::vector<std::vector<float>> panels;
+    std::unordered_map<tensor, std::vector<float>> panels;
     ggml_backend_t backend;
     tensor input = nullptr, output = nullptr, actions = nullptr, mask = nullptr;
     int64_t steps, batch, horizon = 1;
@@ -43,6 +44,7 @@ struct jepa_context {
     ggml_context_ptr device_meta;
     ggml_backend_buffer_ptr device_memory;
     weights params;
+    bool reuse_actions = false;
     std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;
 

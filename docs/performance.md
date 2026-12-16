@@ -72,6 +72,9 @@ For full-history CLS scoring on Metal, horizons 2 through 16 with at most 128 to
 predictor blocks use one graph submission. Each action is embedded and projected into
 the adaptive modulation coefficients once. For A matrix elements in these projections,
 subtract `2 × S × (H × K − (H + K − 1)) × A` from F. Pass `--metal` to apply this rule.
+Native AVX-512 builds with one worker also reuse these projections for at least 16
+candidates in multiples of eight. Use `--avx512-single` to combine this rule with
+the causal CPU count. Use a single core's peak for that configuration.
 Other devices, short histories, larger graphs and full trajectory calls retain sliding-window
 execution. Mixing FP16, TF32 or packed products requires separate throughput ceilings.
 

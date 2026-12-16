@@ -216,8 +216,9 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
     const bool resident =
         costs && h == window && k > 1 && k <= 16 && !ctx.model.ac && !ctx.model.token &&
         k * c.pred_depth <= 128 &&
-        std::strncmp(ggml_backend_dev_name(ggml_backend_get_device(ctx.backend.get())), "MTL", 3) ==
-            0;
+        ((ctx.reuse_actions && batch >= 16 && batch % 8 == 0) ||
+         std::strncmp(ggml_backend_dev_name(ggml_backend_get_device(ctx.backend.get())), "MTL",
+                      3) == 0);
     const size_t horizon = resident ? k : 1;
     const auto capacity = product(batch, window);
     std::vector<float> z(product(capacity, d)), u(product(product(batch, window + horizon - 1), a)),
