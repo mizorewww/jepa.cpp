@@ -1,0 +1,57 @@
+"""Compute a conditional dense FP32 work bound for the full-history jepa-bench workload."""
+
+import argparse
+import hashlib
+import math
+from pathlib import Path
+
+from gguf import GGMLQuantizationType, GGUFReader
+
+
+def dense_flops(reader, samples: int, steps: int) -> int:
+    """Count multiply-adds as two FLOPs, excluding activations and normalization."""
+    if samples <= 0 or steps <= 0:
+        raise ValueError("Samples and horizon must be positive")
+    history = int(reader.fields["jepa.history"].contents())
+    work = 0
+    for tensor in reader.tensors:
+        if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
+            continue
+        if not tensor.name.endswith(".weight") or len(tensor.shape) != 2:
+            continue
+        if tensor.tensor_type != GGMLQuantizationType.F32:
+            raise ValueError("Use FP32 weights for this bound")
+        rows = 1 if tensor.name.startswith("pred_head.") else history
+        work += 2 * rows * int(tensor.n_elements)
+        if tensor.name.endswith(".to_qkv.weight"):
+            inner = int(tensor.shape[1]) // 3
+            work += 4 * history**2 * inner  # QK and probability times V, all heads
+    if not work:
+        raise ValueError("Missing predictor matrices")
+    return samples * steps * work
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", type=Path)
+    parser.add_argument("samples", type=int)
+    parser.add_argument("horizon", type=int)
+    parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
+    parser.add_argument("--median-ms", type=float, required=True)
+    args = parser.parse_args()
+    if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
+        parser.error("Peak and latency must be finite and positive")
+    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon)
+    lower_ms = work / (args.peak_gflops * 1e6)
+    ratio = args.median_ms / lower_ms
+    with args.model.open("rb") as f:
+        print("sha256", hashlib.file_digest(f, "sha256").hexdigest())
+    print(
+        f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
+    )
+    if ratio < 1:
+        raise SystemExit("Inconsistent peak or workload. Check the assumptions.")
+
+
+if __name__ == "__main__":
+    main()

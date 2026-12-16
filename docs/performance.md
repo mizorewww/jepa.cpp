@@ -39,3 +39,29 @@ establishes a hardware ceiling. Leave the ratio unverified when the ceiling is u
    ratios below one for investigation and keep the p95 visible.
 5. Repeat with the same goals, action budgets and seeds in closed loop. Report task success
    separately from throughput.
+
+## Reproduce the dense scoring count
+
+`jepa-bench MODEL DEVICE THREADS S K RUNS` times the C scoring API with full history and
+deterministic normalized inputs. It reports load time, first call, median and p95 in milliseconds.
+The score includes the host-to-device transfers and cost reduction. It excludes image encoding,
+candidate generation and the outer planning loop.
+
+Let W be the number of action encoder and predictor matrix elements, P the prediction head matrix
+elements and I the sum of attention inner widths across layers. The current dense implementation
+evaluates the action encoder and predictor for each of H positions. The prediction head runs only
+on the last position. Attention evaluates two dense matrix products per layer. Counting a fused
+multiply-add as two FLOPs, this gives
+
+```text
+F = S × K × (2 × H × W + 2 × P + 4 × H² × I)
+L_compute_ms = F / (peak_GFLOP_per_second × 10⁶)
+```
+
+The bound omits normalization, activation and memory costs, so the achievable latency can be
+higher. This count applies only to the full-history dense FP32 algorithm. Recompute it when
+reusing projections or changing the implementation.
+
+Pass a documented peak for the active device and execution units, plus the measured median,
+to `python bench/bound.py MODEL S K --peak-gflops PEAK --median-ms MEDIAN`. The script reads
+matrix dimensions directly from the GGUF file. Keep the device specification with every report.
