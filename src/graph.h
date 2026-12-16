@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include <ggml-cpu.h>
 #include <vector>
 
 namespace jepa {
@@ -9,6 +10,8 @@ using tensor = ggml_tensor *;
 struct graph {
     ggml_context_ptr arena;
     ggml_gallocr_ptr allocator;
+    ggml_backend_ptr blas;
+    ggml_backend_sched_ptr schedule;
     ggml_cgraph *ops;
     ggml_context *g;
     const weights &w;
@@ -31,6 +34,8 @@ size_t product(size_t a, size_t b);
 
 struct jepa_context {
     const jepa_model &model;
+    std::unique_ptr<ggml_threadpool, decltype(&ggml_threadpool_free)> workers{nullptr,
+                                                                              ggml_threadpool_free};
     ggml_backend_ptr backend;
     ggml_context_ptr device_meta;
     ggml_backend_buffer_ptr device_memory;

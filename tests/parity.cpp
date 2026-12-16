@@ -117,6 +117,16 @@ int main(int argc, char **argv) try {
                          {costs.data(), costs.size()}));
         compare("batch vs serial", costs, serial);
     }
+    // Reversed duplicates also cross the BLAS dispatch threshold on CPU.
+    floats many(20 * 8 * a), expected(20), repeated(20);
+    for (size_t i = 0; i < 20; ++i) {
+        const auto j = 4 - i % 5;
+        std::copy_n(candidates.data() + j * 8 * a, 8 * a, many.data() + i * 8 * a);
+        expected[i] = scores[j];
+    }
+    check(jepa_score(ctx, initial, past, {many.data(), many.size()}, goal,
+                     {repeated.data(), repeated.size()}));
+    compare("repeated candidates", repeated, expected);
     floats short_path(9 * d);
     check(jepa_rollout(ctx, {states.data(), d}, {actions.data(), 8 * a},
                        {short_path.data(), short_path.size()}));

@@ -1,6 +1,9 @@
 #include "graph.h"
 #include <cmath>
 #include <ggml-cpu.h>
+#ifdef JEPA_BLAS
+#include <ggml-blas.h>
+#endif
 #include <limits>
 
 using jepa::require;
@@ -12,6 +15,10 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
     require(backend != nullptr, "backend unavailable");
     if (ggml_backend_is_cpu(backend.get())) {
         ggml_backend_cpu_set_n_threads(backend.get(), threads);
+        auto config = ggml_threadpool_params_default(threads);
+        workers.reset(ggml_threadpool_new(&config));
+        require(workers != nullptr, "CPU worker allocation failed");
+        ggml_backend_cpu_set_threadpool(backend.get(), workers.get());
         params = m.tensors;
         return;
     }
@@ -108,14 +115,35 @@ void graph::finish(tensor result) {
             throw std::runtime_error(string("unsupported backend operation: ") +
                                      ggml_op_desc(node));
     }
+#ifdef JEPA_BLAS
+    if (ggml_backend_is_cpu(backend) && steps * batch >= 32) {
+        blas.reset(ggml_backend_blas_init());
+        require(blas != nullptr, "BLAS initialization failed");
+        ggml_backend_t devices[] = {blas.get(), backend};
+        schedule.reset(
+            ggml_backend_sched_new(devices, nullptr, 2, ggml_graph_size(ops), false, true));
+        for (int i = 0; i < ggml_graph_n_nodes(ops); ++i) {
+            auto *node = ggml_graph_node(ops, i);
+            for (auto *src : node->src)
+                if (src && src->op == GGML_OP_NONE)
+                    ggml_backend_sched_set_tensor_backend(schedule.get(), src, backend);
+            if (node->op == GGML_OP_MUL_MAT && ggml_backend_supports_op(blas.get(), node))
+                ggml_backend_sched_set_tensor_backend(schedule.get(), node, blas.get());
+        }
+        require(ggml_backend_sched_alloc_graph(schedule.get(), ops),
+                "failed to allocate CPU graph");
+        return;
+    }
+#endif
     require(ggml_gallocr_alloc_graph(allocator.get(), ops), "activation allocation failed");
 }
 void graph::run(const float *data, float *result, const float *act) {
     ggml_backend_tensor_set(input, data, 0, ggml_nbytes(input));
     if (actions)
         ggml_backend_tensor_set(actions, act, 0, ggml_nbytes(actions));
-    require(ggml_backend_graph_compute(backend, ops) == GGML_STATUS_SUCCESS,
-            "graph execution failed");
+    const auto status = schedule ? ggml_backend_sched_graph_compute(schedule.get(), ops)
+                                 : ggml_backend_graph_compute(backend, ops);
+    require(status == GGML_STATUS_SUCCESS, "graph execution failed");
     ggml_backend_tensor_get(output, result, 0, ggml_nbytes(output));
 }
 } // namespace jepa
