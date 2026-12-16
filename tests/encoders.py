@@ -5,6 +5,7 @@ from pathlib import Path
 
 import torch
 from cleanjepa import ViTEncoder, save_pretrained
+from cleanjepa.models.video_vit import VideoViTEncoder
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "convert"))
 from convert_to_gguf import convert_bundle
@@ -31,6 +32,24 @@ def generate(root):
         ref = model(x, return_tokens="cls") if cls else model(x, return_tokens="patches").mean(1)
         x.numpy().tofile(folder / "pixels.bin")
         ref.numpy().tofile(folder / "states.bin")
+
+    clip = torch.randn(2, 3, 4, 16, 16)
+    for name, position in [("vjepa", "sincos"), ("vjepa2", "rope")]:
+        folder = root / name
+        model = VideoViTEncoder(
+            num_frames=4,
+            img_size=16,
+            patch_size=4,
+            tubelet_size=2,
+            embed_dim=64,
+            depth=2,
+            heads=4,
+            pos_embed_type=position,
+        ).eval()
+        save_pretrained(model, folder / "bundle")
+        convert_bundle(folder / "bundle", folder / "model.gguf")
+        clip.numpy().tofile(folder / "pixels.bin")
+        model(clip).mean(1).numpy().tofile(folder / "states.bin")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ int main(int argc, char **argv) {
     const jepa_config c = jepa_model_config(model);
     printf("image=%u patch=%u dim=%u depth=%u heads=%u cls=%u\n", c.image_size, c.patch_size, c.dim,
            c.depth, c.heads, c.cls);
+    printf("frames=%u\n", jepa_model_frames(model));
     if (c.action_dim)
         printf("actions=%u history=%u pred_depth=%u pred_heads=%u\n", c.action_dim, c.history,
                c.pred_depth, c.pred_heads);

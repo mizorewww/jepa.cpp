@@ -80,7 +80,7 @@ tensor graph::norm(const string &prefix, tensor x, float eps) {
     x = ggml_norm(g, x, eps);
     return ggml_add(g, ggml_mul(g, x, w.at(prefix + ".weight")), w.at(prefix + ".bias"));
 }
-tensor graph::attention(tensor qkv, int heads) {
+tensor graph::attention(tensor qkv, int heads, bool rope) {
     // [3*inner,T*B] -> three strided [head_width,T,heads,B] views.
     const int64_t inner = qkv->ne[0] / 3, h = inner / heads;
     auto part = [&](int i) {
@@ -88,7 +88,17 @@ tensor graph::attention(tensor qkv, int heads) {
                                steps * qkv->nb[1], i * inner * qkv->nb[0]);
         return ggml_permute(g, v, 0, 2, 1, 3);
     };
-    auto *scores = ggml_mul_mat(g, part(1), part(0));
+    auto rotate = [&](tensor x) {
+        if (!rope)
+            return x;
+        // Swap adjacent channels. The exported sine table includes the alternating sign.
+        auto *pairs = ggml_cont_2d(g, x, 2, ggml_nelements(x) / 2);
+        auto *swapped = ggml_reshape_4d(g, ggml_roll(g, pairs, 1, 0, 0, 0), h, steps, heads, batch);
+        auto *original = ggml_reshape_4d(g, pairs, h, steps, heads, batch);
+        return ggml_add(g, ggml_mul(g, original, w.at("encoder.rope_cos")),
+                        ggml_mul(g, swapped, w.at("encoder.rope_sin")));
+    };
+    auto *scores = ggml_mul_mat(g, rotate(part(1)), rotate(part(0)));
     auto *prob = ggml_soft_max_ext(g, scores, mask, 1.0f / std::sqrt(float(h)), 0);
     auto *v = ggml_cont(g, ggml_transpose(g, part(2)));
     auto *mixed = ggml_mul_mat(g, v, prob);

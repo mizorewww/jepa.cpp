@@ -21,6 +21,7 @@ const char *jepa_error(void);
 int jepa_model_load(const char *path, jepa_model **out);
 void jepa_model_free(jepa_model *model);
 jepa_config jepa_model_config(const jepa_model *model);
+uint32_t jepa_model_frames(const jepa_model *model);
 
 // The model must outlive its contexts. Each context supports one call at a time.
 // Device is a ggml device name, e.g. "CPU". threads applies to the CPU backend.
@@ -39,7 +40,7 @@ typedef struct {
     size_t size;
 } jepa_output;
 
-// [T,3,image_size,image_size] -> [T,D]. CLS or mean of patches for a CLS-free encoder.
+// [B,3,frames,image_size,image_size] -> [B,D]. CLS or mean of patches for a CLS-free encoder.
 int jepa_encode(jepa_context *ctx, jepa_input pixels, jepa_output states);
 // [H,D], [H-1+K,A] -> [H+K,D]. Includes initial history. 1 <= H <= history.
 int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_output trajectory);

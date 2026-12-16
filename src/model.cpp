@@ -64,8 +64,25 @@ struct schema {
                     c.depth && c.depth <= 256 && std::isfinite(model.eps) && model.eps > 0,
                 "invalid encoder dimensions or epsilon");
         const int64_t side = c.image_size / c.patch_size;
-        linear("encoder.patch_embed", 3LL * c.patch_size * c.patch_size, d);
-        tensor("encoder.pos_embed", d, side * side + c.cls);
+        if (gguf_find_key(file, "jepa.frames") >= 0) {
+            model.frames = number("jepa.frames");
+            model.tubelet = number("jepa.tubelet");
+            const auto position = text("jepa.position");
+            require(!c.cls && !c.action_dim && model.frames && model.frames <= 65536 &&
+                        model.tubelet && model.frames % model.tubelet == 0 &&
+                        (position == "absolute" || position == "rope"),
+                    "invalid video configuration");
+            model.rope = position == "rope";
+        }
+        const int64_t tokens = side * side * (model.frames / model.tubelet) + c.cls;
+        linear("encoder.patch_embed", 3LL * c.patch_size * c.patch_size * model.tubelet, d);
+        if (model.rope) {
+            require((d / c.heads) % 2 == 0, "RoPE needs even head width");
+            tensor("encoder.rope_cos", d / c.heads, tokens);
+            tensor("encoder.rope_sin", d / c.heads, tokens);
+        } else {
+            tensor("encoder.pos_embed", d, tokens);
+        }
         if (c.cls)
             tensor("encoder.cls_token", d);
         for (uint32_t i = 0; i < c.depth; ++i) {
@@ -125,6 +142,9 @@ int jepa_model_load(const char *path, jepa_model **out) {
                 "unexpected model tensors");
         *out = m.release();
     });
+}
+uint32_t jepa_model_frames(const jepa_model *m) {
+    return m ? m->frames : 0;
 }
 void jepa_model_free(jepa_model *m) {
     delete m;

@@ -74,8 +74,9 @@ int main(int argc, char **argv) try {
     check(jepa_encode(ctx, {pixels.data(), pixels.size()}, {encoded.data(), encoded.size()}));
     compare("encode", encoded, states);
     floats first(cfg.dim);
-    check(jepa_encode(ctx, {pixels.data(), 3UL * cfg.image_size * cfg.image_size},
-                      {first.data(), first.size()}));
+    check(jepa_encode(
+        ctx, {pixels.data(), 3UL * jepa_model_frames(raw) * cfg.image_size * cfg.image_size},
+        {first.data(), first.size()}));
     compare("single", first, floats(states.begin(), states.begin() + cfg.dim));
     if (!jepa_encode(ctx, {pixels.data(), pixels.size() - 1}, {first.data(), first.size()}))
         throw std::runtime_error("accepted invalid frame count");

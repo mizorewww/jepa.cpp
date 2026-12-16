@@ -217,7 +217,8 @@ int main(int argc, char **argv) try {
 
     if (cmd == "encode") {
         const size_t frame =
-            mul_checked(3u, mul_checked(cfg.image_size, cfg.image_size, "frame"), "frame");
+            mul_checked(3u * jepa_model_frames(model.get()),
+                        mul_checked(cfg.image_size, cfg.image_size, "frame"), "frame");
         const floats pixels = read_f32(argv[3], "pixels");
         if (!cfg.dim)
             fail("invalid model dim");

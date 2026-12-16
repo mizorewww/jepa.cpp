@@ -10,6 +10,8 @@ using weights = std::unordered_map<std::string, ggml_tensor *>;
 struct jepa_model {
     jepa_config cfg{};
     float eps;
+    uint32_t frames = 1, tubelet = 1;
+    bool rope = false;
     bool silu = false;
     ggml_context_ptr storage;
     weights tensors;

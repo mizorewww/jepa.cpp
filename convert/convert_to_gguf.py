@@ -13,6 +13,7 @@ import numpy as np
 import torch
 from cleanjepa.hub import CONFIG_FILENAME, HUB_FORMAT, WEIGHTS_FILENAME, from_pretrained
 from cleanjepa.models import ARPredictor, JEPAWorldModel, MLPProjector, ViTEncoder
+from cleanjepa.models.video_vit import VideoViTEncoder, rope_cos_sin_3d
 from torch import nn
 
 TYPES = {name.lower(): gguf.GGMLQuantizationType[name] for name in ("F32", "F16", "Q8_0", "Q4_0")}
@@ -22,23 +23,49 @@ def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
     """Fold inference-only affine transforms and preserve CleanJepa parameter names."""
     wm = model if isinstance(model, JEPAWorldModel) else None
     enc = wm.encoder if wm else model
+    video = isinstance(enc, VideoViTEncoder)
     if (
-        not isinstance(enc, ViTEncoder)
+        not isinstance(enc, (ViTEncoder, VideoViTEncoder))
         or enc.num_register_tokens
-        or enc.patch_embed.in_channels != 3
+        or (enc.tubelet_embed if video else enc.patch_embed).in_channels != 3
     ):
         raise ValueError("Expected a three-channel ViT without registers")
     fields = dict(
         version=1,
-        image_size=enc.img_size,
+        image_size=enc.h_grid * enc.patch_size if video else enc.img_size,
         patch_size=enc.patch_size,
         dim=enc.embed_dim,
         depth=len(enc.blocks),
         heads=enc.blocks[0].heads,
-        cls=int(enc.use_cls_token),
+        cls=int(not video and enc.use_cls_token),
         norm_eps=float(enc.norm_eps),
         action_dim=0,
     )
+    if video:
+        if wm:
+            raise ValueError("Expected a standalone VideoViTEncoder")
+        rope = enc.pos_embed_type == "rope"
+        fields.update(
+            frames=enc.t_grid * enc.tubelet_size,
+            tubelet=enc.tubelet_size,
+            position="rope" if rope else "absolute",
+        )
+        state = {
+            k.replace("tubelet_embed", "patch_embed"): v
+            for k, v in enc.state_dict(prefix="encoder.").items()
+        }
+        if rope:
+            width = enc.embed_dim // enc.heads
+            if width % 2:
+                raise ValueError("RoPE needs even head width")
+            cos, sin = rope_cos_sin_3d(
+                width, (enc.t_grid, enc.h_grid, enc.w_grid), theta=enc.rope_theta
+            )
+            pad = (0, width - cos.shape[-1])
+            sin[..., ::2] *= -1
+            state["encoder.rope_cos"] = nn.functional.pad(cos[0, 0], pad, value=1)
+            state["encoder.rope_sin"] = nn.functional.pad(sin[0, 0], pad)
+        return fields, state
     if wm:
         if (
             not enc.use_cls_token
