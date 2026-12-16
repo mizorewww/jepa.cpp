@@ -42,6 +42,13 @@ if(JEPA_TESTS)
         set_tests_properties(reference PROPERTIES FIXTURES_SETUP reference)
         add_test(NAME parity COMMAND jepa-parity ${sample})
         set_tests_properties(parity PROPERTIES FIXTURES_REQUIRED reference)
+        add_test(NAME encoders COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/encoders.py ${sample})
+        set_tests_properties(encoders PROPERTIES FIXTURES_SETUP encoders)
+        foreach(model ijepa lejepa)
+            add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
+            set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED encoders)
+        endforeach()
         if(JEPA_TOOLS)
             add_test(NAME loader COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_loader.py $<TARGET_FILE:jepa-info>)

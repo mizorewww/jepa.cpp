@@ -1,0 +1,37 @@
+"""Export patch-mean I-JEPA and CLS LeJEPA encoders and compare against eval mode."""
+
+import sys
+from pathlib import Path
+
+import torch
+from cleanjepa import ViTEncoder, save_pretrained
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "convert"))
+from convert_to_gguf import convert_bundle
+
+
+@torch.inference_mode()
+def generate(root):
+    torch.manual_seed(2026)
+    x = torch.randn(4, 3, 16, 16)
+    for cls in (True, False):
+        folder = root / ("lejepa" if cls else "ijepa")
+        model = ViTEncoder(
+            img_size=16,
+            patch_size=4,
+            embed_dim=32,
+            depth=2,
+            heads=4,
+            use_cls_token=cls,
+            pos_embed_type="learned" if cls else "sincos",
+            norm_eps=1e-5 if cls else 1e-6,
+        ).eval()
+        save_pretrained(model, folder / "bundle")
+        convert_bundle(folder / "bundle", folder / "model.gguf")
+        ref = model(x, return_tokens="cls") if cls else model(x, return_tokens="patches").mean(1)
+        x.numpy().tofile(folder / "pixels.bin")
+        ref.numpy().tofile(folder / "states.bin")
+
+
+if __name__ == "__main__":
+    generate(Path(sys.argv[1]))
