@@ -8,3 +8,5 @@ __pycache__/
 *.safetensors
 *.bin
 .DS_Store
+/bindings/rust/target/
+/bindings/swift/.build/
