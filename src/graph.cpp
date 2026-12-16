@@ -101,6 +101,8 @@ void graph::finish(tensor result) {
         if (node->op == GGML_OP_MUL_MAT && node->src[0]->type == GGML_TYPE_F32) {
             ggml_prec_set_src(node, GGML_PREC_F32, 1);
             ggml_prec_set_acc(node, GGML_PREC_F32);
+            if (!ggml_backend_supports_op(backend, node))
+                ggml_prec_set_src(node, GGML_PREC_UNDEFINED, 1);
         }
         if (!ggml_backend_supports_op(backend, node))
             throw std::runtime_error(string("unsupported backend operation: ") +
