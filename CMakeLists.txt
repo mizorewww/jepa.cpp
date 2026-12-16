@@ -75,6 +75,9 @@ if(JEPA_TESTS)
         add_test(NAME reference COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/reference.py ${sample})
         set_tests_properties(reference PROPERTIES FIXTURES_SETUP reference)
+        add_test(NAME work_count COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/bound.py ${sample}/model.gguf)
+        set_tests_properties(work_count PROPERTIES FIXTURES_REQUIRED reference)
         add_test(NAME parity COMMAND jepa-parity ${sample})
         set_tests_properties(parity PROPERTIES FIXTURES_REQUIRED reference)
         add_test(NAME encoders COMMAND ${Python3_EXECUTABLE}

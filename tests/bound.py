@@ -1,0 +1,44 @@
+"""Check each execution mode against an independent count for the tiny LeWM fixture."""
+
+import sys
+from pathlib import Path
+
+from gguf import GGUFReader
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bench.bound import dense_flops
+
+
+def check(model, samples, horizon, *, causal=False, reuse=False, **backend):
+    # Two blocks, three observed frames, 32 channels and 2 heads of width 64.
+    pairs = 5 if causal else 9
+    attention = 2 * 2 * pairs * 128
+    qkv = 2 * 3 * 32 * (3 * 128)
+    # Block 0 processes all frames. Block 1 keeps only the last after attention.
+    projected = (3 + 1) * (128 * 32 + 2 * 32 * 2048)
+    head = 2 * 32 * 2048
+    action = 2 * 32 + 32 * 32 + 2 * 32 * (6 * 32)
+    positions = horizon + 2 if reuse else horizon * 3
+    macs = horizon * (attention + qkv + projected + head) + positions * action
+    expected = 2 * samples * macs
+    actual = dense_flops(model, samples, horizon, **backend)
+    if actual != expected:
+        raise AssertionError((backend, samples, horizon, actual, expected))
+
+
+if __name__ == "__main__":
+    fixture = GGUFReader(sys.argv[1])
+    for s in (8, 16, 17, 64):
+        for k in (1, 2, 8, 16, 17):
+            reuse = 1 < k <= 16
+            check(fixture, s, k)
+            check(fixture, s, k, cpu=True, causal=True)
+            check(fixture, s, k, metal=True, reuse=reuse)
+            check(
+                fixture,
+                s,
+                k,
+                avx512_single=True,
+                causal=True,
+                reuse=reuse and s >= 16 and s % 8 == 0,
+            )
