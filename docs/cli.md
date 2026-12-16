@@ -29,10 +29,11 @@ Let `img = image_size`, `D = dim`, `A = action_dim`, and `history` be read from 
 | `score` | `STATES` `[H, D]`, `PAST` `[H-1, A]`, `CANDIDATES` `[S, K, A]`, `GOAL` `[D]`, `K` | `OUT` `[S]` | World model (`A > 0`), `1 <= H <= history`, `K >= 1`, `S >= 1` (`cand_floats % (K * A) == 0`) |
 | `plan` | `STATES` `[H, D]`, `PAST` `[H-1, A]`, `GOAL` `[D]`, `K` | `OUT` `[K, A]` | World model (`A > 0`), `1 <= H <= history`, `K >= 1` |
 
-Notes:
+For video, pass `[T, 3, frames, img, img]` with T independent clips. Check `frames` using `jepa-info`.
+
 - **Empty past actions (`H = 1`)**: Pass `-` (or a 0-byte file) for `PAST` in `score` and `plan`. When `H > 1`, `PAST` must contain exactly `(H - 1) * A` floats.
 - **`rollout` output**: Includes the `H` initial history states followed by `K` predicted states.
-- **`score` output**: Final squared L2 distance to `GOAL` for each of the `S` candidates, in input order.
+- **`score` output**: Final squared L2 distance to `GOAL` for each candidate in input order, or mean absolute error for V-JEPA 2-AC.
 - **`plan` output**: Planned normalized action sequence `[K, A]` minimizing `jepa_score`.
 
 ## Environment Variables
@@ -97,7 +98,7 @@ JEPA_PLAN_METHOD=cem JEPA_PLAN_SAMPLES=64 JEPA_PLAN_ELITES=8 JEPA_PLAN_SEED=42 \
   jepa-cli plan model.gguf states_h3.f32 past_2.f32 goal.f32 8 planned.f32
 
 # Plan K=8 actions on Metal using MPPI and action clamping
-JEPA_DEVICE=Metal JEPA_PLAN_METHOD=mppi JEPA_PLAN_TEMPERATURE=0.2 \
+JEPA_DEVICE=MTL0 JEPA_PLAN_METHOD=mppi JEPA_PLAN_TEMPERATURE=0.2 \
   JEPA_PLAN_ACTION_MIN=-1 JEPA_PLAN_ACTION_MAX=1 \
   jepa-cli plan model.gguf state_h1.f32 - goal.f32 8 planned.f32
 ```

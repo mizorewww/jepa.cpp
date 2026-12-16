@@ -25,6 +25,9 @@ with jepa.load(case / "model.gguf", device="CPU", threads=2) as model:
     candidates = np.fromfile(case / "candidates.bin", "<f4").reshape(5, 8, 2)
     costs = model.score(states[:3], actions[:2], candidates, states[3])
     print(costs.argmin())
+    params = jepa.Plan(method="cem", horizon=8, samples=64, elites=8)
+    sequence = model.plan(states[:3], actions[:2], states[3], params)
+    print(sequence[0])
 ```
 
 Each call returns a new NumPy array. Use `with model.context(threads=4) as ctx` to create an
@@ -32,11 +35,12 @@ independent execution context. Closing the model closes its contexts first.
 
 ## Rust and Swift
 
-These examples exercise loading, configuration and destruction through the C ABI. Run them from
+Both libraries provide model and context handles, encoding, rollout and scoring. Run tests from
 the repository root with Cargo or SwiftPM installed.
 
 ```sh
-cargo run --manifest-path bindings/rust/Cargo.toml -- build/sample/model.gguf
+cargo test --manifest-path bindings/rust/Cargo.toml
+swift test --package-path bindings/swift
 swift run --package-path bindings/swift jepa-smoke "$PWD/build/sample/model.gguf"
 ```
 

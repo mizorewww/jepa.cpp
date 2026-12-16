@@ -18,7 +18,7 @@ actions already taken separate from the actions under consideration.
 Here a0 and a1 are observed. Each candidate supplies its own u0, u1 and u2. When the window
 slides, the oldest pair leaves and position indices start at zero again.
 
-The score is the squared distance between the final state and the goal. For a goal of (1, 1),
+For LeWM, the score is the squared distance between the final state and the goal. For a goal of (1, 1),
 two predictions (1, 2) and (3, 5) score 1 and 20. The lower score wins. After executing the
 first action, observe the world again and repeat the decision with the new history.
 
@@ -34,4 +34,5 @@ contiguous row-major float32 values normalized exactly as in training.
 | Roll out | H states and H−1+K actions | H initial and K predicted states |
 | Score | H states, H−1 past actions, S sequences of K future actions, one goal | S costs in input order |
 
+Check the [model-specific input and scoring conventions](models.md).
 Read the [performance protocol](performance.md) before comparing devices or precision formats.

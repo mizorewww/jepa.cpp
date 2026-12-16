@@ -49,15 +49,15 @@ build/jepa-info build/model.gguf
 ```
 
 The converter reads a [CleanJepa](https://github.com/HappyFox001/CleanJepa) v2 bundle containing
-`config.json` and `model.safetensors`. Supported inputs include plain RGB ViTs with CLS or
-mean patch pooling and projected CLS LeWM models with a direct head. The CLI consumes
+`config.json` and `model.safetensors`. The [support matrix](https://mizorewww.github.io/jepa.cpp/models/) covers
+I-JEPA, CLS encoders, V-JEPA, V-JEPA 2, LeWM, patch prediction, V-JEPA 2-AC and H-JEPA. The CLI consumes
 normalized tensors. See [file formats and planner options](https://mizorewww.github.io/jepa.cpp/cli/).
 
 ## Development status
 
 The API and model schema are under development. The C interface is in [jepa.h](include/jepa.h)
 and [jepa-plan.h](include/jepa-plan.h). [Language examples](https://mizorewww.github.io/jepa.cpp/bindings/)
-cover Python inference and model inspection in Rust and Swift.
+cover encoding, rollout and scoring in Python, Rust and Swift. Python also supports planning.
 
 For a bug report, include the model architecture, backend, build revision and a minimal reproduction.
 For a new model, include a numerical comparison against the same weights in the reference runtime.
