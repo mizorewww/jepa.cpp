@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #if defined(__APPLE__) || defined(__linux__)
 #include <sys/resource.h>
@@ -66,8 +68,9 @@ static double ms(clock_type::time_point start) {
     return std::chrono::duration<double, std::milli>(clock_type::now() - start).count();
 }
 int main(int argc, char **argv) try {
-    if (argc != 7)
-        throw std::invalid_argument("usage: jepa-bench MODEL DEVICE THREADS S K RUNS");
+    if (argc != 7 && argc != 8)
+        throw std::invalid_argument(
+            "usage: jepa-bench MODEL DEVICE THREADS S K RUNS [REFERENCE.bin]");
     if (!argv[1] || !*argv[1])
         throw std::invalid_argument("expected a model path");
     if (!valid_device(argv[2]))
@@ -79,6 +82,15 @@ int main(int argc, char **argv) try {
                  n_runs = static_cast<size_t>(runs);
     if (s > max_floats || n_runs > std::vector<double>().max_size())
         throw std::invalid_argument("argument exceeds buffer capacity");
+    floats reference;
+    if (argc == 8) {
+        std::ifstream input(argv[7], std::ios::binary | std::ios::ate);
+        if (!input || input.tellg() != std::streamoff(s * sizeof(float)))
+            throw std::invalid_argument("expected one FP32 reference cost per candidate");
+        reference.resize(s);
+        if (!input.seekg(0).read(reinterpret_cast<char *>(reference.data()), s * sizeof(float)))
+            throw std::runtime_error("cannot read reference costs");
+    }
     auto start = clock_type::now();
     jepa_model *raw = nullptr;
     check(jepa_model_load(argv[1], &raw));
@@ -111,6 +123,8 @@ int main(int argc, char **argv) try {
     const auto states = inputs(state_size), past = inputs(past_size),
                candidates = inputs(candidate_size), goal = inputs(d);
     floats costs(s);
+    const auto ref_best = std::min_element(reference.begin(), reference.end()) - reference.begin();
+    float max_error = 0;
     auto run = [&] {
         const auto t = clock_type::now();
         check(jepa_score(handle, {states.data(), states.size()},
@@ -118,9 +132,20 @@ int main(int argc, char **argv) try {
                          {candidates.data(), candidates.size()}, {goal.data(), goal.size()},
                          {costs.data(), costs.size()}));
         const auto elapsed = ms(t);
-        for (auto cost : costs)
-            if (!std::isfinite(cost))
+        for (size_t i = 0; i < s; ++i) {
+            if (!std::isfinite(costs[i]))
                 throw std::runtime_error("nonfinite cost");
+            if (!reference.empty()) {
+                const float diff = std::abs(costs[i] - reference[i]);
+                if (!std::isfinite(diff) || diff > 1e-4f + 1e-4f * std::abs(reference[i]))
+                    throw std::runtime_error("reference mismatch at candidate " +
+                                             std::to_string(i));
+                max_error = std::max(max_error, diff);
+            }
+        }
+        if (!reference.empty() &&
+            std::min_element(costs.begin(), costs.end()) - costs.begin() != ref_best)
+            throw std::runtime_error("winning candidate changed");
         return elapsed;
     };
     const double first = run();
@@ -134,6 +159,8 @@ int main(int argc, char **argv) try {
         times[static_cast<size_t>((static_cast<std::uint64_t>(n_runs) * 95 + 99) / 100 - 1)];
     const auto best = std::min_element(costs.begin(), costs.end());
     const auto rss_kib = peak_rss_kib();
+    if (!reference.empty())
+        std::printf("verified_costs=%zu max_abs=%.8g\n", s, max_error);
     std::printf("device=%s threads=%d S=%d K=%d H=%zu runs=%d load_ms=%.6f first_ms=%.6f "
                 "median_ms=%.6f p95_ms=%.6f best=%td cost=%.8g input_rows=%zu peak_rss_kib=%llu\n",
                 argv[2], threads, samples, horizon, h, runs, load, first, median, p95,

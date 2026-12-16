@@ -50,6 +50,17 @@ outside the process resident set.
 The score includes the host-to-device transfers and cost reduction. It excludes image encoding,
 candidate generation and the outer planning loop.
 
+For a CLS world model, generate a reference file with exactly the benchmark inputs.
+Both programs use MT19937 seeded with 2026 and the same mapping of the top 24 bits
+to normalized FP32 inputs. The optional final argument to `jepa-bench` checks all
+costs and the winning index after each call, outside the timed interval. A mismatch
+fails the run. Use the same reference file on other hosts with the same weights.
+
+```sh
+python bench/score_reference.py build/sample/bundle 64 8 build/reference.bin
+build/jepa-bench build/sample/model.gguf CPU 4 64 8 40 build/reference.bin
+```
+
 Let W count matrix elements evaluated on every frame. This includes the action encoder,
 adaptive modulation, all QKV projections and all attention output and MLP projections except
 in the final block. Let P count matrix elements in that last block's output projection,

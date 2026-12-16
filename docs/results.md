@@ -190,3 +190,20 @@ python bench/bound.py build/trained/model.gguf 64 8 --avx512-single --packed-gel
 python bench/bound.py build/trained/model.gguf 64 8 --cpu --packed-gelu \
   --peak-gflops 1314.56 --median-ms 5.716328
 ```
+
+
+### Repeat with a PyTorch oracle
+
+A later 40-call run used the [full cost check](performance.md#reproduce-the-dense-scoring-count)
+against the trained bundle. Each call returned 64 finite costs in the expected order
+and selected candidate 26. The table reports the largest absolute error across all calls.
+
+| Device | Workers | Median (ms) | p95 (ms) | Max absolute error |
+| --- | ---: | ---: | ---: | ---: |
+| M3 Max CPU | 8 | 4.317 | 5.017 | 0.0000763 |
+| M3 Max Metal | 8 | 4.491 | 5.447 | 0.0000649 |
+| Ryzen Z1 Extreme | 1 | 19.687 | 20.211 | 0.0000611 |
+| Ryzen Z1 Extreme | 8 | 5.833 | 6.076 | 0.0000611 |
+
+The single-worker run exceeded the 18.112 ms fixed-implementation target. Performance
+varies on this shared host. The earlier 1.478× result has not held across sessions.

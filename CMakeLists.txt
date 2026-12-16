@@ -117,6 +117,14 @@ if(JEPA_TESTS)
             set_tests_properties(quantization PROPERTIES FIXTURES_REQUIRED reference)
         endif()
         if(JEPA_TOOLS)
+            add_test(NAME score_reference COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/bench/score_reference.py ${sample}/bundle
+                64 8 ${sample}/bench-reference.bin)
+            set_tests_properties(score_reference PROPERTIES FIXTURES_REQUIRED reference
+                FIXTURES_SETUP score_reference)
+            add_test(NAME checked_bench COMMAND jepa-bench ${sample}/model.gguf CPU
+                2 64 8 3 ${sample}/bench-reference.bin)
+            set_tests_properties(checked_bench PROPERTIES FIXTURES_REQUIRED "reference;score_reference")
             add_test(NAME cli COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:jepa-cli> ${sample})
             set_tests_properties(cli PROPERTIES FIXTURES_REQUIRED reference)
