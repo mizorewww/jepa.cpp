@@ -31,6 +31,7 @@ if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
             COMPILE_OPTIONS "-march=native")
     endif()
     if(JEPA_AVX512)
+        set(jepa_x86_kernels ON)
         target_sources(jepa PRIVATE src/avx512.cpp)
         target_compile_definitions(jepa PRIVATE JEPA_AVX512)
         set_source_files_properties(src/avx512.cpp PROPERTIES
@@ -68,6 +69,15 @@ if(JEPA_TESTS)
     add_executable(test-gelu tests/gelu.cpp)
     target_compile_features(test-gelu PRIVATE cxx_std_17)
     add_test(NAME gelu COMMAND test-gelu)
+
+    if(jepa_x86_kernels)
+        add_executable(test-projection tests/projection_main.cpp tests/projection.cpp)
+        target_compile_features(test-projection PRIVATE cxx_std_17)
+        set_source_files_properties(tests/projection.cpp PROPERTIES
+            COMPILE_OPTIONS "-mavx512f;-mfma")
+        add_test(NAME projection COMMAND test-projection)
+        set_tests_properties(projection PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 
     add_executable(test-plan tests/test-plan.cpp src/plan.cpp)
     target_include_directories(test-plan PRIVATE include)
