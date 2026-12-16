@@ -5,6 +5,7 @@
 #include "avx512.h"
 #endif
 #include <cmath>
+#include <cstring>
 #include <ggml-cpu.h>
 #ifdef JEPA_BLAS
 #include <ggml-blas.h>
@@ -160,18 +161,32 @@ tensor graph::attention(tensor qkv, int heads, const char *rope, int64_t groups,
                         ggml_mul(g, swapped, table(".rope_sin")));
     };
     auto *q = rotate(part(0)), *k = rotate(part(1));
-    if (!mask && length >= 512 && h == 64) {
+    // The Metal flash kernel can lose enough precision to change real RoPE
+    // embeddings. Keep FP32 and split queries while preserving the full key set.
+    const bool tiled =
+        !mask && rope && length >= 512 &&
+        std::strncmp(ggml_backend_dev_name(ggml_backend_get_device(backend)), "MTL", 3) == 0;
+    if (!tiled && !mask && length >= 512 && h == 64) {
         auto *mixed =
             ggml_flash_attn_ext(g, q, k, part(2), nullptr, 1.f / std::sqrt(float(h)), 0, 0);
         ggml_prec_set_acc(mixed, GGML_PREC_F32);
         if (ggml_backend_supports_op(backend, mixed))
             return ggml_reshape_2d(g, mixed, inner, length * groups);
     }
-    auto *scores = ggml_mul_mat(g, k, q);
-    auto *prob =
-        ggml_soft_max_ext(g, scores, causal ? mask : nullptr, 1.0f / std::sqrt(float(h)), 0);
     auto *v = ggml_cont(g, ggml_transpose(g, part(2)));
-    auto *mixed = ggml_mul_mat(g, v, prob);
+    // At most eight tiles per block. Round the query count up to 64.
+    const int64_t chunk = tiled ? ((length + 511) / 512) * 64 : length;
+    tensor mixed = nullptr;
+    for (int64_t start = 0; start < length; start += chunk) {
+        auto *query = tiled ? ggml_view_4d(g, q, h, std::min(chunk, length - start), heads, groups,
+                                           q->nb[1], q->nb[2], q->nb[3], start * q->nb[1])
+                            : q;
+        auto *scores = ggml_mul_mat(g, k, query);
+        auto *prob =
+            ggml_soft_max_ext(g, scores, causal ? mask : nullptr, 1.0f / std::sqrt(float(h)), 0);
+        auto *tile = ggml_mul_mat(g, v, prob);
+        mixed = mixed ? ggml_concat(g, mixed, tile, 1) : tile;
+    }
     return ggml_cont_2d(g, ggml_permute(g, mixed, 0, 2, 1, 3), inner, length * groups);
 }
 tensor graph::gelu(tensor x) {
