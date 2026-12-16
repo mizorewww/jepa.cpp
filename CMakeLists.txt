@@ -67,6 +67,10 @@ if(JEPA_TESTS)
             set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
         endforeach()
         if(BUILD_SHARED_LIBS)
+            add_test(NAME python_api COMMAND ${CMAKE_COMMAND} -E env
+                "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/python_api.py ${sample})
+            set_tests_properties(python_api PROPERTIES FIXTURES_REQUIRED "reference;encoders;patches")
             add_test(NAME quantization COMMAND ${CMAKE_COMMAND} -E env
                 "JEPA_LIB=$<TARGET_FILE:jepa>" ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/bench/quantize.py ${sample}/bundle ${sample}/quantized)

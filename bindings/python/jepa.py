@@ -17,6 +17,7 @@ __all__ = [
     "Context",
     "JepaError",
     "Model",
+    "Plan",
     "load",
 ]
 
@@ -36,6 +37,49 @@ class _JepaConfig(ctypes.Structure):
         ("pred_depth", ctypes.c_uint32),
         ("pred_heads", ctypes.c_uint32),
     ]
+
+
+class _JepaPlanParams(ctypes.Structure):
+    _fields_ = [
+        ("method", ctypes.c_int),
+        ("horizon", ctypes.c_uint32),
+        ("samples", ctypes.c_uint32),
+        ("iterations", ctypes.c_uint32),
+        ("elites", ctypes.c_uint32),
+        ("init_std", ctypes.c_float),
+        ("min_std", ctypes.c_float),
+        ("momentum", ctypes.c_float),
+        ("temperature", ctypes.c_float),
+        ("action_min", ctypes.c_float),
+        ("action_max", ctypes.c_float),
+        ("seed", ctypes.c_uint64),
+    ]
+
+
+@dataclass(frozen=True)
+class Plan:
+    method: str = "cem"
+    horizon: int = 1
+    samples: int = 128
+    iterations: int = 6
+    elites: int = 16
+    init_std: float = 1.0
+    min_std: float = 0.01
+    momentum: float = 0.1
+    temperature: float = 0.1
+    action_min: float = 0.0
+    action_max: float = 0.0
+    seed: int = 0
+
+    def _raw(self):
+        if self.method not in ("cem", "mppi"):
+            raise ValueError("method must be cem or mppi")
+        for name in ("horizon", "samples", "iterations", "elites"):
+            if not 0 < getattr(self, name) < 2**32:
+                raise ValueError(f"invalid {name}")
+        if not 0 <= self.seed < 2**64:
+            raise ValueError("invalid seed")
+        return _JepaPlanParams(**(vars(self) | {"method": int(self.method == "mppi")}))
 
 
 class _JepaInput(ctypes.Structure):
@@ -139,6 +183,21 @@ def _configure_lib(lib: ctypes.CDLL) -> ctypes.CDLL:
         _JepaOutput,
     ]
     lib.jepa_score.restype = ctypes.c_int
+    lib.jepa_plan_error.argtypes = []
+    lib.jepa_plan_error.restype = ctypes.c_char_p
+    lib.jepa_plan.argtypes = [
+        ctypes.c_void_p,
+        _JepaInput,
+        _JepaInput,
+        _JepaInput,
+        ctypes.POINTER(_JepaPlanParams),
+        _JepaOutput,
+    ]
+    lib.jepa_plan.restype = ctypes.c_int
+    lib.jepa_model_tokens.argtypes = [ctypes.c_void_p]
+    lib.jepa_model_tokens.restype = ctypes.c_uint32
+    lib.jepa_model_cost.argtypes = [ctypes.c_void_p]
+    lib.jepa_model_cost.restype = ctypes.c_int
     return lib
 
 
@@ -258,14 +317,7 @@ class Context:
                 raise JepaError(rc, _last_error(self._lib))
         return out
 
-    def score(
-        self,
-        states: np.ndarray,
-        past: np.ndarray | None,
-        candidates: np.ndarray,
-        goal: np.ndarray,
-    ) -> np.ndarray:
-        """Score [S, K, A] candidate sequences against goal [D], returning [S] costs."""
+    def _planning_inputs(self, states, past, goal):
         cfg = self._model.config
         st = _as_f32(states, ndim=2, name="states")
         h, d = st.shape
@@ -285,6 +337,45 @@ class Context:
                     f"past must have shape ({h - 1}, {cfg.action_dim}), got {pa.shape}"
                 )
 
+        gl = _as_f32(goal, ndim=1, name="goal")
+        if gl.shape != (cfg.dim,):
+            raise ValueError(f"goal must have shape ({cfg.dim},), got {gl.shape}")
+
+        return st, pa, gl
+
+    def plan(
+        self, states: np.ndarray, past: np.ndarray | None, goal: np.ndarray, params: Plan = Plan()
+    ) -> np.ndarray:
+        """Plan normalized [K,A] actions using CEM or MPPI."""
+        st, pa, gl = self._planning_inputs(states, past, goal)
+        raw = params._raw()
+        out = np.empty((raw.horizon, self._model.config.action_dim), dtype=np.float32)
+        with self._lock:
+            if self._handle is None:
+                raise RuntimeError("jepa context is closed")
+            rc = self._lib.jepa_plan(
+                self._handle,
+                _to_input(st),
+                _to_input(pa),
+                _to_input(gl),
+                ctypes.byref(raw),
+                _to_output(out),
+            )
+            if rc:
+                msg = self._lib.jepa_plan_error() or b"jepa_plan failed"
+                raise JepaError(rc, msg.decode("utf-8", errors="replace"))
+        return out
+
+    def score(
+        self,
+        states: np.ndarray,
+        past: np.ndarray | None,
+        candidates: np.ndarray,
+        goal: np.ndarray,
+    ) -> np.ndarray:
+        """Score [S, K, A] candidate sequences against goal [D], returning [S] costs."""
+        st, pa, gl = self._planning_inputs(states, past, goal)
+        cfg = self._model.config
         cand = _as_f32(candidates, ndim=3, name="candidates")
         s, k, a = cand.shape
         if s < 1 or k < 1 or a != cfg.action_dim:
@@ -292,10 +383,6 @@ class Context:
                 f"candidates must have shape (S, K, {cfg.action_dim}) with S >= 1, K >= 1, "
                 f"got {cand.shape}"
             )
-
-        gl = _as_f32(goal, ndim=1, name="goal")
-        if gl.shape != (cfg.dim,):
-            raise ValueError(f"goal must have shape ({cfg.dim},), got {gl.shape}")
 
         out = np.empty((s,), dtype=np.float32)
         with self._lock:
@@ -342,6 +429,8 @@ class Model:
             raise JepaError(rc if rc != 0 else -1, msg)
 
         self._handle = raw
+        self.tokens = int(self._lib.jepa_model_tokens(raw))
+        self.cost = "mean_l1" if self._lib.jepa_model_cost(raw) else "squared_l2"
         self.frames = int(self._lib.jepa_model_frames(raw))
         self.config = Config._from_raw(self._lib.jepa_model_config(self._handle))
 
@@ -378,6 +467,11 @@ class Model:
 
     def rollout(self, states: np.ndarray, actions: np.ndarray) -> np.ndarray:
         return self._get_default_context().rollout(states, actions)
+
+    def plan(
+        self, states: np.ndarray, past: np.ndarray | None, goal: np.ndarray, params: Plan = Plan()
+    ) -> np.ndarray:
+        return self._get_default_context().plan(states, past, goal, params)
 
     def score(
         self,
