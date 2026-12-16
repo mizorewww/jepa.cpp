@@ -1,32 +1,67 @@
 # jepa.cpp
 
-A lightweight C++ inference runtime for JEPA encoders and action-conditioned world models.
+[![Runtime](https://github.com/mizorewww/jepa.cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/mizorewww/jepa.cpp/actions/workflows/ci.yml)
+[Documentation](https://mizorewww.github.io/jepa.cpp/) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/mizorewww/jepa.cpp/issues)
 
-**Design stage.** The first target is a CPU program that loads one GGUF file and scores candidate
-actions for Toy Square. The executable will run without Python, PyTorch or a network connection.
+Run JEPA vision encoders and action-conditioned world models in C++17. Given a few observations,
+the actions between them and a goal, jepa.cpp predicts where each candidate sequence will end.
+A lower score means the predicted state is closer to the goal.
 
-## What should one decision look like?
+The runtime uses [ggml](https://github.com/ggml-org/ggml) and one GGUF file. Python is needed
+for offline conversion and reference generation. The C library and command-line tools run offline.
 
-Given three observations, the two actions that connected them and a goal image, which candidate
-action sequence ends closest to the goal?
+## Build
 
-1. Encode the observations and goal once.
-2. Keep the observed actions fixed. Predict the future for each candidate in latent space.
-3. Return a score per candidate. The application chooses an action and supplies the next observation.
+Use CMake 3.24 or newer and a C++17 compiler. The first configure downloads a pinned ggml archive.
 
-This small task exercises the image encoder, action conditioning, temporal alignment and planning
-cost together. Each result can be checked against the same weights and inputs in CleanJepa.
+```sh
+git clone https://github.com/mizorewww/jepa.cpp.git
+cd jepa.cpp
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+```
 
-## Project boundaries
+## Try it with a small model
 
-- **CleanJepa** trains the model and supplies the PyTorch reference.
-- **The offline converter** packages a supported `cleanjepa/v2` bundle into GGUF.
-- **libjepa** owns inference. A C interface exposes caller-owned buffers over a C++17 implementation.
-- **ggml** provides tensor operations, graph execution and hardware backends.
-- **Tools and examples** own file I/O, task-specific preprocessing and environment interaction.
+Use Python 3.11 or newer in a virtual environment. The test creates deterministic weights and
+input files locally. The example checks the runtime against PyTorch and requires no dataset.
 
-This is an independent implementation. [llama.cpp](https://github.com/ggml-org/llama.cpp) is a
-design reference for the library boundary, model loading and tools. The dependency is
-[ggml](https://github.com/ggml-org/ggml).
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r convert/requirements.txt
+cmake -B build -DJEPA_PARITY=ON -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python"
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+build/jepa-info build/sample/model.gguf
+build/jepa-cli encode build/sample/model.gguf build/sample/pixels.bin build/states.bin
+build/jepa-bench build/sample/model.gguf CPU 4 64 8 20
+```
 
-See the [roadmap](ROADMAP.md) for the first model, data contract and acceptance tests.
+The encoder writes four 32-dimensional float32 states. The benchmark scores 64 candidate
+sequences of eight actions and reports the first call, median and p95 latency in milliseconds.
+
+## Use your own weights
+
+```sh
+python convert/convert_to_gguf.py path/to/pretrained build/model.gguf --type f32
+build/jepa-info build/model.gguf
+```
+
+The converter reads a [CleanJepa](https://github.com/HappyFox001/CleanJepa) v2 bundle containing
+`config.json` and `model.safetensors`. Supported inputs include plain RGB ViTs with CLS or
+mean patch pooling and projected CLS LeWM models with a direct head. The CLI consumes
+normalized tensors. See [file formats and planner options](https://mizorewww.github.io/jepa.cpp/cli/).
+
+## Development status
+
+The API and model schema are under development. The C interface is in [jepa.h](include/jepa.h)
+and [jepa-plan.h](include/jepa-plan.h). [Language examples](https://mizorewww.github.io/jepa.cpp/bindings/)
+cover Python inference and model inspection in Rust and Swift.
+
+For a bug report, include the model architecture, backend, build revision and a minimal reproduction.
+For a new model, include a numerical comparison against the same weights in the reference runtime.
+Keep checkpoints and private observations out of issue attachments.
+
+[llama.cpp](https://github.com/ggml-org/llama.cpp) inspired the separation between the C interface,
+model storage and execution contexts. This repository is an independent implementation.
