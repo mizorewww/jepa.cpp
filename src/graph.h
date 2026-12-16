@@ -1,0 +1,42 @@
+#pragma once
+#include "model.h"
+#include <vector>
+
+namespace jepa {
+using tensor = ggml_tensor *;
+
+// The graph owns its metadata and activation arena. Model tensors are borrowed.
+struct graph {
+    ggml_context_ptr arena;
+    ggml_gallocr_ptr allocator;
+    ggml_cgraph *ops;
+    ggml_context *g;
+    const weights &w;
+    ggml_backend_t backend;
+    tensor input = nullptr, output = nullptr, actions = nullptr, mask = nullptr;
+    int64_t steps, batch;
+
+    graph(ggml_backend_t device, const weights &params, int64_t steps, int64_t batch, int layers);
+    tensor argument(int64_t width, int64_t rows);
+    tensor linear(const std::string &prefix, tensor x, bool bias = true);
+    tensor norm(const std::string &prefix, tensor x, float eps);
+    tensor attention(tensor qkv, int heads);
+    tensor project(const std::string &prefix, tensor x, bool silu);
+    void finish(tensor result);
+    void run(const float *data, float *result, const float *act = nullptr);
+};
+
+size_t product(size_t a, size_t b);
+} // namespace jepa
+
+struct jepa_context {
+    const jepa_model &model;
+    ggml_backend_ptr backend;
+    ggml_context_ptr device_meta;
+    ggml_backend_buffer_ptr device_memory;
+    weights params;
+    std::unique_ptr<jepa::graph> encoder, predictor;
+    std::vector<float> patches;
+
+    jepa_context(const jepa_model &m, const char *name, int threads);
+};

@@ -1,0 +1,119 @@
+#include "graph.h"
+#include <cmath>
+#include <ggml-cpu.h>
+#include <limits>
+
+using jepa::require;
+using std::string;
+
+jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
+    : model(m), backend(string(name) == "CPU" ? ggml_backend_cpu_init()
+                                              : ggml_backend_init_by_name(name, nullptr)) {
+    require(backend != nullptr, "backend unavailable");
+    if (ggml_backend_is_cpu(backend.get())) {
+        ggml_backend_cpu_set_n_threads(backend.get(), threads);
+        params = m.tensors;
+        return;
+    }
+    device_meta.reset(ggml_init({ggml_tensor_overhead() * m.tensors.size(), nullptr, true}));
+    require(device_meta != nullptr, "device metadata allocation failed");
+    for (auto &[key, src] : m.tensors)
+        params.emplace(key, ggml_dup_tensor(device_meta.get(), src));
+    device_memory.reset(ggml_backend_alloc_ctx_tensors(device_meta.get(), backend.get()));
+    require(device_memory != nullptr, "weight allocation failed");
+    ggml_backend_buffer_set_usage(device_memory.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    for (auto &[key, src] : m.tensors)
+        ggml_backend_tensor_set(params.at(key), src->data, 0, ggml_nbytes(src));
+}
+
+int jepa_context_create(const jepa_model *model, const char *device, int threads,
+                        jepa_context **out) {
+    return jepa::call([&] {
+        require(out, "missing context output");
+        *out = nullptr;
+        require(model && device && *device && threads > 0 && threads <= GGML_MAX_N_THREADS,
+                "invalid context parameters");
+        *out = new jepa_context(*model, device, threads);
+    });
+}
+void jepa_context_free(jepa_context *ctx) {
+    delete ctx;
+}
+
+namespace jepa {
+size_t product(size_t a, size_t b) {
+    require(!b || a <= static_cast<size_t>(INT64_MAX) / sizeof(float) / b, "tensor size overflow");
+    return a * b;
+}
+
+graph::graph(ggml_backend_t device, const weights &params, int64_t t, int64_t b, int layers)
+    : w(params), backend(device), steps(t), batch(b) {
+    const size_t nodes = 256 + 128 * layers;
+    arena.reset(
+        ggml_init({nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(nodes, false),
+                   nullptr, true}));
+    require(arena != nullptr, "graph allocation failed");
+    g = arena.get();
+    ops = ggml_new_graph_custom(g, nodes, false);
+    allocator.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend)));
+    require(allocator != nullptr, "backend allocator failed");
+}
+
+tensor graph::argument(int64_t width, int64_t rows) {
+    auto *x = ggml_new_tensor_2d(g, GGML_TYPE_F32, width, rows);
+    ggml_set_input(x);
+    return x;
+}
+
+tensor graph::linear(const string &prefix, tensor x, bool bias) {
+    auto *y = ggml_mul_mat(g, w.at(prefix + ".weight"), x);
+    return bias ? ggml_add(g, y, w.at(prefix + ".bias")) : y;
+}
+tensor graph::norm(const string &prefix, tensor x, float eps) {
+    x = ggml_norm(g, x, eps);
+    return ggml_add(g, ggml_mul(g, x, w.at(prefix + ".weight")), w.at(prefix + ".bias"));
+}
+tensor graph::attention(tensor qkv, int heads) {
+    // [3*inner,T*B] -> three strided [head_width,T,heads,B] views.
+    const int64_t inner = qkv->ne[0] / 3, h = inner / heads;
+    auto part = [&](int i) {
+        auto *v = ggml_view_4d(g, qkv, h, heads, steps, batch, h * qkv->nb[0], qkv->nb[1],
+                               steps * qkv->nb[1], i * inner * qkv->nb[0]);
+        return ggml_permute(g, v, 0, 2, 1, 3);
+    };
+    auto *scores = ggml_mul_mat(g, part(1), part(0));
+    auto *prob = ggml_soft_max_ext(g, scores, mask, 1.0f / std::sqrt(float(h)), 0);
+    auto *v = ggml_cont(g, ggml_transpose(g, part(2)));
+    auto *mixed = ggml_mul_mat(g, v, prob);
+    return ggml_cont_2d(g, ggml_permute(g, mixed, 0, 2, 1, 3), inner, steps * batch);
+}
+tensor graph::project(const string &prefix, tensor x, bool silu) {
+    auto *h = linear(prefix + ".net.0", x);
+    return linear(prefix + ".net.3", silu ? ggml_silu(g, h) : ggml_gelu_erf(g, h));
+}
+void graph::finish(tensor result) {
+    output = result;
+    ggml_set_output(output);
+    ggml_build_forward_expand(ops, output);
+    for (int i = 0; i < ggml_graph_n_nodes(ops); ++i) {
+        auto *node = ggml_graph_node(ops, i);
+        // Metal can downcast both inputs to FP16 even when the GGUF holds FP32.
+        if (node->op == GGML_OP_MUL_MAT && node->src[0]->type == GGML_TYPE_F32) {
+            ggml_prec_set_src(node, GGML_PREC_F32, 1);
+            ggml_prec_set_acc(node, GGML_PREC_F32);
+        }
+        if (!ggml_backend_supports_op(backend, node))
+            throw std::runtime_error(string("unsupported backend operation: ") +
+                                     ggml_op_desc(node));
+    }
+    require(ggml_gallocr_alloc_graph(allocator.get(), ops), "activation allocation failed");
+}
+void graph::run(const float *data, float *result, const float *act) {
+    ggml_backend_tensor_set(input, data, 0, ggml_nbytes(input));
+    if (actions)
+        ggml_backend_tensor_set(actions, act, 0, ggml_nbytes(actions));
+    require(ggml_backend_graph_compute(backend, ops) == GGML_STATUS_SUCCESS,
+            "graph execution failed");
+    ggml_backend_tensor_get(output, result, 0, ggml_nbytes(output));
+}
+} // namespace jepa
