@@ -1,4 +1,5 @@
 #include "jepa.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -79,6 +80,35 @@ int main(int argc, char **argv) try {
     check(jepa_score(ctx, initial, past, {candidates.data(), candidates.size()}, goal,
                      {costs.data(), costs.size()}));
     compare("score", costs, scores);
+    if (std::min_element(costs.begin(), costs.end()) - costs.begin() !=
+        std::min_element(scores.begin(), scores.end()) - scores.begin())
+        throw std::runtime_error("candidate ordering changed");
+    for (size_t h : {size_t(1), size_t(3)}) {
+        const jepa_input seed{states.data(), h * d};
+        const jepa_input prior{h > 1 ? actions.data() : nullptr, (h - 1) * a};
+        floats serial(scores.size()), window((h + 8) * d);
+        for (size_t i = 0; i < scores.size(); ++i) {
+            floats full(actions.begin(), actions.begin() + (h - 1) * a);
+            full.insert(full.end(), candidates.begin() + i * 8 * a,
+                        candidates.begin() + (i + 1) * 8 * a);
+            check(jepa_rollout(ctx, seed, {full.data(), full.size()},
+                               {window.data(), window.size()}));
+            for (size_t j = 0; j < d; ++j) {
+                float delta = window[(h + 7) * d + j] - goal.data[j];
+                serial[i] += delta * delta;
+            }
+        }
+        check(jepa_score(ctx, seed, prior, {candidates.data(), candidates.size()}, goal,
+                         {costs.data(), costs.size()}));
+        compare("batch vs serial", costs, serial);
+    }
+    floats short_path(9 * d);
+    check(jepa_rollout(ctx, {states.data(), d}, {actions.data(), 8 * a},
+                       {short_path.data(), short_path.size()}));
+    compare("short history", short_path, read(dir, "short"));
+    if (!jepa_score(ctx, initial, {nullptr, 0}, {candidates.data(), candidates.size()}, goal,
+                    {costs.data(), costs.size()}))
+        throw std::runtime_error("missing past actions accepted");
     return 0;
 } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());

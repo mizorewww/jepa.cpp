@@ -1,0 +1,144 @@
+"""Export a CleanJepa v2 ViT encoder or projected CLS LeWM to the jepa.cpp GGUF schema."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import gguf
+import numpy as np
+import torch
+from cleanjepa.hub import CONFIG_FILENAME, HUB_FORMAT, WEIGHTS_FILENAME, from_pretrained
+from cleanjepa.models import ARPredictor, JEPAWorldModel, MLPProjector, ViTEncoder
+from torch import nn
+
+TYPES = {name.lower(): gguf.GGMLQuantizationType[name] for name in ("F32", "F16", "Q8_0", "Q4_0")}
+
+
+def prepare(model: nn.Module) -> tuple[dict, dict[str, torch.Tensor]]:
+    """Fold inference-only affine transforms and preserve CleanJepa parameter names."""
+    wm = model if isinstance(model, JEPAWorldModel) else None
+    enc = wm.encoder if wm else model
+    if (
+        not isinstance(enc, ViTEncoder)
+        or enc.num_register_tokens
+        or enc.patch_embed.in_channels != 3
+    ):
+        raise ValueError("Expected a three-channel ViT without registers")
+    fields = dict(
+        version=1,
+        image_size=enc.img_size,
+        patch_size=enc.patch_size,
+        dim=enc.embed_dim,
+        depth=len(enc.blocks),
+        heads=enc.blocks[0].heads,
+        cls=int(enc.use_cls_token),
+        norm_eps=float(enc.norm_eps),
+        action_dim=0,
+    )
+    if wm:
+        if (
+            not enc.use_cls_token
+            or wm.representation != "cls"
+            or wm.head_mode != "direct"
+            or not isinstance(wm.predictor, ARPredictor)
+            or wm.embed_dim != enc.embed_dim
+            or any(
+                x is not None
+                for x in (wm.intent_actor, wm.goal_critic, wm.action_proposer, wm.dsreg_head)
+            )
+        ):
+            raise ValueError("Expected a direct CLS LeWM without auxiliary heads")
+        for projector in (wm.projector, wm.pred_head):
+            if not isinstance(projector, MLPProjector) or projector.relu_out:
+                raise ValueError("Expected an unconstrained MLP projector")
+            net = projector.net
+            net[0] = torch.nn.utils.fusion.fuse_linear_bn_eval(net[0], net[1])
+            net[1] = nn.Identity()
+        fields.update(
+            action_dim=wm.action_dim,
+            history=wm.history_size,
+            pred_depth=len(wm.predictor.layers),
+            pred_heads=wm.predictor.layers[0].heads,
+            activation={nn.GELU: "gelu", nn.SiLU: "silu"}[type(wm.projector.net[2])],
+        )
+    return fields, model.state_dict(prefix="" if wm else "encoder.")
+
+
+def convert_bundle(bundle_dir: Path, out_path: Path, quant_type: str = "f32") -> dict:
+    """Export local weights atomically. Quantize only block-aligned linear matrices."""
+    config = json.loads((bundle_dir / CONFIG_FILENAME).read_text(encoding="utf-8"))
+    if config.get("format") != HUB_FORMAT:
+        raise ValueError(f"Expected a {HUB_FORMAT} bundle")
+    weights = bundle_dir / WEIGHTS_FILENAME
+    model = from_pretrained(bundle_dir, device="cpu", strict=True).eval()
+    fields, state = prepare(model)
+    with weights.open("rb") as file:
+        fields["source.sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+    revision = config.get("provenance", {}).get("git_commit")
+    if revision:
+        fields["source.revision"] = revision
+    fields["precision"] = quant_type
+    fields["inputs"] = "normalized"
+    cfg = config["config"]
+    stride = cfg.get(
+        "frameskip",
+        cfg.get("data", {}).get("frameskip") if isinstance(cfg.get("data"), dict) else None,
+    )
+    if stride is not None:
+        fields["frameskip"] = stride
+    stats = config.get("metadata", {}).get("action_stats")
+    if stats:
+        for stat in ("mean", "std"):
+            fields["action." + stat] = [float(v) for v in stats[stat]]
+
+    target = TYPES[quant_type]
+    block, _ = gguf.GGML_QUANT_SIZES[target]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_name(f".{out_path.name}.{os.getpid()}.tmp")
+    writer = gguf.GGUFWriter(tmp, "jepa")
+    try:
+        setters = {
+            int: writer.add_uint32,
+            float: writer.add_float32,
+            str: writer.add_string,
+            list: writer.add_array,
+        }
+        for key, value in fields.items():
+            setters[type(value)]("jepa." + key, value)
+        for name, tensor in state.items():
+            if name == "encoder.patch_embed.weight":
+                tensor = tensor.flatten(1)
+            elif tensor.ndim == 3:
+                tensor = tensor.squeeze(0)
+            arr = tensor.float().contiguous().numpy()
+            if not np.isfinite(arr).all():
+                raise ValueError(f"Nonfinite values in {name}")
+            if name.endswith(".weight") and arr.ndim == 2 and arr.shape[-1] % block == 0:
+                arr = gguf.quants.quantize(arr, target)
+                if not np.isfinite(arr).all():
+                    raise ValueError(f"Overflow converting {name}")
+                writer.add_tensor(name, arr, raw_dtype=target)
+            else:
+                writer.add_tensor(name, arr)
+        writer.write_header_to_file()
+        writer.write_kv_data_to_file()
+        writer.write_tensors_to_file()
+        writer.close()
+        tmp.replace(out_path)
+    finally:
+        writer.close()
+        tmp.unlink(missing_ok=True)
+    return fields
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--type", choices=TYPES, default="f32")
+    args = parser.parse_args()
+    convert_bundle(args.bundle, args.output, args.type)

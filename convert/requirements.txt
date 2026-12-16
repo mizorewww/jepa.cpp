@@ -1,0 +1,2 @@
+cleanjepa @ git+https://github.com/HappyFox001/CleanJepa.git@0f7dcd41e4de893f7196eb0c48f1dec02eb383e0
+gguf==0.19.0
