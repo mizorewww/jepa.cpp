@@ -1,0 +1,37 @@
+#pragma once
+#include "jepa.h"
+#include <cstdio>
+#include <ggml-cpp.h>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
+using weights = std::unordered_map<std::string, ggml_tensor *>;
+struct jepa_model {
+    jepa_config cfg{};
+    float eps;
+    bool silu = false;
+    ggml_context_ptr storage;
+    weights tensors;
+};
+
+namespace jepa {
+extern thread_local char error[512];
+
+template <class F> int call(F fn) noexcept {
+    try {
+        fn();
+        error[0] = 0;
+        return 0;
+    } catch (const std::exception &e) {
+        std::snprintf(error, sizeof error, "%s", e.what());
+    } catch (...) {
+        std::snprintf(error, sizeof error, "unexpected runtime error");
+    }
+    return -1;
+}
+inline void require(bool condition, const char *message) {
+    if (!condition)
+        throw std::invalid_argument(message);
+}
+} // namespace jepa
