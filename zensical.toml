@@ -1,0 +1,9 @@
+[project]
+site_name = "jepa.cpp"
+site_url = "https://mizorewww.github.io/jepa.cpp/"
+repo_url = "https://github.com/mizorewww/jepa.cpp"
+repo_name = "mizorewww/jepa.cpp"
+nav = [
+    {"Inference" = "index.md"},
+    {"Performance" = "performance.md"},
+]

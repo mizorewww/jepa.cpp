@@ -1,0 +1,10 @@
+/build*/
+/site/
+.cache/
+.venv/
+__pycache__/
+*.gguf
+*.pt
+*.safetensors
+*.bin
+.DS_Store
