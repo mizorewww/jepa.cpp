@@ -1,0 +1,5 @@
+module CJepa [system] {
+    header "shim.h"
+    link "jepa"
+    export *
+}
