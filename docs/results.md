@@ -50,6 +50,19 @@ OMP_PROC_BIND=close OMP_PLACES=cores build/jepa-bench build/trained/model.gguf C
 python bench/bound.py build/trained/model.gguf 64 8 --cpu --peak-gflops 1314.56 --median-ms 5.711422
 ```
 
+### Single-worker comparison
+
+A native AVX-512 build at `9be7dcf` shares action projections between overlapping
+windows when using one CPU worker. On the same Z1 Extreme it took 17.960 ms median
+and 18.319 ms p95. The work falls to 1,784,840,192 FLOPs. Allowing one core
+164.32 GFLOP/s gives a lower bound of 10.862 ms and a ratio of 1.65×. This run
+remains slower in absolute time than the eight-worker configuration.
+
+```sh
+OMP_PROC_BIND=close OMP_PLACES=cores build/jepa-bench build/trained/model.gguf CPU 1 64 8 40
+python bench/bound.py build/trained/model.gguf 64 8 --avx512-single --peak-gflops 164.32 --median-ms 17.960442
+```
+
 ### Discrete and integrated GPUs
 
 The Linux GPU comparison used an earlier, **one-epoch** checkpoint of the same architecture
@@ -140,8 +153,9 @@ python bench/apple.py "$bundle" --backend coreml --batch 64 --steps 8 --runs 50
 The small exploratory dataset contains 6,144 steps in 128 episodes with absolute action
 targets. On eight seeded tasks with a 50-action budget, both CEM and the random baseline
 solved **0/8**. Mean peak coverage was 0.069 for CEM and 0.133 for random actions.
-Median Metal decision time was 9.53 ms with p95 15.19 ms. The current model gives no evidence
-of useful control on PushT. The following run uses `gym-pusht==0.1.8`.
+Median Metal decision time was 9.53 ms with p95 15.19 ms. A second run with 50 epochs and all other evaluation settings unchanged
+reached 0.122 mean peak coverage and still solved 0/8. Its median and p95 were
+9.89 ms and 14.23 ms. Neither run established useful control on PushT. The following run uses `gym-pusht==0.1.8`.
 
 ```sh
 python bench/collect_pusht.py build/pt.h5
