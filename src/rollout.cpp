@@ -45,28 +45,13 @@ void build_ac(graph &f, const jepa_model &m) {
     set_causal_mask(f, n + 1);
 }
 
-std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t batch) {
-    const auto &m = ctx.model;
+tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<tensor> &modulation,
+               int64_t step) {
     const auto &c = m.cfg;
-    const int64_t d = m.width, rows = t * batch, n = m.patches;
-    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, t, batch, c.pred_depth);
-    auto &f = *ptr;
+    const int64_t t = f.steps, batch = f.batch, rows = t * batch, d = m.width, n = m.patches;
     auto *g = f.g;
-    f.input = f.argument(c.dim, rows);
-    f.actions = f.argument(c.action_dim, rows);
-    if (m.ac) {
-        build_ac(f, m);
-        return ptr;
-    }
-    const auto length = m.factorized ? t : t * n;
-    product(product(length, length), product(batch, c.pred_heads));
-    f.mask = f.argument(length, length);
-    // The activation allocator may overwrite inputs after their last use. Preserve this constant.
-    ggml_set_output(f.mask);
-    auto *act = f.linear("action_encoder.net.0", f.actions);
-    auto *cond = ggml_silu(g, f.linear("action_encoder.net.2", ggml_silu(g, act)));
     auto *pos = ggml_view_2d(g, f.w.at("predictor.frame_pos"), d, t, d * sizeof(float), 0);
-    auto *x = f.input;
+    auto *x = input;
     if (m.token) {
         x = ggml_reshape_3d(g, x, d, n, rows);
         x = ggml_add(g, x, ggml_reshape_3d(g, pos, d, 1, t));
@@ -81,7 +66,13 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     };
     for (uint32_t i = 0; i < c.pred_depth; ++i) {
         const auto b = "predictor.layers." + std::to_string(i) + ".";
-        auto *ada = f.linear(b + "ada.1", cond);
+        auto *ada = modulation[i];
+        if (f.horizon > 1) {
+            const auto stride = ada->nb[1];
+            ada = ggml_view_3d(g, ada, 6 * d, t, batch, stride, (t + f.horizon - 1) * stride,
+                               step * stride);
+            ada = ggml_cont_2d(g, ada, 6 * d, rows);
+        }
         // Each branch has independent shift, scale and residual gate.
         bool final_frame = false;
         auto part = [&](int index) {
@@ -127,8 +118,54 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
         x = ggml_add(g, x, ggml_mul(g, h, ggml_cont(g, part(5))));
     }
     x = f.norm("predictor.norm", x, 1e-5f);
-    f.finish(m.residual ? ggml_add(g, last(f.input, d), f.linear("pred_head", x))
-                        : f.project("pred_head", x, m.silu));
+    return m.residual ? ggml_add(g, last(input, d), f.linear("pred_head", x))
+                      : f.project("pred_head", x, m.silu);
+}
+
+std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t batch,
+                                       int64_t horizon = 1) {
+    const auto &m = ctx.model;
+    const auto &c = m.cfg;
+    const int64_t rows = t * batch, n = m.patches;
+    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, t, batch,
+                                       (c.pred_depth + 1) * horizon);
+    auto &f = *ptr;
+    auto *g = f.g;
+    f.input = f.argument(c.dim, rows);
+    f.horizon = horizon;
+    f.actions = f.argument(c.action_dim, (t + horizon - 1) * batch);
+    if (m.ac) {
+        build_ac(f, m);
+        return ptr;
+    }
+    const auto length = m.factorized ? t : t * n;
+    product(product(length, length), product(batch, c.pred_heads));
+    f.mask = f.argument(length, length);
+    // The activation allocator may overwrite inputs after their last use. Preserve this constant.
+    ggml_set_output(f.mask);
+    auto *act = f.linear("action_encoder.net.0", f.actions);
+    auto *cond = ggml_silu(g, f.linear("action_encoder.net.2", ggml_silu(g, act)));
+    // Precompute per-action modulation once across all overlapping windows.
+    std::vector<tensor> modulation;
+    for (uint32_t i = 0; i < c.pred_depth; ++i)
+        modulation.push_back(f.linear("predictor.layers." + std::to_string(i) + ".ada.1", cond));
+    auto *input = f.input;
+    for (int64_t step = 0; step < horizon; ++step) {
+        auto *next = predict(f, m, input, modulation, step);
+        if (step + 1 == horizon) {
+            f.finish(next);
+            break;
+        }
+        input = ggml_reshape_2d(g, input, c.dim * t, batch);
+        if (t == 1) {
+            input = next;
+            continue;
+        }
+        auto *tail =
+            ggml_view_2d(g, input, c.dim * (t - 1), batch, input->nb[1], c.dim * sizeof(float));
+        input = ggml_concat(g, tail, next, 0);
+        input = ggml_reshape_2d(g, input, c.dim, rows);
+    }
     set_causal_mask(f, m.factorized ? 1 : n);
     return ptr;
 }
@@ -148,8 +185,14 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
               float *costs) {
     const auto &c = ctx.model.cfg;
     const size_t d = c.dim, a = c.action_dim, window = c.history;
+    // Score short full-history plans in one submission, with no intermediate host readback.
+    const bool resident = costs && h == window && k > 1 && k <= 16 && !ctx.model.ac &&
+                          !ctx.model.token && k * c.pred_depth <= 128 &&
+                          !ggml_backend_is_cpu(ctx.backend.get());
+    const size_t horizon = resident ? k : 1;
     const auto capacity = product(batch, window);
-    std::vector<float> z(product(capacity, d)), u(product(capacity, a)), next(product(batch, d));
+    std::vector<float> z(product(capacity, d)), u(product(product(batch, window + horizon - 1), a)),
+        next(product(batch, d));
     for (size_t s = 0; s < batch; ++s)
         std::copy_n(states, h * d, z.data() + s * h * d);
     if (trajectory)
@@ -158,18 +201,20 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
         const size_t t = std::min(window, h + step);
         for (size_t s = 0; s < batch; ++s) {
             const size_t future = std::min(t, step + 1), observed = t - future;
-            auto *dst = u.data() + s * t * a;
+            auto *dst = u.data() + s * (t + horizon - 1) * a;
             if (observed)
                 std::copy_n(past + (h - 1 - observed) * a, observed * a, dst);
-            std::copy_n(plans + (s * k + step + 1 - future) * a, future * a, dst + observed * a);
+            std::copy_n(plans + (s * k + step + 1 - future) * a, (future + horizon - 1) * a,
+                        dst + observed * a);
         }
         auto &p = ctx.predictor;
-        if (!p || size_t(p->steps) != t || size_t(p->batch) != batch)
-            p = build_predictor(ctx, t, batch);
+        if (!p || size_t(p->steps) != t || size_t(p->batch) != batch ||
+            size_t(p->horizon) != horizon)
+            p = build_predictor(ctx, t, batch, horizon);
         p->run(z.data(), next.data(), u.data());
         if (trajectory)
             std::copy_n(next.data(), d, trajectory + (h + step) * d);
-        if (step + 1 == k)
+        if (step + horizon == k)
             break;
         const size_t length = std::min(window, t + 1);
         // Grow short histories backwards to preserve the next candidate's source.

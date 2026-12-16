@@ -17,7 +17,7 @@ struct graph {
     const weights &w;
     ggml_backend_t backend;
     tensor input = nullptr, output = nullptr, actions = nullptr, mask = nullptr;
-    int64_t steps, batch;
+    int64_t steps, batch, horizon = 1;
 
     graph(ggml_backend_t device, const weights &params, int64_t steps, int64_t batch, int layers);
     tensor argument(int64_t width, int64_t rows);

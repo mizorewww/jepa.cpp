@@ -8,7 +8,7 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
-def dense_flops(reader, samples: int, steps: int) -> int:
+def dense_flops(reader, samples: int, steps: int, *, gpu=False) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
@@ -16,6 +16,7 @@ def dense_flops(reader, samples: int, steps: int) -> int:
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
+    reuse = gpu and 1 < steps <= 16 and steps * (final + 1) <= 128
     work = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
@@ -30,13 +31,16 @@ def dense_flops(reader, samples: int, steps: int) -> int:
             f"predictor.layers.{final}.mlp.",
         )
         rows = 1 if tensor.name.startswith(last_frame) else history
-        work += 2 * rows * int(tensor.n_elements)
+        positions = rows * steps
+        if reuse and (tensor.name.startswith("action_encoder.") or ".ada." in tensor.name):
+            positions = history + steps - 1
+        work += 2 * positions * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
-            work += 4 * history**2 * inner  # QK and probability times V, all heads
+            work += steps * 4 * history**2 * inner  # QK and probability times V, all heads
     if not work:
         raise ValueError("Missing predictor matrices")
-    return samples * steps * work
+    return samples * work
 
 
 def main():
@@ -44,12 +48,15 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("samples", type=int)
     parser.add_argument("horizon", type=int)
+    parser.add_argument(
+        "--gpu", action="store_true", help="Account for device-resident action reuse"
+    )
     parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
     parser.add_argument("--median-ms", type=float, required=True)
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
-    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon)
+    work = dense_flops(GGUFReader(args.model), args.samples, args.horizon, gpu=args.gpu)
     lower_ms = work / (args.peak_gflops * 1e6)
     ratio = args.median_ms / lower_ms
     with args.model.open("rb") as f:
