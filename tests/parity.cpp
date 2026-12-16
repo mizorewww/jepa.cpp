@@ -120,8 +120,9 @@ int main(int argc, char **argv) try {
         compare("batch vs serial", costs, serial);
     }
     // Reversed duplicates also cross the BLAS dispatch threshold on CPU.
-    floats many(20 * 8 * a), expected(20), repeated(20);
-    for (size_t i = 0; i < 20; ++i) {
+    constexpr size_t count = 40;
+    floats many(count * 8 * a), expected(count), repeated(count);
+    for (size_t i = 0; i < count; ++i) {
         const auto j = 4 - i % 5;
         std::copy_n(candidates.data() + j * 8 * a, 8 * a, many.data() + i * 8 * a);
         expected[i] = scores[j];

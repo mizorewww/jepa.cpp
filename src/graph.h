@@ -15,6 +15,7 @@ struct graph {
     ggml_cgraph *ops;
     ggml_context *g;
     const weights &w;
+    std::vector<std::vector<float>> panels;
     ggml_backend_t backend;
     tensor input = nullptr, output = nullptr, actions = nullptr, mask = nullptr;
     int64_t steps, batch, horizon = 1;

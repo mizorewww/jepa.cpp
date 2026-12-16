@@ -1,5 +1,8 @@
 #include "graph.h"
 #include "gelu.h"
+#ifdef __AVX512F__
+#include "avx512.h"
+#endif
 #include <cmath>
 #include <ggml-cpu.h>
 #ifdef JEPA_BLAS
@@ -74,7 +77,28 @@ tensor graph::argument(int64_t width, int64_t rows) {
 }
 
 tensor graph::linear(const string &prefix, tensor x, bool bias) {
-    auto *y = ggml_mul_mat(g, w.at(prefix + ".weight"), x);
+    auto *weight = w.at(prefix + ".weight");
+#ifdef __AVX512F__
+    const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
+    if (ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 && ggml_is_contiguous(x) &&
+        ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 && k >= 32 && n % 32 == 0 &&
+        k * n <= 1024 * 1024) {
+        auto &packed = panels.emplace_back(k * n);
+        avx512::pack(static_cast<const float *>(weight->data), packed.data(), n, k);
+        auto run = [](tensor dst, int id, int nth, void *packed) {
+            const auto *x = dst->src[0];
+            const auto *bias = dst->src[1];
+            avx512::project(static_cast<const float *>(x->data), static_cast<const float *>(packed),
+                            bias ? static_cast<const float *>(bias->data) : nullptr,
+                            static_cast<float *>(dst->data), x->ne[1], dst->ne[0], x->ne[0], id,
+                            nth);
+        };
+        tensor inputs[] = {x, bias ? w.at(prefix + ".bias") : nullptr};
+        return ggml_custom_4d(g, GGML_TYPE_F32, n, rows, 1, 1, inputs, bias ? 2 : 1, run,
+                              GGML_N_TASKS_MAX, packed.data());
+    }
+#endif
+    auto *y = ggml_mul_mat(g, weight, x);
     return bias ? ggml_add(g, y, w.at(prefix + ".bias")) : y;
 }
 tensor graph::norm(const string &prefix, tensor x, float eps) {
