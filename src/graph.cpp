@@ -1,9 +1,7 @@
 #include "graph.h"
+#include "dispatch.h"
 #include "gelu.h"
 #include "short_attention.h"
-#ifdef __AVX512F__
-#include "avx512.h"
-#endif
 #include <cmath>
 #include <cstring>
 #include <ggml-cpu.h>
@@ -20,10 +18,10 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
                                               : ggml_backend_init_by_name(name, nullptr)) {
     require(backend != nullptr, "backend unavailable");
     if (ggml_backend_is_cpu(backend.get())) {
-#ifdef __AVX512F__
+#ifdef JEPA_AVX512
         // Reusing a packed projection across all windows helps a single worker.
         // On larger pools the extra graph memory outweighed the small speedup.
-        reuse_actions = threads == 1;
+        reuse_actions = threads == 1 && jepa::has_avx512();
 #endif
         ggml_backend_cpu_set_n_threads(backend.get(), threads);
         auto config = ggml_threadpool_params_default(threads);
@@ -83,33 +81,14 @@ tensor graph::argument(int64_t width, int64_t rows) {
     return x;
 }
 
-#ifdef __AVX512F__
-template <bool activate> static void packed_projection(tensor dst, int id, int nth, void *packed) {
-    const auto *x = dst->src[0];
-    const auto *bias = dst->src[1];
-    avx512::project<activate>(
-        static_cast<const float *>(x->data), static_cast<const float *>(packed),
-        bias ? static_cast<const float *>(bias->data) : nullptr, static_cast<float *>(dst->data),
-        x->ne[1], dst->ne[0], x->ne[0], id, nth);
-}
-#endif
-
 tensor graph::linear(const string &prefix, tensor x, bool bias, bool activate) {
     auto *weight = w.at(prefix + ".weight");
-#ifdef __AVX512F__
+#ifdef JEPA_AVX512
     const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
-    if (ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 && ggml_is_contiguous(x) &&
-        ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 && k >= 32 && n % 32 == 0 &&
-        k * n <= 1024 * 1024) {
-        auto &packed = panels[weight];
-        if (packed.empty()) {
-            packed.resize(k * n);
-            avx512::pack(static_cast<const float *>(weight->data), packed.data(), n, k);
-        }
-        tensor inputs[] = {x, bias ? w.at(prefix + ".bias") : nullptr};
-        return ggml_custom_4d(g, GGML_TYPE_F32, n, rows, 1, 1, inputs, bias ? 2 : 1,
-                              activate ? packed_projection<true> : packed_projection<false>,
-                              GGML_N_TASKS_MAX, packed.data());
+    if (has_avx512() && ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 &&
+        ggml_is_contiguous(x) && ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 && k >= 32 &&
+        n % 32 == 0 && k * n <= 1024 * 1024) {
+        return packed_linear(*this, x, weight, bias ? w.at(prefix + ".bias") : nullptr, activate);
     }
 #endif
     auto *y = ggml_mul_mat(g, weight, x);

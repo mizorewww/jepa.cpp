@@ -31,9 +31,10 @@ depend on the machine. A device missing from the build or the host causes an err
 | Vulkan | `-DGGML_VULKAN=ON` | `Vulkan0` |
 
 GPU builds require the corresponding compiler toolchain and drivers. See the [precision
-checks](results.md) before comparing backends. On x86, use a native build on the target
-host for AVX-512 acceleration when available. A native binary can depend on instructions
-missing from a different host.
+checks](results.md) before comparing backends. On Linux x86-64, GCC and Clang builds check for
+AVX-512F and FMA at runtime before selecting the packed FP32 kernels. This works with
+`-DGGML_NATIVE=OFF`. Use `-DJEPA_AVX512=OFF` to exclude these kernels entirely.
+A native ggml build can still depend on instructions missing from a different host.
 
 ## Use from a CMake project
 

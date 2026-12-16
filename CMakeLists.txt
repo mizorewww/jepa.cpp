@@ -4,6 +4,7 @@ project(jepa VERSION 0.9.0 LANGUAGES C CXX)
 option(JEPA_TOOLS "Build command line tools" ${PROJECT_IS_TOP_LEVEL})
 option(JEPA_TESTS "Build runtime tests" ${PROJECT_IS_TOP_LEVEL})
 option(JEPA_PARITY "Generate and compare reference tensors with PyTorch" OFF)
+option(JEPA_AVX512 "Enable runtime dispatch to x86 AVX-512 FP32 kernels" ON)
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 
 include(FetchContent)
@@ -23,11 +24,18 @@ target_compile_features(jepa PRIVATE cxx_std_17)
 add_library(jepa::jepa ALIAS jepa)
 target_include_directories(jepa PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(jepa PRIVATE ggml)
-# Match ggml's opt-in host ISA for our vectorized activation kernel.
-if(GGML_NATIVE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
+if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
         AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-    set_source_files_properties(src/graph.cpp tests/gelu.cpp PROPERTIES
-        COMPILE_OPTIONS "-march=native")
+    if(GGML_NATIVE)
+        set_source_files_properties(src/graph.cpp tests/gelu.cpp PROPERTIES
+            COMPILE_OPTIONS "-march=native")
+    endif()
+    if(JEPA_AVX512)
+        target_sources(jepa PRIVATE src/avx512.cpp)
+        target_compile_definitions(jepa PRIVATE JEPA_AVX512)
+        set_source_files_properties(src/avx512.cpp PROPERTIES
+            COMPILE_OPTIONS "-mavx512f;-mfma")
+    endif()
 endif()
 if(TARGET ggml-blas)
     target_link_libraries(jepa PRIVATE ggml-blas)
