@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(jepa VERSION 0.9.0 LANGUAGES C CXX)
+project(jepa VERSION 1.0.0 LANGUAGES C CXX)
 
 option(JEPA_TOOLS "Build command line tools" ${PROJECT_IS_TOP_LEVEL})
 option(JEPA_TESTS "Build runtime tests" ${PROJECT_IS_TOP_LEVEL})
