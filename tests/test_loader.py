@@ -9,9 +9,9 @@ import gguf
 import numpy as np
 
 
-def write(path, arch="jepa", omit=None, bad_shape=False):
+def write(path, arch="jepa", omit=None, bad_shape=False, version=1):
     writer = gguf.GGUFWriter(path, arch)
-    for key, value in dict(version=1, image_size=2, patch_size=1, dim=4, depth=1,
+    for key, value in dict(version=version, image_size=2, patch_size=1, dim=4, depth=1,
                            heads=2, cls=0, action_dim=0).items():
         writer.add_uint32("jepa." + key, value)
     writer.add_float32("jepa.norm_eps", 1e-5)
@@ -44,9 +44,12 @@ def check_loader(executable):
 
         write(path)
         check(0, "image=2 patch=1 dim=4 depth=1 heads=2 cls=0")
+        check(0, "frames=1 tokens=1 channels=4 level=1")
         path.write_bytes(path.read_bytes()[:-64])
         check(1, "could not read")
         write(path, arch="unsupported")
+        check(1, "unsupported GGUF")
+        write(path, version=2)
         check(1, "unsupported GGUF")
         write(path, omit="norm.weight")
         check(1, "encoder.norm.weight")
