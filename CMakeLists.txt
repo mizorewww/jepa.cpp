@@ -13,7 +13,7 @@ set(GGML_BUILD_TESTS OFF)
 set(GGML_BUILD_EXAMPLES OFF)
 FetchContent_MakeAvailable(ggml)
 
-add_library(jepa src/model.cpp src/graph.cpp src/encoder.cpp)
+add_library(jepa src/model.cpp src/graph.cpp src/encoder.cpp src/rollout.cpp)
 target_compile_features(jepa PRIVATE cxx_std_17)
 target_include_directories(jepa PUBLIC include)
 target_link_libraries(jepa PRIVATE ggml)

@@ -63,6 +63,22 @@ int main(int argc, char **argv) try {
     compare("single", first, floats(states.begin(), states.begin() + cfg.dim));
     if (!jepa_encode(ctx, {pixels.data(), pixels.size() - 1}, {first.data(), first.size()}))
         throw std::runtime_error("accepted invalid frame count");
+    if (!cfg.action_dim)
+        return 0;
+    const size_t d = cfg.dim, a = cfg.action_dim;
+    const auto actions = read(dir, "actions"), trajectory = read(dir, "trajectory");
+    const auto candidates = read(dir, "candidates"), scores = read(dir, "scores");
+    if (states.size() != 4 * d || actions.size() != 10 * a || candidates.size() != 5 * 8 * a ||
+        scores.size() != 5)
+        throw std::runtime_error("unexpected world model fixture");
+    const jepa_input past{actions.data(), 2 * a}, initial{states.data(), 3 * d},
+        goal{states.data() + 3 * d, d};
+    floats path(11 * d), costs(5);
+    check(jepa_rollout(ctx, initial, {actions.data(), actions.size()}, {path.data(), path.size()}));
+    compare("trajectory", path, trajectory);
+    check(jepa_score(ctx, initial, past, {candidates.data(), candidates.size()}, goal,
+                     {costs.data(), costs.size()}));
+    compare("score", costs, scores);
     return 0;
 } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());

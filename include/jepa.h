@@ -41,6 +41,11 @@ typedef struct {
 
 // [T,3,image_size,image_size] -> [T,D]. CLS or mean of patches for a CLS-free encoder.
 int jepa_encode(jepa_context *ctx, jepa_input pixels, jepa_output states);
+// [H,D], [H-1+K,A] -> [H+K,D]. Includes initial history. 1 <= H <= history.
+int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_output trajectory);
+// [H,D], [H-1,A], [S,K,A], [D] -> [S]. Each cost is the final squared distance.
+int jepa_score(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input candidates,
+               jepa_input goal, jepa_output costs);
 
 #ifdef __cplusplus
 }
