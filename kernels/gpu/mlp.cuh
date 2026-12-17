@@ -17,6 +17,7 @@ constexpr int stride = width + 4;
 
 // Load a 16 x 64 panel. Each thread accumulates the same 4 x 4 output
 // patch at every step. The caller synchronizes before reusing scratch.
+template <bool interleaved = false>
 __device__ __forceinline__ void product(const float *weights, float (&b)[depth][stride],
                                         const float (*a)[rows + 4], float (&acc)[4][4]) {
     const int tid = threadIdx.x;
@@ -34,7 +35,7 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
         for (int i = 0; i < 4; ++i)
 #pragma unroll
             for (int l = 0; l < 4; ++l)
-                acc[i][l] += a[j][r + i] * b[j][c + l];
+                acc[i][l] += a[interleaved ? j / 4 + j % 4 * (width / 4) : j][r + i] * b[j][c + l];
 }
 } // namespace mlp
 
@@ -48,7 +49,7 @@ __global__ void fused_ffn(const float *__restrict__ input, const float *__restri
     using namespace mlp;
     __shared__ float a[depth][rows + 4];
     __shared__ __align__(16) float b[depth][stride];
-    __shared__ float hidden[width][rows + 4];
+    __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
     const int row0 = blockIdx.x * rows, col0 = blockIdx.y * width;
     const int r = tid / 16 * 4, c = tid % 16 * 4;
@@ -66,20 +67,24 @@ __global__ void fused_ffn(const float *__restrict__ input, const float *__restri
         a[offset + 3][row] = x.w;
         product(up + (col0 + k) * width, b, a, acc);
     }
-    // Keep this slice of GELU activations in shared memory, transposed
-    // for the contraction. The first barrier below also protects b.
+    // Interleave channels so adjacent lanes store adjacent four-row
+    // vectors in different banks. Read them in the original FP32 order.
 #pragma unroll
-    for (int i = 0; i < 4; ++i)
+    for (int l = 0; l < 4; ++l) {
+        float z[4];
 #pragma unroll
-        for (int l = 0; l < 4; ++l) {
+        for (int i = 0; i < 4; ++i) {
             const float v = acc[i][l] + bias[col0 + c + l];
-            hidden[c + l][r + i] = .5f * v * (1.f + erff(v * .7071067811865475f));
+            z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
             acc[i][l] = 0;
         }
+        *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r]) =
+            make_float4(z[0], z[1], z[2], z[3]);
+    }
 #pragma unroll
     for (int k = 0; k < width; k += depth) {
         __syncthreads();
-        product(down + (col0 + k) * width, b, hidden + k, acc);
+        product<true>(down + (col0 + k) * width, b, hidden + k / 4, acc);
     }
 #pragma unroll
     for (int i = 0; i < 4; ++i)
