@@ -118,7 +118,13 @@ Configure a Release build on Apple silicon with `GGML_METAL=ON`,
 ```sh
 cmake --build build --target test-metal-projection
 build/test-metal-projection --profile > metal.jsonl
+build/test-metal-projection --profile-generic > metal-generic.jsonl
 ```
+
+Both modes run the same 22 cases in the same order. The first uses
+function constants for the six fixed FP32 products. The second passes
+the shapes in a constant buffer. Compare both modes in alternating
+processes to control for the order of kernel dispatches.
 
 The first input runs once. The changed input runs four warmup command
 buffers and 120 measured buffers per shape. One serial encoder dispatches

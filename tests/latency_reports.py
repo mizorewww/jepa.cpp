@@ -439,8 +439,9 @@ check_hip_projection_order(
 )
 
 
-def check_metal_kernel_samples(revision, *, residuals=False):
-    path = bench / f"results/metal-kernels-{revision}.json"
+def check_metal_kernel_samples(revision, *, residuals=False, finish=False, products=None):
+    label = f"{products}-{revision}" if products else revision
+    path = bench / f"results/metal-kernels-{label}.json"
     data = json.loads(path.read_text())
     expected = {
         ("output", 64): 8, ("output", 192): 4,
@@ -457,6 +458,8 @@ def check_metal_kernel_samples(revision, *, residuals=False):
             ("mlp_shared_two", 192): 16, ("mlp_shared_one", 192): 16,
             ("mlp_residual", 192): 16, ("mlp_residual", 64): 16,
         })
+    if finish:
+        expected["finish", 64] = 16
     if (
         data["revision"] != revision or data["device"] != "Apple M3 Max"
         or data["precision"] != "FP32" or data["warmups"] != 4
@@ -470,7 +473,7 @@ def check_metal_kernel_samples(revision, *, residuals=False):
             key = row["kernel"], row["rows"]
             if type(row["parts"]) is not int or row["parts"] != expected[key]:
                 raise AssertionError("unexpected Metal partition count")
-            limit = 2e-5 if row["kernel"] == "fused_ffn" else 1e-5
+            limit = {"fused_ffn": 2e-5, "finish": 1e-4}.get(row["kernel"], 1e-5)
             error = row["max_abs"]
             if type(error) not in (float, int) or not 0 <= error <= limit:
                 raise AssertionError("incorrect Metal kernel output")
@@ -478,11 +481,45 @@ def check_metal_kernel_samples(revision, *, residuals=False):
             if samples in seen:
                 raise AssertionError("duplicate Metal kernel samples")
             seen.add(samples)
+    return data
+
+
+def check_matched_products():
+    generic, fixed = (
+        check_metal_kernel_samples("a7ec07a", residuals=True, finish=True, products=kind)
+        for kind in ("generic", "fixed")
+    )
+    for key in ("executable_sha256", "shader_sha256", "platform", "os_build", "compiler", "flags"):
+        if generic[key] != fixed[key]:
+            raise AssertionError("inconsistent Metal product control")
+    seen = set()
+    reference = None
+    for config, label, positions in (
+        (generic, "generic", [1, 4, 6, 7]), (fixed, "fixed", [2, 3, 5, 8])
+    ):
+        if config["products"] != label or config["order"] != positions:
+            raise AssertionError("invalid Metal product order")
+        for series in config["series"]:
+            shapes = [(r["kernel"], r["rows"], r["parts"]) for r in series]
+            if reference is None:
+                reference = shapes
+            if shapes != reference:
+                raise AssertionError("different Metal kernel order")
+            for row in series:
+                times = tuple(row["samples_us"])
+                if times in seen:
+                    raise AssertionError("reused Metal kernel samples")
+                seen.add(times)
+
+
+check_matched_products()
 
 
 check_metal_kernel_samples("ed03d1a")
 check_metal_kernel_samples("b74dac5", residuals=True)
 check_metal_kernel_samples("95f5db8", residuals=True)
+check_metal_kernel_samples("3474a37", residuals=True, finish=True)
+check_metal_kernel_samples("9f2a81f", residuals=True, finish=True)
 
 
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
@@ -908,32 +945,40 @@ def check_metal_series(label, old, new, *, queue=False):
     return base, compact
 
 
-def check_metal_conditions():
-    old, new = "b74dac5", "95f5db8"
-    current = check_pairs("m3-max-metal", "cond5", old, new)
-    original = check_pairs("m3-max-metal", "cond5rev", new, old)
-    check_sustained("m3-max-metal-cond5", original, current)
-    for source, count, label in ((original, None, "cond5rev"), (current, 5, "cond5")):
+def check_metal_specialization(name, old, new, before, after, *, reverse=False):
+    current = check_pairs("m3-max-metal", name, old, new)
+    original = check_pairs("m3-max-metal", name + "rev", new, old)
+    pair = (current, original) if reverse else (original, current)
+    check_sustained(f"m3-max-metal-{name}", *pair)
+    for source, schedule, label in ((original, before, name + "rev"), (current, after, name)):
         rev = source["revision"]
         control = json.loads((bench / f"results/m3-max-cpu-{label}-{rev}.json").read_text())
         if len(audit(control)) != 4 or any(
             run.get("apple_condition_rows") != 4 for run in control["series"]
         ):
             raise AssertionError("missing four-row CPU control")
-        for order in ("cond5", "cond5rev"):
+        for order in (name, name + "rev"):
             path = bench / f"results/m3-max-metal-{order}-{rev}.json"
             record = json.loads(path.read_text())
             for key in ("compiler", "build", "executable_sha256", "libjepa_sha256"):
                 if record[key] != source[key] or record[key] != control[key]:
-                    raise AssertionError("inconsistent Metal condition comparison")
+                    raise AssertionError("inconsistent Metal specialization comparison")
             for run in audit(record):
-                if (run.get("metal_condition_pipelines") != count
+                actual = (run.get("metal_condition_pipelines"), run.get("metal_fixed_products"))
+                if (actual != schedule
                         or run.get("metal_residency") != "queue"
                         or run.get("metal_indirect_commands") != 118):
-                    raise AssertionError("incorrect Metal condition schedule")
+                    raise AssertionError("incorrect Metal specialization schedule")
+    return original, current
 
 
-check_metal_conditions()
+check_metal_specialization("cond5", "b74dac5", "95f5db8", (None, None), (5, None))
+primary = check_metal_specialization("prod6", "3474a37", "9f2a81f", (5, None), (5, 35))
+repeat = check_metal_specialization("prod6b", "3474a37", "9f2a81f", (5, None), (5, 35), reverse=True)
+for first, second in zip(primary, repeat, strict=True):
+    for field in ("libjepa_sha256", "executable_sha256", "build", "platform", "compiler"):
+        if first[field] != second[field]:
+            raise AssertionError("different Metal projection repeat")
 
 
 def check_metal_prefix():

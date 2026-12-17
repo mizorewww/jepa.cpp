@@ -45,6 +45,68 @@ is 1.977993 ms. None of the five medians met these thresholds.
 python bench/report.py --challenge bench/results/{4090-laptop,z1-extreme,m3-max-cpu,m3-max-metal,zen4-cpu}-af4dd10.json
 ```
 
+## Fixed Metal projection shapes
+
+At `9f2a81f`, six FP32 products use Metal function constants to fix the
+row count, both channel dimensions and the reduction schedule. The
+trace `metal fixed_products=35` counts three action and modulation
+products plus four projections per step over eight steps. Total recorded
+commands remain 118. Packed weights, other shapes and the persistent
+schedule retain their previous paths.
+
+### Matched kernel measurements
+
+The [first baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-3474a37.json)
+and [first candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-9f2a81f.json)
+ran projections in different orders. Full QKV moved from third to first
+and its median rose from 6.050 to 6.890 µs. We therefore ran both paths
+in the same executable with identical fixtures and kernel order at
+`a7ec07a`. The [generic](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-generic-a7ec07a.json)
+and [fixed](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-fixed-a7ec07a.json)
+runs followed AB BA BA AB. Values are medians of four process statistics
+in microseconds per dispatch on M3 Max.
+
+| Product | Rows | Generic median | Fixed median | Generic p95 | Fixed p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| QKV | 192 | 5.635 | 4.798 | 7.063 | 6.041 |
+| Final query and all K/V | 192 | 5.285 | 4.633 | 6.446 | 5.747 |
+| Attention output | 192 | 4.466 | 3.861 | 5.761 | 5.070 |
+| Attention output | 64 | 2.998 | 2.607 | 4.231 | 3.348 |
+| Action | 640 | 4.508 | 3.699 | 5.702 | 4.825 |
+| Modulation | 640 | 7.559 | 6.253 | 9.201 | 7.740 |
+
+All six products stayed within 1.126 × 10⁻⁶ of the FP64 reference.
+The 16-part terminal cost check is separate from these products.
+
+### Synchronous scoring
+
+Both campaigns used identical executables and the same pair of runtime
+libraries. A is `3474a37`, B is `9f2a81f`. Each short campaign used
+eight process pairs with 120 warm calls per process. Each sustained
+campaign used four pairs with 1,920 warm calls per process. The second
+campaign reversed which build started first. The repeat followed mixed
+results in the first campaign. Both are included below.
+
+| Campaign | A short median (ms) | B short median (ms) | A sustained median (ms) | B sustained median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [First](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-prod6.json) | 0.786282 | 0.788885 | 0.787542 | 0.778104 |
+| [Reverse](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-prod6b.json) | 0.802292 | 0.793229 | 0.800813 | 0.788479 |
+| Combined | 0.791282 | 0.789709 | 0.795292 | 0.783958 |
+
+B won 11 of 16 short pairs and 6 of 8 sustained pairs. The median of
+short process medians fell 0.20%, with the median of p95 values rising
+from 1.600125 to 1.637042 ms. The pooled median across 15,360 sustained
+calls per build fell 1.43%, while pooled p95 rose from 2.231667 to
+2.238875 ms. The maximum first call across both campaigns rose from
+10.132 to 70.514 ms. These measurements support a small steady-state
+gain with a startup cost and no demonstrated tail improvement.
+
+All runs verified 64 costs with candidate 26 best and maximum absolute
+error 0.00008392334. Two-model replay matched all 14 Metal arrays
+bit for bit, including resident CEM and MPPI. The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-prod6-9f2a81f.json)
+reached 4,323.31 GFLOP/s. For 1,653,243,904 useful FLOPs this tightens
+the necessary 1.5× threshold to 0.573603 ms. All score medians exceeded it.
+
 ## Specialized Metal conditioning
 
 At `95f5db8` five pipelines handle history, attention residuals and MLP
