@@ -1562,7 +1562,8 @@ for record in (dynamic, fixed):
         raise AssertionError("unexpected Metal instrumentation")
 
 
-for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
+with_initial = ("7bb4c7c", "a6d8b52", "af4dd10")
+for revision in ("08890c9", "f9e32bd", "beadd36", *with_initial):
     challenge = []
     initial_records = []
     for target in PROFILE["targets"]:
@@ -1573,7 +1574,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
         if revision == "beadd36" and target == "m3-max-metal":
             if any(run.get("metal_indirect_commands") != 125 for run in data["series"]):
                 raise AssertionError("challenge skipped Metal replay")
-        if revision in ("af4dd10", "a6d8b52"):
+        if revision in with_initial:
             initial = json.loads(path.with_name(f"{target}-initial-{revision}.json").read_text())
             initial_records.append(initial)
             runs = initial["series"] + data["series"]
@@ -1583,7 +1584,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
                 "4090-laptop": {"cuda_qkv_queries": 3},
                 "z1-extreme": {"hip_qkv_queries": 3},
             }.get(target, {})
-            if revision == "a6d8b52":
+            if revision in ("a6d8b52", "7bb4c7c"):
                 expected = {
                     "m3-max-cpu": {"apple_last_queries": [18, 33] + [16] * 6},
                     "m3-max-metal": {"metal_indirect_commands": 102, "metal_qkv_queries": 3},
@@ -1591,6 +1592,8 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
                     "z1-extreme": {"hip_qkv_queries": 3, "gpu_action_rows": [514, 544]},
                     "zen4-cpu": {"avx512_action_rows": [66, 66], "avx512_condition_rows": 4},
                 }[target]
+                if target == "zen4-cpu" and revision == "7bb4c7c":
+                    expected["avx512_kv_rows"] = [10, 17]
             if any(r["mode"] != "specialized" or any(r.get(k) != v for k, v in expected.items()) for r in runs):
                 raise AssertionError("incorrect challenge schedule")
         challenge.append(data)
@@ -1601,7 +1604,10 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
         for i, run in enumerate(data["series"], 1)
         if not run["met_latency_target"]
     }
-    expected_misses = {("zen4-cpu", 3), ("zen4-cpu", 4)} if revision == "a6d8b52" else set()
+    expected_misses = {
+        "a6d8b52": {("zen4-cpu", 3), ("zen4-cpu", 4)},
+        "7bb4c7c": {("zen4-cpu", i) for i in range(1, 5)},
+    }.get(revision, set())
     if misses != expected_misses:
         raise AssertionError(f"unexpected challenge verdicts for {revision}")
     for backend, order in (
@@ -1611,7 +1617,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
     ):
         path = bench / "results" / f"{backend}-products-{revision}.json"
         products = json.loads(path.read_text())["series"]
-        if revision in ("af4dd10", "a6d8b52") and backend != "apple":
+        if revision in with_initial and backend != "apple":
             order.append(backend + "-wide")
         if [run["target"] for run in products] != order * 2:
             raise AssertionError(f"expected two complete product rounds in {path.name}")

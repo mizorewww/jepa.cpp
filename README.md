@@ -89,8 +89,8 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-recheck-with-shared-history)
-at `a6d8b52`. Each process measures 120 synchronous FP32 calls on the
+All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-recheck-with-shared-kv)
+at `7bb4c7c`. Each process measures 120 synchronous FP32 calls on the
 same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
 sequences of eight actions from three 64-channel states and returns all
 64 costs. Timing includes transfers and excludes image encoding and
@@ -98,18 +98,18 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.378693](bench/results/4090-laptop-initial-a6d8b52.json) | [0.304885](bench/results/4090-laptop-a6d8b52.json) | 0.312783 | 0.35 | 4/4 |
-| Z1 Extreme ROCm | [1.642516](bench/results/z1-extreme-initial-a6d8b52.json) | [1.642464](bench/results/z1-extreme-a6d8b52.json) | 3.244358 | 2.70 | 4/4 |
-| M3 Max Metal | [0.734374](bench/results/m3-max-metal-initial-a6d8b52.json) | [0.732240](bench/results/m3-max-metal-a6d8b52.json) | 2.491146 | 1.50 | 4/4 |
-| M3 Max CPU, 4 workers | [1.574458](bench/results/m3-max-cpu-initial-a6d8b52.json) | [1.568614](bench/results/m3-max-cpu-a6d8b52.json) | 1.659375 | 2.70 | 4/4 |
-| Zen 4 CPU, 8 workers | [2.354129](bench/results/zen4-cpu-initial-a6d8b52.json) | [2.592807](bench/results/zen4-cpu-a6d8b52.json) | 2.775346 | 2.60 | 2/4 |
+| RTX 4090 Laptop CUDA | [0.378584](bench/results/4090-laptop-initial-7bb4c7c.json) | [0.304928](bench/results/4090-laptop-7bb4c7c.json) | 0.305159 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.652058](bench/results/z1-extreme-initial-7bb4c7c.json) | [1.667204](bench/results/z1-extreme-7bb4c7c.json) | 3.252045 | 2.70 | 4/4 |
+| M3 Max Metal | [0.741437](bench/results/m3-max-metal-initial-7bb4c7c.json) | [0.724604](bench/results/m3-max-metal-7bb4c7c.json) | 2.310147 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.555854](bench/results/m3-max-cpu-initial-7bb4c7c.json) | [1.562948](bench/results/m3-max-cpu-7bb4c7c.json) | 1.645167 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.335492](bench/results/zen4-cpu-initial-7bb4c7c.json) | [2.694713](bench/results/zen4-cpu-7bb4c7c.json) | 2.752617 | 2.60 | 0/4 |
 
-**18 of 20 warm process medians passed.** The warm columns give the
+**16 of 20 warm process medians passed.** The warm columns give the
 median of each statistic across four processes. Zen 4 exceeded 2.60 ms
-in the last two processes, so the complete challenge failed. CUDA missed
+in all four processes, so the complete challenge failed. CUDA missed
 its target in a separate initial process. ROCm, Metal and Zen 4 exceeded
 their median budgets at p95. See the [earlier passing run](https://mizorewww.github.io/jepa.cpp/results/#five-device-recheck)
-and the [latest clock trace](bench/results/sustained/zen4-clocks-a6d8b52.json).
+and the [earlier clock trace](bench/results/sustained/zen4-clocks-a6d8b52.json).
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
 made it possible to rule out the goal on ROCm too.

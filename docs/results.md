@@ -39,6 +39,34 @@ python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
     bench/results/m3-max-metal-act16-b7cf673.json
 ```
 
+## Five-device recheck with shared KV
+
+At `7bb4c7c` all five targets repeated the [same protocol](#five-device-recheck-with-shared-history).
+Replace `a6d8b52` with `7bb4c7c` in the audit command below.
+Each process verified the 64 FP32 costs and selected candidate 26.
+
+| Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.378584](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-initial-7bb4c7c.json) | [0.304928](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-7bb4c7c.json) | 0.305159 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.652058](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-initial-7bb4c7c.json) | [1.667204](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-7bb4c7c.json) | 3.252045 | 2.70 | 4/4 |
+| M3 Max Metal | [0.741437](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-initial-7bb4c7c.json) | [0.724604](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-7bb4c7c.json) | 2.310147 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.555854](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-initial-7bb4c7c.json) | [1.562948](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-7bb4c7c.json) | 1.645167 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.335492](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-initial-7bb4c7c.json) | [2.694713](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-7bb4c7c.json) | 2.752617 | 2.60 | 0/4 |
+
+Zen 4 missed the warm gate four times despite passing in its initial
+process. Its library digest matches the [paired comparison](#shared-kv-on-zen-4).
+Only that comparison controls for run order and affinity. The two
+five-device rounds cannot isolate the kernel's effect.
+
+The matched product probes on
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-7bb4c7c.json),
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-7bb4c7c.json)
+and [Apple silicon](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-7bb4c7c.json)
+give necessary ceilings of 0.116899 ms on CUDA, 1.423521 ms on ROCm,
+0.603574 ms on Metal and 1.480011 ms on Apple CPU. Each warm process
+missed its corresponding 1.5× threshold, including Zen 4 under its
+conditional 1.830211 ms budget.
+
 ## Shared KV on Zen 4
 
 At [883c6c0](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-kvshare-883c6c0.json) each AVX-512 worker
