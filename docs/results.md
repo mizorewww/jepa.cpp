@@ -5,6 +5,57 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Direct NEON GELU cutoff
+
+At `cf34818` the M3 Max CPU compares the absolute value of the biased
+input against six with the NEON absolute comparison instruction
+(`FACGT` with reversed operands). The mask can execute in parallel
+with the absolute value used by the polynomial. The Horner chain,
+three squares and final fused subtraction retain their FP32 order.
+
+The [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-facgt-3343764.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-facgt-cf34818.json)
+used the [paired CPU protocol](performance.md#paired-cpu-measurements)
+on LeWM 30 epochs, FP32 S64 H3 K8 D64, four workers. Each row pools all
+synchronous calls per build. Wins count lower medians in adjacent pairs.
+
+| Calls per build | Baseline median / p95 (ms) | Direct median / p95 (ms) | Median reduction | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| 8 × 120 | 1.562833 / 1.656583 | 1.557334 / 1.640083 | 0.35% | 7/8 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-facgt.json) | 1.556875 / 1.642625 | 1.552791 / 1.637250 | 0.26% | 6/8 |
+
+These are small changes. Both versions checked all 64 costs, selected
+candidate 26 and had a maximum absolute error of 6.8664551 × 10⁻⁵.
+The two-model CPU replay matched all 98 arrays bit for bit.
+
+The isolated `jepa-kernel-bench` broadcast GELU measurements used
+AB BA BA AB order, 20 warmups and 201 samples per process. The table
+reports the median of each statistic across four processes per build.
+The 36-row case regressed. This shape occurs once per worker per score.
+
+| Rows × 2,048 | Baseline median / p95 (µs) | Direct median / p95 (µs) |
+| ---: | ---: | ---: |
+| 16 | 11.810 / 14.565 | 11.520 / 14.270 |
+| 20 | 14.645 / 17.270 | 14.620 / 17.875 |
+| 36 | 26.580 / 31.525 | 26.810 / 32.205 |
+| 48 | 35.335 / 41.980 | 35.105 / 40.190 |
+
+The [matched product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-facgt-cf34818.json)
+excludes 1.5× for all eight short CPU processes at 1.451436 ms and
+all four [Metal controls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-facgt-cf34818.json)
+at 0.578811 ms. The same probe executable previously achieved
+higher throughput. Including that measurement tightens the necessary
+limits to 1.223196 ms and 0.562641 ms respectively.
+
+```sh
+python bench/cpu_pair.py m3-max-cpu model.gguf reference64.bin cpu-out \
+    --name facgt --before 3343764 build-before --after cf34818 build-after \
+    --compiler 'Apple clang 21.0.0 (clang-2100.5.3.3)'
+python bench/compute_gap.py bench/results/apple-products-facgt-cf34818.json \
+    bench/results/m3-max-cpu-facgt-cf34818.json bench/results/m3-max-metal-facgt-cf34818.json \
+    --also-product bench/results/apple-products-bias-3343764.json
+```
+
 ## Shared Apple projection bias loop
 
 At `3343764` the CPU scorer uses one strided FP32 loop for dense rows,
