@@ -120,7 +120,7 @@ int main(int argc, char **argv) try {
         compare("batch vs serial", costs, serial);
     }
     // Reversed duplicates also cross the BLAS dispatch threshold on CPU.
-    constexpr size_t count = 40;
+    constexpr size_t count = 64;
     floats many(count * 8 * a), expected(count), repeated(count);
     for (size_t i = 0; i < count; ++i) {
         const auto j = 4 - i % 5;
@@ -130,6 +130,12 @@ int main(int argc, char **argv) try {
     check(jepa_score(ctx, initial, past, {many.data(), many.size()}, goal,
                      {repeated.data(), repeated.size()}));
     compare("repeated candidates", repeated, expected);
+    // Keep graph dimensions unchanged while the action buffer contents change.
+    std::rotate(many.begin(), many.begin() + 8 * a, many.end());
+    std::rotate(expected.begin(), expected.begin() + 1, expected.end());
+    check(jepa_score(ctx, initial, past, {many.data(), many.size()}, goal,
+                     {repeated.data(), repeated.size()}));
+    compare("replayed candidates", repeated, expected);
     if (argc == 2 || std::string(argv[2]) == "CPU") {
         // Native AVX-512 single-worker builds reuse action projections across steps.
         jepa_context *single = nullptr;

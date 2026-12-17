@@ -143,3 +143,18 @@ divide the dense FLOPs by 32 and round up to get the cycle lower bound. Report
 the median user cycles divided by this bound alongside the wall-time ratio.
 Dynamic clock frequency, scheduling and system calls affect elapsed time. A good
 cycle ratio alone cannot establish the wall-time target.
+
+## Score dispatch
+
+Set `JEPA_TRACE_DISPATCH=1` before creating a context to log each new predictor
+graph. `graph_steps=8` means a single submission contains eight successive
+predictions. The final state is copied to the host for cost reduction.
+
+`JEPA_SCORE_MODE=step` forces the one-step graph. `resident` requests a single
+graph for full-history pooled scores with 2–16 predictions and at most 128
+predictor layer executions. Unsupported requests fail. This diagnostic override
+does not change trajectory generation. In the default `auto` mode, CUDA and ROCm
+use the resident graph for FP32 pooled models with width 64, two predictor
+layers, three history frames, 64 candidates and eight predictions. Other sizes
+retain the step path on these devices. Set `NVIDIA_TF32_OVERRIDE=0` for strict
+CUDA comparisons. Weight type alone does not determine arithmetic precision.

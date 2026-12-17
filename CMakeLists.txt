@@ -57,6 +57,10 @@ endif()
 
 if(JEPA_TESTS)
     enable_testing()
+    add_executable(test-dispatch tests/dispatch.cpp)
+    target_compile_features(test-dispatch PRIVATE cxx_std_17)
+    add_test(NAME dispatch COMMAND test-dispatch)
+
     add_executable(test-abi tests/abi.c)
     target_compile_features(test-abi PRIVATE c_std_11)
     target_link_libraries(test-abi PRIVATE jepa)

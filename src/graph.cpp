@@ -2,7 +2,9 @@
 #include "dispatch.h"
 #include "gelu.h"
 #include "short_attention.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <ggml-cpu.h>
 #ifdef JEPA_BLAS
@@ -17,6 +19,13 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
     : model(m), backend(string(name) == "CPU" ? ggml_backend_cpu_init()
                                               : ggml_backend_init_by_name(name, nullptr)) {
     require(backend != nullptr, "backend unavailable");
+    device = jepa::runtime::classify(ggml_backend_reg_name(
+        ggml_backend_dev_backend_reg(ggml_backend_get_device(backend.get()))));
+    if (const auto *mode = std::getenv("JEPA_SCORE_MODE"))
+        score_mode = jepa::runtime::parse_policy(mode);
+    trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;
+    fp32 = std::all_of(m.tensors.begin(), m.tensors.end(),
+                       [](const auto &t) { return t.second->type == GGML_TYPE_F32; });
     if (ggml_backend_is_cpu(backend.get())) {
 #ifdef JEPA_AVX512
         // Reusing a packed projection across all windows helps a single worker.

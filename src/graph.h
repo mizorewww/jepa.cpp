@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include "runtime/dispatch.h"
 #include <ggml-cpu.h>
 #include <unordered_map>
 #include <vector>
@@ -44,7 +45,11 @@ struct jepa_context {
     ggml_context_ptr device_meta;
     ggml_backend_buffer_ptr device_memory;
     weights params;
+    jepa::runtime::device device;
+    jepa::runtime::policy score_mode = jepa::runtime::policy::automatic;
     bool reuse_actions = false;
+    bool fp32 = true;
+    bool trace = false;
     std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;
 

@@ -223,14 +223,11 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
               float *costs) {
     const auto &c = ctx.model.cfg;
     const size_t d = c.dim, a = c.action_dim, window = c.history;
-    // Score short full-history plans in one submission, with no intermediate host readback.
-    const bool resident =
-        costs && h == window && k > 1 && k <= 16 && !ctx.model.ac && !ctx.model.token &&
-        k * c.pred_depth <= 128 &&
-        ((ctx.reuse_actions && batch >= 16 && batch % 8 == 0) ||
-         std::strncmp(ggml_backend_dev_name(ggml_backend_get_device(ctx.backend.get())), "MTL",
-                      3) == 0);
-    const size_t horizon = resident ? k : 1;
+    const size_t horizon = costs
+                               ? runtime::graph_steps(ctx.score_mode, ctx.device, ctx.reuse_actions,
+                                                      {batch, h, window, k, c.pred_depth, d,
+                                                       !ctx.model.ac && !ctx.model.token, ctx.fp32})
+                               : 1;
     const auto capacity = product(batch, window);
     std::vector<float> z(product(capacity, d)), u(product(product(batch, window + horizon - 1), a)),
         next(product(batch, d));
@@ -250,8 +247,12 @@ void simulate(jepa_context &ctx, const float *states, size_t h, const float *pas
         }
         auto &p = ctx.predictor;
         if (!p || size_t(p->steps) != t || size_t(p->batch) != batch ||
-            size_t(p->horizon) != horizon)
+            size_t(p->horizon) != horizon) {
             p = build_predictor(ctx, t, batch, horizon);
+            if (ctx.trace)
+                std::fprintf(stderr, "jepa: executor=ggml batch=%zu history=%zu graph_steps=%zu\n",
+                             batch, t, horizon);
+        }
         p->run(z.data(), next.data(), u.data());
         if (trajectory)
             std::copy_n(next.data(), d, trajectory + (h + step) * d);
