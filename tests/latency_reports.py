@@ -814,6 +814,29 @@ check_zen_schedule(
 )
 
 
+def check_zen_short_runs():
+    results = bench / "results"
+    name = "zen4-cpu-short4-2af37d0.json"
+    short = json.loads((results / name).read_text())
+    long = json.loads((results / "sustained" / name).read_text())
+    original = json.loads((results / "zen4-cpu-exact-2af37d0.json").read_text())
+    for key in original.keys() - {"series"}:
+        if short[key] != original[key]:
+            raise AssertionError("Zen 4 binary or configuration changed")
+        if key not in {"target_ms", "revision", "libjepa_sha256"} and long[key] != short[key]:
+            raise AssertionError("Zen 4 sustained configuration changed")
+    if [run["order"] for run in audit(short)] != [1, 2, 3, 4]:
+        raise AssertionError("incorrect Zen 4 short run order")
+    for run in short["series"]:
+        for key in ("mode", "avx512_condition_rows", "avx512_prefix_rows", "avx512_action_rows"):
+            if run[key] != original["series"][0][key]:
+                raise AssertionError("Zen 4 schedule changed")
+    audit_sustained_runs(name, long, [short] * 4)
+
+
+check_zen_short_runs()
+
+
 def check_gpu_duration(revision):
     results = bench / "results"
     for target, backend in (("4090-laptop", "cuda"), ("z1-extreme", "hip")):

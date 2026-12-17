@@ -1356,6 +1356,18 @@ size of any end-to-end improvement remains uncertain. The pooled
 median missed 2.60 ms. Each process verified 64 costs, with candidate
 26 best and maximum absolute error 0.00006104.
 
+### Consecutive Zen 4 runs
+
+The `zen4-cpu-short4-2af37d0` recheck used the same B executable,
+library, schedule and CPU affinity as above. Four consecutive 120-call
+processes gave a pooled median of 2.365988 ms and p95 of 2.426449 ms.
+All four medians met the 2.60 ms target. The next four processes ran
+1,920 calls each. Their medians were 2.358563, 2.362992, 2.754500
+and 2.763421 ms in order. The pooled sustained median of 2.738931 ms
+missed the target, with a p95 of 2.780217 ms. We did not sample clocks
+during these runs. Both groups missed the conditional 1.857563 ms
+threshold for 1.5× the eight-worker compute bound.
+
 ## Zen 4 exact MLP rows
 
 On the Z1 Extreme, [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-mlp5-968e1e8.json)
