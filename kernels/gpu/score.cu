@@ -1,4 +1,5 @@
 #include "../common/score.h"
+#include <cstddef>
 #include <cstring>
 #include <random>
 #include <stdexcept>
@@ -20,6 +21,7 @@
 #endif
 
 #include "plan.h"
+#include "projection.cuh"
 
 namespace jepa::kernels {
 namespace {
@@ -69,10 +71,10 @@ __global__ void prepare(const float *input, float *history, float *actions) {
     }
 }
 
-template <bool gelu> __global__ void activate(float *x, const float *bias) {
+__global__ void silu(float *x, const float *bias) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    const float v = x[i] + bias[i % (gelu ? W : D)];
-    x[i] = gelu ? 0.5f * v * (1.f + erff(v * 0.7071067811865475f)) : v / (1.f + expf(-v));
+    const float v = x[i] + bias[i % D];
+    x[i] = v / (1.f + expf(-v));
 }
 
 __device__ void normalize(float &a, float &b, float eps) {
@@ -82,6 +84,18 @@ __device__ void normalize(float &a, float &b, float eps) {
     const float inv = rsqrtf(sum32(a * a + b * b) * (1.f / D) + eps);
     a *= inv;
     b *= inv;
+}
+
+// Reduce split-K tiles in a fixed order in the next residual or history
+// update. Both projections share the same context-owned output buffer.
+constexpr int splits = 16, proj_parts = 8;
+static_assert(splits >= proj_parts && B % 32 == 0);
+template <int Parts = splits> __device__ float partial(const float *proj, int i, int rows) {
+    float a = proj[i];
+#pragma unroll
+    for (int p = 1; p < Parts; ++p)
+        a += proj[p * rows * D + i];
+    return a;
 }
 
 // branch 0 conditions attention input, branch 1 applies the attention residual
@@ -103,8 +117,12 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
     }
     if (branch) {
         const int gate = (branch * 3 - 1) * D;
-        a += (proj[i] + proj_bias[lane]) * (mod[gate] + mod_bias[gate]);
-        b += (proj[i + 32] + proj_bias[lane + 32]) * (mod[gate + 32] + mod_bias[gate + 32]);
+        constexpr int parts = branch == 2 ? splits : proj_parts;
+        constexpr int rows = final ? B : H * B;
+        const float x = partial<parts>(proj, i, rows);
+        const float y = partial<parts>(proj, i + 32, rows);
+        a += (x + proj_bias[lane]) * (mod[gate] + mod_bias[gate]);
+        b += (y + proj_bias[lane + 32]) * (mod[gate + 32] + mod_bias[gate + 32]);
     }
     if (first || branch) {
         state[i] = a;
@@ -156,7 +174,8 @@ __global__ void advance(float *history, const float *next, const float *bias, co
                         float *costs) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     const int lane = i % 32, idx = i / 32 * D + lane;
-    const float a = next[idx] + bias[lane], b = next[idx + 32] + bias[lane + 32];
+    const float a = partial(next, idx, B) + bias[lane],
+                b = partial(next, idx + 32, B) + bias[lane + 32];
     if (costs) {
         const float x = a - goal[lane], y = b - goal[lane + 32];
         const float cost = sum32(x * x + y * y);
@@ -202,17 +221,21 @@ struct gpu_score final : scorer {
             mod[2][T * B * 384];
         float history[H * B * D], state[H * B * D], h[H * B * D], qkv[H * B * 768],
             mixed[H * B * 256];
-        float hidden[H * B * W], proj[H * B * D];
+        float hidden[H * B * W], proj[splits * H * B * D];
         float stats[32], noise[noise_size];
     };
+    static_assert(offsetof(workspace, h) % 16 == 0 && offsetof(workspace, hidden) % 16 == 0 &&
+                  offsetof(workspace, mixed) % 16 == 0 && offsetof(workspace, qkv) % 16 == 0 &&
+                  offsetof(workspace, proj) % 16 == 0);
     void mm(int m, int n, int k, const float *x, affine a, float *y) {
         const float alpha = 1, beta = 0;
         check(BLAS(Sgemm)(blas, TRANS, NORMAL, n, m, k, &alpha, a.weight, k, x, k, &beta, y, n));
     }
     void mlp(int rows, affine up, affine down, workspace &v) {
-        mm(rows, W, D, v.h, up, v.hidden);
-        activate<true><<<rows * W / 256, 256, 0, stream>>>(v.hidden, up.bias);
-        mm(rows, D, W, v.hidden, down, v.proj);
+        gpu::tiled_projection<W, D, 1, true>
+            <<<dim3(W / 32, rows / 32), 64, 0, stream>>>(v.h, up.weight, v.hidden, rows, up.bias);
+        gpu::tiled_projection<D, W, splits><<<dim3(D / 32, rows / 32, splits), 64, 0, stream>>>(
+            v.hidden, down.weight, v.proj, rows);
     }
     template <bool last> void block(int t, workspace &v) {
         const block64 &b = w.block[last];
@@ -222,12 +245,15 @@ struct gpu_score final : scorer {
         condition<0, !last><<<H * B / 4, 128, 0, stream>>>(v.state, v.h, nullptr, nullptr, mod,
                                                            b.modulation.bias, b.attention_norm,
                                                            w.position, v.history);
-        mm(H * B, 768, D, v.h, b.qkv, v.qkv);
+        gpu::tiled_projection<768, D, 1>
+            <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
-        mm(rows, D, 256, v.mixed, b.projection, v.proj);
+        gpu::tiled_projection<D, 256, proj_parts>
+            <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
+                                                                     v.proj, rows);
         mod += (H * B - rows) * 384;
-        condition<1><<<rows / 4, 128, 0, stream>>>(state, v.h, v.proj, b.projection.bias, mod,
-                                                   b.modulation.bias, b.mlp_norm, nullptr);
+        condition<1, false, last><<<rows / 4, 128, 0, stream>>>(
+            state, v.h, v.proj, b.projection.bias, mod, b.modulation.bias, b.mlp_norm, nullptr);
         mlp(rows, b.up, b.down, v);
         condition<2, false, last><<<rows / 4, 128, 0, stream>>>(
             state, v.h, v.proj, b.down.bias, mod, b.modulation.bias, w.norm, nullptr);
@@ -235,9 +261,9 @@ struct gpu_score final : scorer {
     void launch(workspace &v) {
         prepare<<<H * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.actions);
         mm(T * B, D, 2, v.actions, w.action_in, v.act[0]);
-        activate<false><<<T * B * D / 256, 256, 0, stream>>>(v.act[0], w.action_in.bias);
+        silu<<<T * B * D / 256, 256, 0, stream>>>(v.act[0], w.action_in.bias);
         mm(T * B, D, D, v.act[0], w.action_out, v.act[1]);
-        activate<false><<<T * B * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
+        silu<<<T * B * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
         for (int i = 0; i < 2; ++i)
             mm(T * B, 384, D, v.act[1], w.block[i].modulation, v.mod[i]);
         for (int t = 0; t < K; ++t) {
@@ -369,6 +395,18 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     cudaPointerAttributes attr{};
 #endif
     check(GPU(PointerGetAttributes)(&attr, weights.position));
+    auto aligned = [](affine a) {
+        if (reinterpret_cast<std::uintptr_t>(a.weight) % 16)
+            throw std::invalid_argument("unaligned GPU projection weights");
+    };
+    for (const auto &b : weights.block) {
+        aligned(b.qkv);
+        aligned(b.projection);
+        aligned(b.up);
+        aligned(b.down);
+    }
+    aligned(weights.up);
+    aligned(weights.down);
     auto result = std::make_unique<gpu_score>();
     result->device = attr.device;
     result->w = weights;
