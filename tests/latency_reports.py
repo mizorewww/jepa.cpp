@@ -139,6 +139,7 @@ for path in sorted((bench / "results").glob("*.json")):
             direct = record.copy()
             direct.pop("metal_indirect_commands", None)
             direct.pop("metal_qkv_queries", None)
+            direct.pop("metal_mlp_rows", None)
             persistent = direct | {"mode": "persistent", "trace": trace}
             audit(persistent)
             audit(persistent | {"metal_qkv_queries": 4})
@@ -148,6 +149,12 @@ for path in sorted((bench / "results").glob("*.json")):
             if record["mode"] == "specialized":
                 compact = direct | {"metal_indirect_commands": 118, "metal_qkv_queries": 4}
                 audit(compact)
+                rows = [[66, 80], [129, 136]]
+                audit(compact | {"metal_mlp_rows": rows})
+                check_rejection(direct, metal_mlp_rows=rows)
+                check_rejection(persistent, metal_qkv_queries=4, metal_mlp_rows=rows)
+                for bad in ([[66, 72], [129, 136]], [[66.0, 80], [129, 136]], [[66, 80]]):
+                    check_rejection(compact, metal_mlp_rows=bad)
                 audit(compact | {"metal_indirect_commands": 0})
                 for value in (True, 4.0, 3, 5, 6):
                     check_rejection(compact, metal_qkv_queries=value)

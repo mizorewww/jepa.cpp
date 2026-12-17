@@ -52,6 +52,7 @@ if __name__ == "__main__":
         for mode, pairs in (
             ("gpu", 9 + 3),
             ("metal", 9 + 3),
+            ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
             ("cpu", 5 + 5),
             ("apple", 5 + 3),
@@ -63,12 +64,14 @@ if __name__ == "__main__":
             actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             # The AVX-512 schedule projects three Q rows and six K/V pairs.
             qkv = (3 + 2 * 6) * 64 * 256 if mode == "avx512" else 6 * 64 * 768
-            if mode == "metal":
+            if mode in ("metal", "metal-prefix"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
             if mode == "metal-persistent":
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
+            if mode == "metal-prefix":
+                expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode == "apple-prefix":
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
             assert dense_flops(full, 64, 8, specialized=mode) == expected

@@ -84,6 +84,15 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected Apple prefix schedule")
+        if "metal_mlp_rows" in run:
+            rows = run["metal_mlp_rows"]
+            if (
+                mode != "specialized"
+                or run.get("metal_qkv_queries") != 4
+                or rows != [[66, 80], [129, 136]]
+                or any(type(n) is not int for step in rows for n in step)
+            ):
+                raise ValueError("unexpected Metal MLP schedule")
         if "metal_qkv_queries" in run:
             queries = run["metal_qkv_queries"]
             if (

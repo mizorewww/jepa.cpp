@@ -8,9 +8,11 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
-def prefix_row_flops(reader):
-    """First block output projection plus both MLP matrices for one row."""
+def prefix_row_flops(reader, *, mlp_only=False):
+    """Both MLP matrices and optionally the first block output projection."""
     expected = {"to_out.0": (256, 64), "mlp.1": (64, 2048), "mlp.4": (2048, 64)}
+    if mlp_only:
+        del expected["to_out.0"]
     matrices = {t.name: tuple(t.shape) for t in reader.tensors}
     if any(matrices.get(f"predictor.layers.0.{k}.weight") != v for k, v in expected.items()):
         raise ValueError("Unsupported prefix projection shapes")
@@ -37,6 +39,9 @@ def dense_flops(
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
     prefix = specialized == "apple-prefix"
+    metal_prefix = specialized == "metal-prefix"
+    if metal_prefix:
+        specialized = "metal"
     if prefix:
         specialized = "apple"
     if specialized is not None:
@@ -120,6 +125,9 @@ def dense_flops(
         # useful rows. Extra SIMD lanes cannot raise the compute bound.
         removed = 4 * (2 * 48 - 18 - 33)
         return samples * work - removed * prefix_row_flops(reader)
+    if metal_prefix:
+        removed = (2 + 1) * (samples - 1)
+        return samples * work - removed * prefix_row_flops(reader, mlp_only=True)
     return samples * work
 
 
@@ -172,7 +180,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "metal", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "metal", "metal-prefix", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -208,6 +216,9 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
+    if args.specialized == "metal-prefix":
+        padding = ((80 - 66) + (136 - 129)) * prefix_row_flops(reader, mlp_only=True)
+        print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized == "apple-prefix":
         padding = 4 * ((20 - 18) + (36 - 33)) * prefix_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")

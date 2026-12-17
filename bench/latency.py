@@ -165,6 +165,11 @@ def main():
         if prefix != ["jepa: apple prefix_rows=18,33 padded=20,36"]:
             raise SystemExit("unexpected Apple prefix schedule")
         record["apple_prefix_rows"] = [[18, 20], [33, 36]]
+    mlp = [line for line in result.stderr.splitlines() if line.startswith("jepa: metal mlp_rows=")]
+    if mlp:
+        if mlp != ["jepa: metal mlp_rows=66,129 padded=80,136"]:
+            raise SystemExit("unexpected Metal MLP schedule")
+        record["metal_mlp_rows"] = [[66, 80], [129, 136]]
     queries = re.findall(r"^jepa: metal qkv_queries=(\d+)$", result.stderr, re.MULTILINE)
     if queries:
         if len(queries) != 1:
