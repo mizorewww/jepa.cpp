@@ -34,8 +34,8 @@ jobs:
         run: |
           cpack
           cd packages
-          shasum -a 256 -c *.tar.gz.sha256
-          tar xzf *.tar.gz
+          shasum -a 256 -c ./*.tar.gz.sha256
+          tar xzf ./*.tar.gz
           python ../../tests/check_package.py jepa-*/ ../sample/model.gguf
       - uses: actions/upload-artifact@v7
         with:
