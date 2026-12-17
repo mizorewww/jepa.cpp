@@ -332,3 +332,38 @@ Use the [frozen profile](performance.md#frozen-latency-profile) with
 `m3-max-metal`, Apple clang 21, Release and `JEPA_METAL_SCORE=ON`.
 [Raw observations and flags](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-b5f0c7f.json)
 include first-call timing separately.
+
+## Device planning on Metal
+
+With `5249fcc` and the same 30-epoch model, both planners used the specialized
+Metal scorer. Each row includes 32 Toy Square tasks per seed (0, 1, 2), six
+control actions at most, 64 candidates, three optimization iterations and an
+eight-step horizon. Planning latency excludes encoding.
+
+| Method | Update location | Successes by seed | Total | Per-seed median range (ms) |
+| --- | --- | --- | ---: | ---: |
+| CEM | Host | 12, 13, 16 | 41/96 | 4.50–4.59 |
+| CEM | Metal | 13, 13, 12 | 38/96 | 3.67–3.99 |
+| MPPI | Host | 12, 3, 13 | 28/96 | 4.45–4.58 |
+| MPPI | Metal | 10, 8, 11 | 29/96 | 3.75–4.00 |
+
+Device updates reduced median planning time for every seed. The two samplers
+use different random sequences. CEM solved three fewer tasks on Metal and
+MPPI solved one more. These results do not establish equal task performance.
+The earlier three-step results use a different horizon.
+
+```sh
+for seed in 0 1 2; do
+  for planner in cem mppi; do
+    for mode in host resident; do
+      JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=$mode python bench/toy.py \
+        "$bundle" build/trained/model.gguf --lib build/libjepa.dylib --device MTL0 \
+        --tasks 32 --seed "$seed" --samples 64 --iterations 3 --horizon 8 \
+        --planner "$planner"
+    done
+  done
+done
+```
+
+[All 12 runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-planning-5249fcc.json)
+include per-task steps, configuration and latency percentiles.
