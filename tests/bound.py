@@ -63,12 +63,13 @@ if __name__ == "__main__":
             ("apple-prefix", 5 + 3),
             ("apple-actions", 5 + 3),
             ("avx512", 5 + 3),
+            ("avx512-prefix", 5 + 3),
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
             # and one additional pair of projections in the prediction head.
             actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             # The AVX-512 schedule projects three Q rows and six K/V pairs.
-            qkv = (3 + 2 * 6) * 64 * 256 if mode == "avx512" else 6 * 64 * 768
+            qkv = (3 + 2 * 6) * 64 * 256 if mode.startswith("avx512") else 6 * 64 * 768
             if mode in ("metal", "metal-prefix"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
             if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent"):
@@ -79,6 +80,9 @@ if __name__ == "__main__":
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
+            if mode == "avx512-prefix":
+                expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
+                expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "gpu-actions":
                 expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "apple-actions":

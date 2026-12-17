@@ -84,6 +84,15 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected Apple prefix schedule")
+        if "avx512_prefix_rows" in run or "avx512_action_rows" in run:
+            rows = run.get("avx512_prefix_rows")
+            actions = run.get("avx512_action_rows")
+            if (
+                record["target"] != "zen4-cpu" or mode != "specialized"
+                or rows != [[10, 16, 12], [17, 24, 18]] or actions != [66, 72]
+                or any(type(n) is not int for group in [*rows, actions] for n in group)
+            ):
+                raise ValueError("unexpected AVX-512 prefix schedule")
         if "apple_action_rows" in run:
             rows = run["apple_action_rows"]
             if "apple_prefix_rows" not in run or type(rows) is not int or rows != 130:

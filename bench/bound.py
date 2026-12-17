@@ -38,6 +38,9 @@ def dense_flops(
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
+    avx_prefix = specialized == "avx512-prefix"
+    if avx_prefix:
+        specialized = "avx512"
     shared_actions = specialized == "apple-actions"
     prefix = shared_actions or specialized == "apple-prefix"
     gpu_actions = specialized == "gpu-actions"
@@ -135,6 +138,12 @@ def dense_flops(
             # Each worker keeps a single copy of each historical action.
             total -= (samples - 4) * (history - 1) * action_row_flops(reader)
         return total
+    if avx_prefix:
+        # Eight workers share the two past actions and 2 + 1 causal prefixes.
+        duplicates = samples - 8
+        return samples * work - duplicates * (
+            3 * prefix_row_flops(reader) + (history - 1) * action_row_flops(reader)
+        )
     if metal_prefix or gpu_prefix:
         removed = (2 + 1) * (samples - 1)
         total = samples * work - removed * prefix_row_flops(reader, mlp_only=True)
@@ -201,7 +210,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -237,6 +246,11 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
+    if args.specialized == "avx512-prefix":
+        mlp = prefix_row_flops(reader, mlp_only=True)
+        projection = prefix_row_flops(reader) - mlp
+        padding = 8 * (6 * action_row_flops(reader) + 13 * projection + 3 * mlp)
+        print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix"):
         first, second = (80, 136) if args.specialized == "metal-prefix" else (96, 160)
         padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)

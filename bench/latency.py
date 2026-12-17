@@ -155,6 +155,12 @@ def main():
         "met_latency_target": passed,
         "samples_ms": samples,
     }
+    avx = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 prefix_rows=")]
+    if avx:
+        if avx != ["jepa: avx512 prefix_rows=10,17 projection=16,24 mlp=12,18 actions=66,72"]:
+            raise SystemExit("unexpected AVX-512 schedule")
+        record["avx512_prefix_rows"] = [[10, 16, 12], [17, 24, 18]]
+        record["avx512_action_rows"] = [66, 72]
     pairs = re.findall(r"^jepa: apple attention_pairs=(\d+)$", result.stderr, re.MULTILINE)
     if pairs:
         if len(pairs) != 1:
