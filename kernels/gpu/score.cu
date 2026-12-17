@@ -2,6 +2,9 @@
 #include "backend.cuh"
 #include "plan.h"
 #include "projection.cuh"
+#ifndef __HIPCC__
+#include "mlp.cuh"
+#endif
 #include <cstddef>
 #include <cstring>
 #include <random>
@@ -204,18 +207,30 @@ struct gpu_score final : scorer {
         float input[input_size], costs[B], act[2][T * B * D], mod[2][T * B * 384];
         float history[H * B * D], state[H * B * D], h[H * B * D], qkv[H * B * 768],
             mixed[H * B * 256];
-        float hidden[H * B * W], proj[splits * H * B * D];
+#ifdef __HIPCC__
+        alignas(16) float hidden[H * B * W];
+#else
+        // Replace the former [192,2048] activation buffer with packed
+        // weights for the two predictor blocks and the prediction head.
+        alignas(16) float panels[3][2 * D * W];
+#endif
+        float proj[splits * H * B * D];
         float stats[32], noise[noise_size];
     };
     static_assert(offsetof(workspace, act) % 16 == 0 && offsetof(workspace, mod) % 16 == 0 &&
-                  offsetof(workspace, h) % 16 == 0 && offsetof(workspace, hidden) % 16 == 0 &&
-                  offsetof(workspace, mixed) % 16 == 0 && offsetof(workspace, qkv) % 16 == 0 &&
-                  offsetof(workspace, proj) % 16 == 0);
+                  offsetof(workspace, h) % 16 == 0 && offsetof(workspace, mixed) % 16 == 0 &&
+                  offsetof(workspace, qkv) % 16 == 0 && offsetof(workspace, proj) % 16 == 0);
     void mlp(int rows, affine up, affine down, workspace &v) {
+#ifdef __HIPCC__
         gpu::tiled_projection<W, D, 1, true>
             <<<dim3(W / 32, rows / 32), 64, 0, stream>>>(v.h, up.weight, v.hidden, rows, up.bias);
         gpu::tiled_projection<D, W, splits><<<dim3(D / 32, rows / 32, splits), 64, 0, stream>>>(
             v.hidden, down.weight, v.proj, rows);
+#else
+        static_assert(D == gpu::mlp::width && W == splits * D && B % gpu::mlp::rows == 0);
+        gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
+            v.h, up.weight, up.bias, down.weight, v.proj, rows);
+#endif
     }
     template <bool last> void block(int t, workspace &v) {
         const block64 &b = w.block[last];
@@ -270,6 +285,18 @@ struct gpu_score final : scorer {
 #endif
         auto &v = *reinterpret_cast<workspace *>(buffer);
         check(GPU(MemsetAsync)(buffer, 0, sizeof(workspace), stream));
+#ifndef __HIPCC__
+        auto pack = [&](affine &up, affine &down, int layer) {
+            float *panel = v.panels[layer];
+            gpu::panel_pack<<<D * W / 256, 256, 0, stream>>>(up.weight, down.weight, panel);
+            check(GPU(GetLastError)());
+            up.weight = panel;
+            down.weight = panel + D * W;
+        };
+        for (int i = 0; i < 2; ++i)
+            pack(w.block[i].up, w.block[i].down, i);
+        pack(w.up, w.down, 2);
+#endif
         launch(v);
         check(GPU(StreamSynchronize)(stream));
         GPU(Graph_t) graph{};
