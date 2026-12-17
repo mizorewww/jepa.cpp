@@ -43,15 +43,22 @@ in `zensical.toml`. Keep generated files under `site/` out of commits.
 ## Time a CPU kernel
 
 Run `build/jepa-kernel-bench` in a Release build with tools enabled. It reports
-single-threaded GELU and short-attention times in microseconds, after 20 warmups
+single-threaded GELU, conditioning and short-attention times in microseconds, after 20 warmups
 and 201 samples. The checksum catches nonfinite output. Use the independent
 `gelu` and `short_attention` CTest cases to verify numerical accuracy.
 
+The `condition_mod` cases apply both normalization stages, modulation
+and the final affine transform to 16, 18, 33 and 48 rows of 64 channels.
+The `condition_head` case uses only the last normalization and affine
+transform on 16 rows. The `normalize` test checks both paths against FP64
+and covers in-place and disjoint buffers.
+
 On arm64 with NEON the benchmark also compares portable and vectorized
-bias plus GELU for 16 and 48 rows of 2,048 channels. Those are the two
-workloads per worker in the four-worker Apple scorer. The benchmark
+bias plus GELU for 16, 20, 36 and 48 rows of 2,048 channels. The shared
+prefix uses 18 and 33 logical rows for conditioning and pads those
+batches to 20 and 36 rows for the MLP. The benchmark
 restores the same input before each timed in-place operation.
-The `gelu_broadcast_2048x16` and `gelu_broadcast_2048x48` cases time
+The `gelu_broadcast_2048x*` cases time
 the channel-major activation used by the four-worker scorer. Input
 transposition and the elementwise comparison against the row-major
 NEON output are outside the timer.

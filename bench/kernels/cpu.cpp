@@ -12,6 +12,7 @@
 #include "../../kernels/cpu/arm/gelu.h"
 #endif
 #include "../../kernels/cpu/gelu.h"
+#include "../../kernels/cpu/score.h"
 #include "../../kernels/cpu/short_attention.h"
 
 static inline void touch(const void *p) {
@@ -82,7 +83,7 @@ int main() {
         jepa::short_attention(qkv.data(), attn_out.data(), kGroups, kLength, kHeads, kWidth, 0, 1);
     });
 #if defined(__aarch64__) && defined(__ARM_NEON)
-    // Each Apple worker sees 16 or 48 rows in the four-worker schedule.
+    // The full blocks use 16 or 48 rows. Shared prefixes require 20 or 36 padded rows.
     // Restore the same in-place input before starting each timer.
     constexpr int width = 2048;
     const auto bias = random_fp32(width, rng);
@@ -133,8 +134,35 @@ int main() {
         return true;
     };
     if (!check_layouts(std::integral_constant<int, 16>{}) ||
-        !check_layouts(std::integral_constant<int, 48>{}))
+        !check_layouts(std::integral_constant<int, 48>{}) ||
+        !check_layouts(std::integral_constant<int, 20>{}) ||
+        !check_layouts(std::integral_constant<int, 36>{}))
         return 1;
 #endif
+    // A worker conditions only logical rows. Keep this fixture independent
+    // of which architecture-specific cases ran before it.
+    std::mt19937 norm_rng(43);
+    constexpr int dim = jepa::kernels::cpu::D;
+    const auto gain = random_fp32(dim, norm_rng), offset = random_fp32(dim, norm_rng);
+    for (int rows : {16, 18, 33, 48}) {
+        const auto input = random_fp32(rows * dim, norm_rng);
+        const auto params = random_fp32(rows * 2 * dim, norm_rng);
+        std::vector<float> output(input.size());
+        for (bool modulated : {false, true}) {
+            if (!modulated && rows != 16)
+                continue;
+            char name[48];
+            std::snprintf(name, sizeof(name), "condition_%s_%dx64", modulated ? "mod" : "head",
+                          rows);
+            if (!bench(name, input.data(), output, kWarmup, kIters, [&] {
+                    for (int i = 0; i < rows; ++i)
+                        jepa::kernels::cpu::condition(
+                            input.data() + i * dim, output.data() + i * dim,
+                            modulated ? params.data() + i * 2 * dim : nullptr,
+                            {gain.data(), offset.data()});
+                }))
+                return 1;
+        }
+    }
     return (ok1 && ok2) ? 0 : 1;
 }
