@@ -1,0 +1,107 @@
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+
+add_executable(test-dispatch dispatch.cpp)
+target_compile_features(test-dispatch PRIVATE cxx_std_17)
+add_test(NAME dispatch COMMAND test-dispatch)
+
+add_executable(test-abi abi.c)
+target_compile_features(test-abi PRIVATE c_std_11)
+target_link_libraries(test-abi PRIVATE jepa)
+add_test(NAME abi COMMAND test-abi)
+
+add_executable(test-attention short_attention.cpp)
+target_compile_features(test-attention PRIVATE cxx_std_17)
+add_test(NAME short_attention COMMAND test-attention)
+
+add_executable(test-gelu gelu.cpp)
+if(jepa_native_x86)
+    set_source_files_properties(gelu.cpp PROPERTIES COMPILE_OPTIONS "-march=native")
+endif()
+target_compile_features(test-gelu PRIVATE cxx_std_17)
+add_test(NAME gelu COMMAND test-gelu)
+
+if(jepa_x86_kernels)
+    add_executable(test-projection projection_main.cpp projection.cpp)
+    target_compile_features(test-projection PRIVATE cxx_std_17)
+    set_source_files_properties(projection.cpp PROPERTIES
+        COMPILE_OPTIONS "-mavx512f;-mfma")
+    add_test(NAME projection COMMAND test-projection)
+    set_tests_properties(projection PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+add_executable(test-plan test-plan.cpp ../src/plan.cpp)
+target_include_directories(test-plan PRIVATE ../include)
+target_compile_features(test-plan PRIVATE cxx_std_17)
+add_test(NAME plan COMMAND test-plan)
+
+add_executable(jepa-parity parity.cpp)
+target_compile_features(jepa-parity PRIVATE cxx_std_17)
+target_link_libraries(jepa-parity PRIVATE jepa)
+if(JEPA_PARITY)
+    find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+    set(sample "${PROJECT_BINARY_DIR}/sample")
+    add_test(NAME reference COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/reference.py ${sample})
+    set_tests_properties(reference PROPERTIES FIXTURES_SETUP reference)
+    add_test(NAME reference64 COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/reference.py ${sample}/lewm64 --width 64)
+    set_tests_properties(reference64 PROPERTIES FIXTURES_SETUP reference64)
+    add_test(NAME lewm64 COMMAND jepa-parity ${sample}/lewm64)
+    set_tests_properties(lewm64 PROPERTIES FIXTURES_REQUIRED reference64)
+    add_test(NAME work_count COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/bound.py ${sample}/model.gguf)
+    set_tests_properties(work_count PROPERTIES FIXTURES_REQUIRED reference)
+    add_test(NAME parity COMMAND jepa-parity ${sample})
+    set_tests_properties(parity PROPERTIES FIXTURES_REQUIRED reference)
+    add_test(NAME encoders COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/encoders.py ${sample})
+    set_tests_properties(encoders PROPERTIES FIXTURES_SETUP encoders)
+    foreach(model ijepa lejepa vjepa vjepa2 long-video)
+        add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
+        set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED encoders)
+    endforeach()
+    add_test(NAME patches COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/patch_worlds.py ${sample})
+    set_tests_properties(patches PROPERTIES FIXTURES_SETUP patches)
+    foreach(model ac-block ac-interleaved token factorized)
+        add_test(NAME ${model} COMMAND jepa-parity ${sample}/${model})
+        set_tests_properties(${model} PROPERTIES FIXTURES_REQUIRED patches)
+    endforeach()
+    if(BUILD_SHARED_LIBS)
+        # Python dlopens the instrumented library. Load the same sanitizer runtime first.
+        set(binding_env "JEPA_LIB=$<TARGET_FILE:jepa>")
+        if(APPLE AND CMAKE_CXX_FLAGS MATCHES "fsanitize=[^ ]*address")
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-resource-dir
+                OUTPUT_VARIABLE clang_resource OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+            list(APPEND binding_env
+                "DYLD_INSERT_LIBRARIES=${clang_resource}/lib/darwin/libclang_rt.asan_osx_dynamic.dylib")
+        endif()
+        add_test(NAME hierarchy COMMAND ${CMAKE_COMMAND} -E env
+            ${binding_env} ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/hierarchy.py ${sample}/hjepa)
+        add_test(NAME python_api COMMAND ${CMAKE_COMMAND} -E env
+            ${binding_env} ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/python_api.py ${sample})
+        set_tests_properties(python_api PROPERTIES FIXTURES_REQUIRED "reference;encoders;patches")
+        add_test(NAME quantization COMMAND ${CMAKE_COMMAND} -E env
+            ${binding_env} ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/bench/quantize.py ${sample}/bundle ${sample}/quantized)
+        set_tests_properties(quantization PROPERTIES FIXTURES_REQUIRED reference)
+    endif()
+    if(JEPA_TOOLS)
+        add_test(NAME score_reference COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/bench/score_reference.py ${sample}/bundle
+            64 8 ${sample}/bench-reference.bin)
+        set_tests_properties(score_reference PROPERTIES FIXTURES_REQUIRED reference
+            FIXTURES_SETUP score_reference)
+        add_test(NAME checked_bench COMMAND jepa-bench ${sample}/model.gguf CPU
+            2 64 8 3 ${sample}/bench-reference.bin)
+        set_tests_properties(checked_bench PROPERTIES FIXTURES_REQUIRED "reference;score_reference")
+        add_test(NAME cli COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:jepa-cli> ${sample})
+        set_tests_properties(cli PROPERTIES FIXTURES_REQUIRED reference)
+        add_test(NAME loader COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/test_loader.py $<TARGET_FILE:jepa-info>)
+    endif()
+endif()

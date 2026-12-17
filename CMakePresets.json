@@ -1,0 +1,31 @@
+{
+  "version": 5,
+  "configurePresets": [
+    {
+      "name": "cpu",
+      "displayName": "Release CPU, portable baseline",
+      "binaryDir": "${sourceDir}/build-presets/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GGML_NATIVE": "OFF",
+        "GGML_METAL": "OFF",
+        "GGML_BLAS": "OFF",
+        "JEPA_AVX512": "OFF"
+      }
+    },
+    {
+      "name": "parity",
+      "inherits": "cpu",
+      "displayName": "Release CPU with PyTorch parity fixtures",
+      "cacheVariables": { "JEPA_PARITY": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cpu", "configurePreset": "cpu" },
+    { "name": "parity", "configurePreset": "parity" }
+  ],
+  "testPresets": [
+    { "name": "cpu", "configurePreset": "cpu", "output": { "outputOnFailure": true } },
+    { "name": "parity", "configurePreset": "parity", "output": { "outputOnFailure": true } }
+  ]
+}
