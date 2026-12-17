@@ -384,6 +384,8 @@ struct metal_score final : scorer {
                 std::fprintf(stderr,
                              "jepa: metal qkv_queries=4\njepa: metal indirect_commands=%u\n",
                              recording.count);
+            if (!hidden && std::getenv("JEPA_TRACE_DISPATCH"))
+                std::fprintf(stderr, "jepa: metal mlp_rows=66,129 padded=80,136\n");
         }
     }
     template <class Encoder>
@@ -407,14 +409,15 @@ struct metal_score final : scorer {
         enc.constant(2, width);
         enc.run(rows * width);
     }
-    template <class Encoder> void mlp(Encoder &enc, unsigned rows, affine up, affine down) {
+    template <class Encoder>
+    void mlp(Encoder &enc, unsigned rows, affine up, affine down, unsigned common = 0) {
         if (up.format == encoding::f32 && down.format == encoding::f32) {
             enc.bind(programs->fused_mlp,
                      {h, get(up.weight), get(up.bias), get(down.weight), proj});
             static_assert(splits == 16, "fused_mlp specializes the reduction width");
-            unsigned cfg[] = {rows, splits};
+            unsigned cfg[] = {rows, common};
             enc.constant(5, cfg);
-            enc.groups(MTLSizeMake(rows / 8, splits, 1), 32);
+            enc.groups(MTLSizeMake(rows / 8 - common * (B / 8 - 1), splits, 1), 32);
             return;
         }
         mm(enc, rows, W, D, h, up, hidden);
@@ -440,6 +443,9 @@ struct metal_score final : scorer {
             for (unsigned l = 0; l < 2; ++l) {
                 auto &b = w.block[l];
                 unsigned rows = l ? B : H * B;
+                // Only the two history actions precede every candidate plan.
+                // Causal block zero keeps their rows identical across candidates.
+                unsigned common = !hidden && !l && t < 2 ? 2 - t : 0;
                 // Without splitting K the 64-channel projection would launch
                 // just 24 or 8 SIMD groups. The residual already reduces the
                 // partial rows, using the same workspace as the wider MLP.
@@ -450,7 +456,8 @@ struct metal_score final : scorer {
                              {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
                               get(weights.weight), get(weights.bias), get(w.position), history,
                               mod[1], get(w.block[1].modulation.bias)});
-                    unsigned cfg[] = {branch, l, t, branch == 1 ? projection_parts[l] : splits};
+                    unsigned cfg[] = {branch, l, t, branch == 1 ? projection_parts[l] : splits,
+                                      branch == 2 ? common : 0};
                     enc.constant(12, cfg);
                     enc.run((branch ? rows : H * B) * 32);
                 };
@@ -462,7 +469,7 @@ struct metal_score final : scorer {
                 enc.run(rows * 128);
                 mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);
                 norm(1, b.mlp_norm, b.projection.bias);
-                mlp(enc, rows, b.up, b.down);
+                mlp(enc, rows, b.up, b.down, common);
                 norm(2, l ? w.norm : w.block[1].attention_norm, b.down.bias);
             }
             mlp(enc, B, w.up, w.down);

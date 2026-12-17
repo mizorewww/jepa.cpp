@@ -155,6 +155,10 @@ inline void fused_mlp_tile(device const float *x, device const float *up, device
 kernel void fused_mlp(device const float *x, device const float *up, device const float *bias,
                       device const float *down, device float *out, constant uint2 &shape,
                       uint2 group [[threadgroup_position_in_grid]]) {
+    // Keep one eight-row tile per shared frame, then all candidate tiles.
+    // Preserve the full frame stride between both frames and split planes.
+    uint common = shape.y;
+    group.x = group.x < common ? group.x * (B / 8) : group.x + common * (B / 8 - 1);
     fused_mlp_tile(x, up, bias, down, out, uint2(shape.x, 16), group);
 }
 
@@ -184,7 +188,7 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
                            device const float2 *mb, device const float2 *gain,
                            device const float2 *offset, device const float2 *pos,
                            device float2 *history, device const float2 *next_mod,
-                           device const float2 *next_bias, uint4 cfg, uint i) {
+                           device const float2 *next_bias, uint4 cfg, uint i, uint common = 0) {
     uint branch = cfg.x, layer = cfg.y, step = cfg.z, splits = cfg.w;
     uint lane = i % 32, r = i / 32;
     uint frame = layer && branch ? 2 : r / B;
@@ -209,15 +213,17 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
     if (branch) {
         uint gate = (branch * 3 - 1) * 32;
         uint stride = (layer ? B : H * B) * 32;
+        // Read shared MLP partials from the first tile. State stays private.
+        uint src = frame < common ? frame * B * 32 + i % (8 * 32) : i;
         float2 v;
         if (splits == 16)
-            v = sum_parts(proj + i, stride, 16);
+            v = sum_parts(proj + src, stride, 16);
         else if (splits == 8)
-            v = sum_parts(proj + i, stride, 8);
+            v = sum_parts(proj + src, stride, 8);
         else if (splits == 4)
-            v = sum_parts(proj + i, stride, 4);
+            v = sum_parts(proj + src, stride, 4);
         else
-            v = sum_parts(proj + i, stride, splits);
+            v = sum_parts(proj + src, stride, splits);
         a += (v + bias[lane]) * (mod[p + gate] + mb[lane + gate]);
     }
     state[idx] = a;
@@ -241,9 +247,9 @@ kernel void condition(device float2 *state, device float2 *out, device const flo
                       device const float2 *gain, device const float2 *offset,
                       device const float2 *pos, device float2 *history,
                       device const float2 *next_mod, device const float2 *next_bias,
-                      constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
+                      constant uint *cfg, uint i [[thread_position_in_grid]]) {
     condition_tile(state, out, proj, bias, mod, mb, gain, offset, pos, history, next_mod, next_bias,
-                   cfg, i);
+                   uint4(cfg[0], cfg[1], cfg[2], cfg[3]), i, cfg[4]);
 }
 
 inline void attention_tile(device const float2 *qkv, device float2 *out, uint last, uint i) {

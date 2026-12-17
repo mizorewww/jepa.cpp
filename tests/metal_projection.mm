@@ -81,7 +81,8 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
 
 // Check the 16 hidden-channel partitions before the residual combines them.
 // The reference uses the original [hidden, input] and [output, hidden] weights.
-void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned rows) {
+void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned rows,
+               unsigned common = 0) {
     constexpr unsigned d = 64, width = 2048, parts = 16, guard = 64;
     constexpr float sentinel = 123456.f;
     const unsigned count = parts * rows * d;
@@ -118,9 +119,9 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
         [enc setBuffer:bias offset:0 atIndex:2];
         [enc setBuffer:down offset:0 atIndex:3];
         [enc setBuffer:output offset:guard * sizeof(float) atIndex:4];
-        unsigned shape[] = {rows, parts};
+        unsigned shape[] = {rows, common};
         [enc setBytes:shape length:sizeof(shape) atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake(rows / 8, parts, 1)
+        [enc dispatchThreadgroups:MTLSizeMake(rows / 8 - common * 7, parts, 1)
             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
         [enc endEncoding];
         [cmd commit];
@@ -131,6 +132,13 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
             if ((result - guard)[i] != sentinel || result[count + i] != sentinel)
                 throw std::runtime_error("MLP overwrote guard");
         for (unsigned r = 0; r < rows; ++r) {
+            if (r / 64 < common && r % 64 >= 8) {
+                for (unsigned p = 0; p < parts; ++p)
+                    for (unsigned c = 0; c < d; ++c)
+                        if (!std::isnan(result[(p * rows + r) * d + c]))
+                            throw std::runtime_error("MLP wrote an omitted tile");
+                continue;
+            }
             double hidden[width];
             for (unsigned h = 0; h < width; ++h) {
                 double z = b[h];
@@ -170,40 +178,42 @@ void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition
     auto *result = static_cast<float *>(state.contents);
     std::mt19937 rng(43);
     for (unsigned layer : {0u, 1u})
-        for (unsigned parts : {1u, 3u, 4u, 8u, 16u}) {
-            unsigned count = layer ? frame : total;
-            unsigned offset = total - count;
-            std::fill_n(result, total, 0.f);
-            std::generate_n(partial, parts * count, [&] {
-                return std::uniform_real_distribution<float>(-10.f, 10.f)(rng);
-            });
-            auto cmd = [queue commandBuffer];
-            auto enc = [cmd computeCommandEncoder];
-            [enc setComputePipelineState:condition];
-            unsigned slot = 0;
-            for (auto b :
-                 {state, out, proj, zero, zero, ones, ones, zero, zero, history, zero, ones})
-                [enc setBuffer:b offset:0 atIndex:slot++];
-            unsigned cfg[] = {parts == 16 ? 2u : 1u, layer, 0, parts};
-            [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
-            [enc dispatchThreads:MTLSizeMake(count / 2, 1, 1)
-                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-            [enc endEncoding];
-            [cmd commit];
-            [cmd waitUntilCompleted];
-            if (cmd.status != MTLCommandBufferStatusCompleted)
-                throw std::runtime_error("Metal reduction failed");
-            for (unsigned i = 0; i < offset; ++i)
-                if (result[i] != 0.f)
-                    throw std::runtime_error("modified earlier frame");
-            for (unsigned i = 0; i < count; ++i) {
-                float sum = partial[i];
-                for (unsigned j = 1; j < parts; ++j)
-                    sum += partial[i + j * count];
-                if (result[offset + i] != sum)
-                    throw std::runtime_error("incorrect Metal reduction order");
+        for (unsigned parts : {1u, 3u, 4u, 8u, 16u})
+            for (unsigned common = 0; common <= (!layer && parts == 16 ? 2u : 0u); ++common) {
+                unsigned count = layer ? frame : total;
+                unsigned offset = total - count;
+                std::fill_n(result, total, 0.f);
+                std::generate_n(partial, parts * count, [&] {
+                    return std::uniform_real_distribution<float>(-10.f, 10.f)(rng);
+                });
+                auto cmd = [queue commandBuffer];
+                auto enc = [cmd computeCommandEncoder];
+                [enc setComputePipelineState:condition];
+                unsigned slot = 0;
+                for (auto b :
+                     {state, out, proj, zero, zero, ones, ones, zero, zero, history, zero, ones})
+                    [enc setBuffer:b offset:0 atIndex:slot++];
+                unsigned cfg[] = {parts == 16 ? 2u : 1u, layer, 0, parts, common};
+                [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
+                [enc dispatchThreads:MTLSizeMake(count / 2, 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                [enc endEncoding];
+                [cmd commit];
+                [cmd waitUntilCompleted];
+                if (cmd.status != MTLCommandBufferStatusCompleted)
+                    throw std::runtime_error("Metal reduction failed");
+                for (unsigned i = 0; i < offset; ++i)
+                    if (result[i] != 0.f)
+                        throw std::runtime_error("modified earlier frame");
+                for (unsigned i = 0; i < count; ++i) {
+                    unsigned src = i < common * frame ? i / frame * frame + i % (8 * 64) : i;
+                    float sum = partial[src];
+                    for (unsigned j = 1; j < parts; ++j)
+                        sum += partial[src + j * count];
+                    if (result[offset + i] != sum)
+                        throw std::runtime_error("incorrect Metal reduction order");
+                }
             }
-        }
 }
 } // namespace
 
@@ -274,6 +284,8 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             throw std::runtime_error("Metal MLP unavailable");
         for (unsigned rows : {64u, 192u})
             check_mlp(queue, fused, rows);
+        for (unsigned common : {1u, 2u})
+            check_mlp(queue, fused, 192, common);
     }
     return 0;
 } catch (const std::exception &e) {
