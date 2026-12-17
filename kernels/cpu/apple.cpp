@@ -1,5 +1,5 @@
 #if defined(__aarch64__) && defined(__ARM_NEON)
-#include "arm/gelu.h"
+#include "arm/apple_mlp.h"
 #else
 #include "gelu.h"
 #endif
@@ -36,6 +36,13 @@ struct accelerate {
         }
     }
     static void mlp(int n, const float *x, affine up, affine down, float *hidden, float *out) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        // A four-worker rollout has 16 candidates and 48 history rows per worker.
+        if (n == 16)
+            return apple_mlp<16>(x, up, down, hidden, out);
+        if (n == 48)
+            return apple_mlp<48>(x, up, down, hidden, out);
+#endif
         mm(n, W, D, x, {up.weight, nullptr}, hidden);
         for (int r = 0; r < n; ++r) {
             float *row = hidden + r * W;
