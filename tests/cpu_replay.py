@@ -1,0 +1,113 @@
+"""Require bitwise replay of FP32 CPU scores and iterative host plans across two builds."""
+
+import argparse
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings" / "python"))
+import jepa
+
+WORKERS = (1, 2, 4, 8, 16, 32, 64) if platform.system() == "Darwin" else (1, 2, 4, 8)
+ITERATIONS = (1, 3, 32)
+
+
+def capture(library, models, output):
+    rng = np.random.default_rng(42)
+    samples = [
+        tuple(
+            rng.uniform(-1, 1, shape).astype(np.float32)
+            for shape in ((3, 64), (2, 2), (64, 8, 2), (64,))
+        )
+        for _ in range(10)
+    ]
+    states, past, _, goal = samples[0]
+    arrays = {}
+    for i, path in enumerate(models):
+        with jepa.Model(path, device="CPU", threads=4, lib_path=library) as model:
+            for n in WORKERS:
+                with model.context(threads=n) as ctx:
+                    key = f"model_{i}_workers_{n}"
+                    arrays[f"{key}_scores"] = np.stack([ctx.score(*args) for args in samples])
+                    for method in ("cem", "mppi"):
+                        for count in ITERATIONS:
+                            params = jepa.Plan(
+                                method=method,
+                                horizon=8,
+                                samples=64,
+                                elites=8,
+                                iterations=count,
+                                seed=12,
+                            )
+                            arrays[f"{key}_{method}_{count}"] = ctx.plan(states, past, goal, params)
+    np.savez(output, **arrays)
+
+
+def compare(before, after):
+    if not before.files or before.files != after.files:
+        raise ValueError("incomplete replay")
+    failures = 0
+    for key in before.files:
+        a, b = before[key], after[key]
+        for x in (a, b):
+            shape = (10, 64) if key.endswith("_scores") else (8, 2)
+            if x.dtype != np.float32 or x.shape != shape or not np.isfinite(x).all():
+                raise ValueError(f"invalid replay output {key}")
+        if a.tobytes() != b.tobytes():
+            failures += 1
+            print(f"{key} max_abs={np.abs(a - b).max():.9g}", file=sys.stderr)
+    if failures:
+        raise SystemExit(f"{failures} replay arrays changed")
+    print(f"identical FP32 arrays={len(before.files)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("models", nargs="+", type=Path)
+    args = parser.parse_args()
+    # Separate processes keep the two runtimes and their dependent libraries isolated.
+    with tempfile.TemporaryDirectory() as temp:
+        files = [Path(temp) / name for name in ("before.npz", "after.npz")]
+        for library, output in zip((args.before, args.after), files, strict=True):
+            env = dict(
+                os.environ,
+                JEPA_SCORE_MODE="specialized",
+                JEPA_PLAN_MODE="host",
+                JEPA_TRACE_DISPATCH="1",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    __file__,
+                    "--capture",
+                    library.resolve(strict=True),
+                    output,
+                    *args.models,
+                ],
+                env=env,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            trace = "jepa: executor=specialized batch=64 history=3 graph_steps=8"
+            if (
+                result.returncode
+                or result.stderr.splitlines().count(trace) != len(WORKERS) * len(args.models)
+                or "executor=ggml" in result.stderr
+            ):
+                raise RuntimeError(f"specialized CPU replay failed for {library}\n{result.stderr}")
+        with np.load(files[0]) as before, np.load(files[1]) as after:
+            compare(before, after)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--capture"]:
+        capture(sys.argv[2], sys.argv[4:], sys.argv[3])
+    else:
+        main()
