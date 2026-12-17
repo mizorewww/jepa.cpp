@@ -1,6 +1,7 @@
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES include/jepa.h include/jepa-plan.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(TARGETS jepa
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

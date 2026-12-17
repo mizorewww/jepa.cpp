@@ -86,3 +86,8 @@ Keep checkpoints and private observations out of issue attachments.
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp) inspired the separation between the C interface,
 model storage and execution contexts. This repository is an independent implementation.
+
+## License
+
+jepa.cpp is available under the [MIT License](LICENSE). Third-party libraries and model
+weights retain their own licenses. Release archives include the ggml license separately.
