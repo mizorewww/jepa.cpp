@@ -16,10 +16,11 @@ namespace mlp {
 constexpr int rows = 32, width = 64, depth = 16;
 #ifdef __HIPCC__
 // Each lane reuses the same four weights across eight candidate rows.
-constexpr int thread_rows = 8;
+constexpr int thread_rows = 8, stages = 1;
 #else
-constexpr int thread_rows = 4;
+constexpr int thread_rows = 4, stages = 2;
 #endif
+static_assert(width % (depth * stages) == 0);
 constexpr int threads = rows * width / (thread_rows * 4);
 static_assert(rows * depth % (threads * 4) == 0 && width * depth % (threads * 4) == 0);
 constexpr int stride = width + 4;
@@ -65,36 +66,39 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
                                                           const float *__restrict__ down,
                                                           float *__restrict__ out, int count) {
     using namespace mlp;
-    __shared__ float a[depth][rows + 4];
-    __shared__ __align__(16) float b[depth][stride];
+    // CUDA alternates slots. The barrier inside product publishes this
+    // slot and completes all reads of the previous one before reuse.
+    // HIP keeps one slot and needs a barrier before each overwrite.
+    __shared__ float a[stages][depth][rows + 4];
+    __shared__ __align__(16) float b[stages][depth][stride];
     __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
     const int row0 = blockIdx.x * rows;
     const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
     float sums[thread_rows][4] = {};
     // HIP accumulates two adjacent panels before the global store.
-    // Wait for every prior reader of b before starting another panel.
 #pragma unroll 1
     for (int panel = 0; panel < panels; ++panel) {
-        if (panel)
+        if (stages == 1 && panel)
             __syncthreads();
         const int col0 = (blockIdx.y * panels + panel) * width;
         float acc[thread_rows][4] = {};
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
-            if (k)
+            const int slot = k / depth % stages;
+            if (stages == 1 && k)
                 __syncthreads();
 #pragma unroll
             for (int p = 0; p < rows * depth / 4; p += threads) {
                 const int row = (tid + p) / (depth / 4), offset = tid % (depth / 4) * 4;
                 const float4 x =
                     *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
-                a[offset][row] = x.x;
-                a[offset + 1][row] = x.y;
-                a[offset + 2][row] = x.z;
-                a[offset + 3][row] = x.w;
+                a[slot][offset][row] = x.x;
+                a[slot][offset + 1][row] = x.y;
+                a[slot][offset + 2][row] = x.z;
+                a[slot][offset + 3][row] = x.w;
             }
-            product(up + (col0 + k) * width, b, a, acc);
+            product(up + (col0 + k) * width, b[slot], a[slot], acc);
         }
         // Interleave channels so adjacent lanes store adjacent four-row
         // vectors in different banks. Read them in the original FP32 order.
@@ -114,8 +118,12 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
         }
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
-            __syncthreads();
-            product<true>(down + (col0 + k) * width, b, hidden + k / 4, sums);
+            // The first product barrier also publishes all GELU stores.
+            // Its weight slot follows the last expansion slot cyclically.
+            const int slot = k / depth % stages;
+            if constexpr (stages == 1)
+                __syncthreads();
+            product<true>(down + (col0 + k) * width, b[slot], hidden + k / 4, sums);
         }
     }
 #pragma unroll
