@@ -81,6 +81,46 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Persistent Metal tiles and causal attention
+
+On M3 Max, `5ae508a` lowered the persistent scorer's median by 4.97%
+relative to `d9d97f9`. All eight paired processes improved and all eight
+candidate medians were below 1.50 ms. The slowest median was 1.498146 ms.
+Every candidate p95 exceeded 1.50 ms. The [specialized scorer](#compact-metal-queries-and-fused-mlp)
+remains faster on this device. Both schedules stay opt-in.
+
+Both builds used the trained LeWM FP32 profile and 120 warm synchronous
+scores per process. A is the baseline. B is the candidate. Each cell below
+summarizes process medians or process p95 values by their median, in ms.
+
+| Order | A median | B median | A p95 | B p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AB BA BA AB | [1.582396](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causal-d9d97f9.json) | [1.480823](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causal-5ae508a.json) | 1.639438 | 1.552083 |
+| BA AB AB BA | [1.553323](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causalrev-d9d97f9.json) | [1.477313](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causalrev-5ae508a.json) | 1.713250 | 1.554833 |
+| Both orders | 1.558052 | 1.480594 | 1.674084 | 1.554833 |
+
+All processes checked all 64 costs, returned candidate 26 and recorded
+a maximum absolute error of 0.000099182129. The first candidate process
+took 75.876 ms for its first score. The warm comparison excludes first
+calls on both sides. The [CPU control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-causal-5ae508a.json)
+ran with four workers.
+
+An intermediate build changed the projection widths and dropped two
+unused queries. Across [forward](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-ptiles-13f5093.json)
+and [reverse](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-ptilesrev-13f5093.json) orders its median
+was 1.512635 ms compared with 1.575083 ms for its paired baseline.
+The final build also copies the first causal value directly and omits its
+query. Each experiment has its own baseline measurements.
+
+Separate [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causaltimed-d9d97f9.json) and
+[candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-causaltimed-5ae508a.json) timing builds
+measured GPU intervals of 1.321073 and 1.222354 ms. With
+[three queries and nine pairs](performance.md#native-scorer-work-counts),
+the [paired product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-causal-5ae508a.json) requires
+a complete score at or below 0.668617 ms for 1.5×. The
+[faster earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-sums-fb58013.json) tightens
+this to 0.607600 ms. Both exclude a 1.5× result.
+
 ## Compact Metal queries and fused MLP
 
 On M3 Max, compare `09710a3` with `d9d97f9` on the same trained LeWM

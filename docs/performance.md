@@ -347,7 +347,13 @@ Each group reuses its slice after a device-memory barrier within the group.
 FP32 weights share a read-only buffer with 8-byte aligned offsets. This path
 keeps all 16 reduction partitions. It accepts the same fixed dimensions and
 planning modes as the specialized Metal scorer and rejects packed weights.
-See the [timing comparison](results.md#persistent-metal-rollout).
+From `5ae508a` each SIMD group projects 64 QKV channels or 16 output
+channels for eight candidates. The first causal row copies V. Only the
+middle and newest frames in block one and the newest frame in block two
+need queries. The QKV tile counts are 32 and 28 per threadgroup. Each
+tile writes its original position, so the attention reads use unchanged
+strides. The trace reports `metal qkv_queries=3`. See the
+[paired measurements](results.md#persistent-metal-tiles-and-causal-attention).
 
 The specialized Metal scorer also accepts F16, Q8_0 and Q4_0 matrices. Projections decode packed
 weights into an 8 × 8 threadgroup tile and accumulate in FP32. The two-input
@@ -456,8 +462,10 @@ coordinates. Closed-loop control is a separate evaluation.
 
 Use `bench/bound.py MODEL 64 8 --specialized cpu` for Accelerate,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
-for CUDA, HIP, persistent Metal and older full-QKV Metal scores. Use
-`--specialized metal` for the compact Metal scorer from `5486c2d`. Supply the
+for CUDA, HIP and older full-QKV Metal scores. Use `--specialized metal`
+for four-query Metal scores (specialized from `5486c2d`, persistent at
+`13f5093`). Use `--specialized metal-persistent` for persistent scores
+from `5ae508a`. Supply the
 `--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
 pairs across both layers per evaluation. The first block produces three
@@ -474,11 +482,17 @@ block, giving Q = 10 and F = 1,784,840,192. The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
 F = 1,785,888,768 for full QKV.
 
-Compact Metal still evaluates those 12 pairs. Dropping two Q rows per
+Four-query Metal still evaluates those 12 pairs. Dropping two Q rows per
 candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.
 Replace `6 × 64 × 768` in P by `(6 × 2 + 4) × 64 × 256` for
 F = 1,752,334,336. The trace records the number of Q rows per candidate
 per step. Keep full and compact schedules separate for `compute_gap.py`.
+
+Persistent Metal at `5ae508a` projects three Q rows and six K/V pairs.
+The first causal row copies V and each remaining query evaluates all three
+keys, including the masked future key for the middle frame. Replace
+`6 × 64 × 768` in P by `(6 × 2 + 3) × 64 × 256` and use Q = 6 + 3.
+This gives F = 1,733,984,256.
 
 From `97d7d8c` the AVX-512 scorer projects K and V for all six frame rows
 but only three Q rows. The first frame always copies V. Only the newest
