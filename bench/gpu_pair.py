@@ -80,6 +80,26 @@ def projection_profile(result, backend, score):
     return dict(max_abs=error, series=rows)
 
 
+def check_action_events(comparison):
+    check_projection_error(comparison["max_abs"])
+    order = ["split_actions", "fused_actions"]
+    if [r["kernel"] for r in comparison["series"]] != order + order[::-1]:
+        raise ValueError("missing reverse action comparison")
+    for row in comparison["series"]:
+        if row["rows"] != 544:
+            raise ValueError("unexpected action row count")
+        check_event_samples(row)
+
+
+def action_profile(result):
+    (error,) = re.findall(r"^max_abs=(\S+)$", result.stderr, re.MULTILINE)
+    comparison = dict(
+        max_abs=float(error), series=[json.loads(line) for line in result.stdout.splitlines()]
+    )
+    check_action_events(comparison)
+    return comparison
+
+
 def identities(builds):
     files = ("jepa-bench", "libjepa.so", "test-gpu-projection", "CMakeCache.txt")
     values = [{f: digest(b / f) for f in files} for b in builds]
@@ -214,6 +234,9 @@ def collect(args):
             executable_sha256=ids[i]["test-gpu-projection"],
             **projection_profile(events, backend, scores[i][0]),
         )
+        if scores[i][0].get("gpu_action_grids") == 1:
+            comparison = run(builds[i], builds[i] / "test-gpu-projection", "--profile-actions")
+            archives[f"{backend}-kernels-{label}"]["action_comparison"] = action_profile(comparison)
     if args.sustained:
         # Keep the 120-call archive and its one-based order unchanged.
         # The sustained archive is zero-based and repeats with A/B swapped.
