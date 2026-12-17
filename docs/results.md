@@ -5,6 +5,41 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## HIP conditioning workspace
+
+At `e334259`, the HIP scorer [reuses attention storage](performance.md#gpu-workspace-lifetimes)
+for the 192 × 64 conditioned FP32 values. The requested private device
+workspace per context fell from 2,938,256 to 2,889,104 bytes, saving 48 KiB.
+CUDA still requests 3,724,688 bytes. Neither number includes shared
+weights or driver overhead. The context test checks the size for all
+eight native scorers across creation, concurrent use and teardown.
+
+The control at `062f019` uses the same model and reference, trained LeWM
+30-epoch Toy Square S64 H3 K8 D64 with strict FP32 and TF32 disabled.
+Each cell shows pooled synchronous median / p95 in ms. Wins count paired
+process medians. Each build contributes 480 short and 15,360 sustained calls.
+
+| Device and phase | Control | Reuse build | Wins |
+| --- | ---: | ---: | ---: |
+| HIP short | [1.487545 / 3.072514](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-condspace-062f019.json) | [1.484023 / 3.068628](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-condspace-e334259.json) | 3/4 |
+| [HIP sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-condspace.json) | 1.642858 / 1.668633 | 1.637246 / 1.669085 | 7/8 |
+| CUDA short | [0.296764 / 0.297225](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-condspace-062f019.json) | [0.296785 / 0.300011](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-condspace-e334259.json) | 2/4 |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-condspace.json) | 0.316692 / 0.321491 | 0.318886 / 0.321541 | 2/8 |
+
+HIP sustained median latency fell 0.34% while p95 rose slightly.
+CUDA sustained median latency rose 0.69%. Both CUDA libraries produced
+the same digest across 9,392 instruction lines extracted with
+`cuobjdump -sass libjepa.so | grep -E '/\*[[:xdigit:]]+\*/' | sha256sum`.
+The small latency changes do not establish a general speedup. Both
+sustained medians meet the absolute targets and exceed the necessary
+1.5× compute ceilings of 1.401178 ms for HIP and 0.116774 ms for CUDA.
+
+Each backend matched the previous implementation bit for bit over
+14 FP32 arrays from two models, covering scores and iterative CEM and
+MPPI. Maximum reference cost errors were 6.1035156 × 10⁻⁵ on HIP and
+8.392334 × 10⁻⁵ on CUDA. Reproduce with the [GPU pair runner](performance.md#gpu-weight-reuse)
+using `--name condspace --before 062f019 build-before --after e334259 build-after --sustained`.
+
 ## HIP prefix tile size
 
 At `bd84800` one 32-thread wave processes 16 rows for the first

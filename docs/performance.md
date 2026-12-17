@@ -383,6 +383,14 @@ Attention consumes them before the next output projection. CUDA keeps
 its packed QKV weights across calls. Stream order enforces these
 dependencies within a context. Each context keeps its activation buffers private.
 
+On HIP, [conditioned rows reuse the attention output allocation](results.md#hip-conditioning-workspace).
+QKV reads the normalized rows into a separate projection buffer. Attention
+then writes mixed values over the normalized rows. The output projection
+consumes those values before conditioning prepares the MLP input in the
+same allocation. Each producer and consumer is a distinct launch on the
+captured stream. CUDA's fused attention reads the input while writing the
+output, so CUDA retains independent allocations.
+
 The input kernel broadcasts history and computes the two-channel action
 projection, bias and SiLU. Each subsequent step replaces the oldest frame
 while preparing the next attention input. The first MLP residual also

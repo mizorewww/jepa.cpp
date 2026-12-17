@@ -1604,33 +1604,40 @@ check_gpu_panels("cuda", "4090-laptop")
 check_gpu_panels("hip", "z1-extreme")
 
 
-def check_gpu_prefix16(backend, target):
+def check_gpu_layout(backend, target, experiment, revision):
     results = bench / "results"
     previous = json.loads((results / f"{target}-panels-0b1afd0.json").read_text())
-    old = json.loads((results / f"{target}-prefix16-062f019.json").read_text())
-    new = check_pairs(target, "prefix16", "062f019", "bd84800")
+    old = json.loads((results / f"{target}-{experiment}-062f019.json").read_text())
+    new = check_pairs(target, experiment, "062f019", revision)
     if old["libjepa_sha256"] != previous["libjepa_sha256"]:
-        raise AssertionError("GPU prefix comparison changed the baseline library")
+        raise AssertionError("GPU layout comparison changed the baseline library")
     original = schedule(previous["series"][0])
     small = [[66, 80], [129, 144]]
-    updated = original | dict(gpu_mlp_rows=small) if backend == "hip" else original
+    updated = original.copy()
+    if backend == "hip":
+        if experiment == "prefix16":
+            updated["gpu_mlp_rows"] = small
+        else:
+            updated["gpu_workspace_bytes"] -= 4 * 3 * 64 * 64
     for record, expected in ((old, original), (new, updated)):
         if any(schedule(row) != expected for row in audit(record)):
-            raise AssertionError("unexpected prefix MLP schedule")
-        check_gpu_events(backend, "prefix16-" + record["revision"], record, True, True, True)
-    complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
-    check_rejection(complete, gpu_mlp_rows=[[66, 80], [129, 160]])
-    if backend == "cuda":
-        check_rejection(complete, gpu_mlp_rows=small)
-    else:
-        check_rejection(complete, gpu_mlp_rows=[[66, 80.0], [129, 144]])
-        check_rejection({k: v for k, v in complete.items() if k != "hip_mlp_split_group"})
-    check_paired_duration(target + "-prefix16", old, new)
-    check_product_limit(backend, new, "prefix16-bd84800")
+            raise AssertionError("unexpected GPU layout or dispatch")
+        check_gpu_events(backend, experiment + "-" + record["revision"], record, True, True, True)
+    check_paired_duration(target + "-" + experiment, old, new)
+    check_product_limit(backend, new, experiment + "-" + revision)
+    if experiment == "prefix16":
+        complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
+        check_rejection(complete, gpu_mlp_rows=[[66, 80], [129, 160]])
+        if backend == "cuda":
+            check_rejection(complete, gpu_mlp_rows=small)
+        else:
+            check_rejection(complete, gpu_mlp_rows=[[66, 80.0], [129, 144]])
+            check_rejection({k: v for k, v in complete.items() if k != "hip_mlp_split_group"})
 
 
-check_gpu_prefix16("cuda", "4090-laptop")
-check_gpu_prefix16("hip", "z1-extreme")
+for backend, target in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
+    check_gpu_layout(backend, target, "prefix16", "bd84800")
+    check_gpu_layout(backend, target, "condspace", "e334259")
 
 
 def check_gpu_disjoint(backend, target, name="disjoint"):
