@@ -137,6 +137,11 @@ def main():
         "met_latency_target": passed,
         "samples_ms": samples,
     }
+    recorded = re.findall(r"^jepa: metal indirect_commands=(\d+)$", result.stderr, re.MULTILINE)
+    if recorded:
+        if len(recorded) != 1:
+            raise SystemExit("expected one Metal score context")
+        record["metal_indirect_commands"] = int(recorded[0])
     audit(record)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:

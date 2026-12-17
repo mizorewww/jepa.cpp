@@ -40,6 +40,15 @@ def audit(record):
         if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
             raise ValueError("invalid score summary")
         mode = run["mode"]
+        if "metal_indirect_commands" in run:
+            count = run["metal_indirect_commands"]
+            if (
+                record["target"] != "m3-max-metal"
+                or mode != "specialized"
+                or type(count) is not int
+                or count not in (0, 125)
+            ):
+                raise ValueError("unexpected FP32 Metal command schedule")
         if mode not in {"auto", "step", "resident", "specialized", "persistent"}:
             raise ValueError("invalid score mode")
         if mode == "persistent" and record["target"] != "m3-max-metal":

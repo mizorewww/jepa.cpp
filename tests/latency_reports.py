@@ -40,9 +40,17 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, trace=["jepa: executor=unknown"])
         trace = ["jepa: executor=persistent batch=64 history=3 graph_steps=8"]
         if record["target"] == "m3-max-metal":
-            audit(record | {"mode": "persistent", "trace": trace})
+            direct = record.copy()
+            direct.pop("metal_indirect_commands", None)
+            audit(direct | {"mode": "persistent", "trace": trace})
+            if record["mode"] == "specialized":
+                for count in (0, 125):
+                    audit(direct | {"metal_indirect_commands": count})
+                for count in (True, 124, 126, 173):
+                    check_rejection(record, metal_indirect_commands=count)
             check_rejection(record, mode="specialized", trace=trace)
         else:
+            check_rejection(record, metal_indirect_commands=125)
             check_rejection(record, mode="persistent", trace=trace)
         check_rejection(record, best=8)
         check_rejection(record, model_sha256="0" * 64)
