@@ -143,6 +143,7 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
     out[i + 32] = b * norm.weight[lane + 32] + norm.bias[lane + 32];
 }
 
+#ifdef __HIPCC__
 template <bool last> __global__ void attention(const float *qkv, float *out) {
     int id = blockIdx.x * blockDim.x + threadIdx.x;
     const int lane = id % 32, head = id / 32 % 4, row = id / 128;
@@ -152,6 +153,7 @@ template <bool last> __global__ void attention(const float *qkv, float *out) {
     const int i = row * 256 + head * D + lane;
     gpu::mix<B * 768>(q, base + 256, base + 512, t, out + i);
 }
+#endif
 
 __global__ void finish(const float *next, const float *bias, const float *goal, float *costs) {
     const int lane = threadIdx.x, idx = blockIdx.x * D + lane;
@@ -181,11 +183,14 @@ struct gpu_score final : scorer {
     float *buffer = nullptr, *host = nullptr;
     struct workspace {
         float input[input_size], costs[B], act[2][T * B * D], mod[2][T * B * 384];
-        float history[H * B * D], state[H * B * D], h[H * B * D], qkv[H * B * 768],
-            mixed[H * B * 256];
+        float history[H * B * D], state[H * B * D], h[H * B * D], mixed[H * B * 256];
 #ifdef __HIPCC__
+        alignas(16) float qkv[H * B * 768];
         alignas(16) float hidden[H * B * W];
 #else
+        // Only packed weights survive between calls. The projected
+        // queries, keys and values stay in block-local storage.
+        alignas(16) float qkv[2][D * 768];
         // Replace the former [192,2048] activation buffer with packed
         // weights for the two predictor blocks and the prediction head.
         alignas(16) float panels[3][2 * D * W];
@@ -217,9 +222,13 @@ struct gpu_score final : scorer {
             condition<0><<<H * B, 32, 0, stream>>>(v.state, v.h, v.proj, w.down.bias, mod,
                                                    b.modulation.bias, b.attention_norm, w.position,
                                                    v.history, nullptr, nullptr, t);
+#ifdef __HIPCC__
         gpu::tiled_projection<768, D, 1>
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
+#else
+        gpu::fused_attention<last><<<dim3(B / 4, 4), 192, 0, stream>>>(v.h, v.qkv[last], v.mixed);
+#endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
                                                                      v.proj, rows);
@@ -267,8 +276,11 @@ struct gpu_score final : scorer {
             up.weight = panel;
             down.weight = panel + D * W;
         };
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 2; ++i) {
+            gpu::pack_attention<<<D * 768 / 256, 256, 0, stream>>>(w.block[i].qkv.weight, v.qkv[i]);
+            check(GPU(GetLastError)());
             pack(w.block[i].up, w.block[i].down, i);
+        }
         pack(w.up, w.down, 2);
 #endif
         launch(v);
