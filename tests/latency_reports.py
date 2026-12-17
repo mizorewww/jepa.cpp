@@ -46,9 +46,9 @@ for path in sorted((bench / "results").glob("*.json")):
             direct.pop("metal_indirect_commands", None)
             audit(direct | {"mode": "persistent", "trace": trace})
             if record["mode"] == "specialized":
-                for count in (0, 125):
+                for count in (0, 118, 125):
                     audit(direct | {"metal_indirect_commands": count})
-                for count in (True, 124, 126, 173):
+                for count in (True, 117, 119, 124, 126, 166, 173):
                     check_rejection(record, metal_indirect_commands=count)
             check_rejection(record, mode="specialized", trace=trace)
         else:

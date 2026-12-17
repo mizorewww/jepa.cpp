@@ -46,7 +46,7 @@ def audit(record):
                 record["target"] != "m3-max-metal"
                 or mode != "specialized"
                 or type(count) is not int
-                or count not in (0, 125)
+                or count not in (0, 118, 125)
             ):
                 raise ValueError("unexpected FP32 Metal command schedule")
         if mode not in {"auto", "step", "resident", "specialized", "persistent"}:
