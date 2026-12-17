@@ -1,6 +1,6 @@
 // Included by the Objective-C++ adapter and embedded into Metal source.
 // All arrays are contiguous FP32 with offsets divisible by 8 bytes.
-// Up and down rows both span 64 channels.
+// MLP expansion uses [256,64,8] and contraction uses [2048,64].
 struct rollout_mlp {
     float up[2048 * 64], bias[2048], down[2048 * 64], output_bias[64];
 };

@@ -1,5 +1,6 @@
 #include "../common/score.h"
 #include "jepa-metal-source.h"
+#include "mlp.h"
 #include "rollout.h"
 #import <Metal/Metal.h>
 #include <cstdio>
@@ -146,20 +147,10 @@ struct metal_score final : scorer {
         std::memcpy(b.contents, ptr, count * sizeof(float));
         weights.emplace(ptr, b);
     }
-    void layer(affine a, int n, int k, bool transpose = false) {
+    void layer(affine a, int n, int k) {
         const size_t count = size_t(n) * k;
         if (a.format == encoding::f32) {
-            // The fused MLP consumes its second matrix as [hidden, output].
-            // Only paired FP32 projections use this layout.
-            if (transpose) {
-                buffer b = alloc(count, true);
-                auto *out = static_cast<float *>(b.contents);
-                for (int i = 0; i < k; ++i)
-                    for (int j = 0; j < n; ++j)
-                        out[i * n + j] = a.weight[j * k + i];
-                weights.emplace(a.weight, b);
-            } else
-                upload(a.weight, count);
+            upload(a.weight, count);
         } else if (k == 2 && a.format == encoding::f16) {
             // The tiny action input projection is fused with the FP32 state setup.
             buffer b = alloc(count, true);
@@ -183,17 +174,30 @@ struct metal_score final : scorer {
         if (a.bias)
             upload(a.bias, n);
     }
+    void upload_mlp(affine up, affine down) {
+        if (up.format != encoding::f32 || down.format != encoding::f32) {
+            if (!hidden)
+                hidden = alloc(H * B * W);
+            layer(up, W, D);
+            layer(down, D, W);
+            return;
+        }
+        buffer u = alloc(W * D, true), v = alloc(D * W, true);
+        metal::pack_mlp(up.weight, down.weight, static_cast<float *>(u.contents),
+                        static_cast<float *>(v.contents));
+        weights.emplace(up.weight, u);
+        weights.emplace(down.weight, v);
+        upload(up.bias, W);
+        upload(down.bias, D);
+    }
     buffer get(const float *p) { return weights.at(p); }
     void pack_rollout() {
         rollout_data = alloc(sizeof(rollout_weights) / sizeof(float), true);
         auto &r = *new (rollout_data.contents) rollout_weights;
         auto copy = [](auto &dst, const float *src) { std::memcpy(dst, src, sizeof(dst)); };
         auto mlp = [&](rollout_mlp &dst, affine up, affine down) {
-            copy(dst.up, up.weight);
+            metal::pack_mlp(up.weight, down.weight, dst.up, dst.down);
             copy(dst.bias, up.bias);
-            for (unsigned i = 0; i < W; ++i)
-                for (unsigned j = 0; j < D; ++j)
-                    dst.down[i * D + j] = down.weight[j * W + i];
             copy(dst.output_bias, down.bias);
         };
         copy(r.position, w.position);
@@ -288,8 +292,6 @@ struct metal_score final : scorer {
             h = alloc(H * B * D);
             qkv = alloc(H * B * 768);
             mixed = alloc(H * B * 256);
-            if (w.up.format != encoding::f32 || w.down.format != encoding::f32)
-                hidden = alloc(H * B * W);
             proj = alloc(H * B * D * splits);
             if (!persistent)
                 upload(w.position, H * D);
@@ -305,18 +307,14 @@ struct metal_score final : scorer {
                 layer(b.qkv, 768, D);
                 layer(b.projection, D, 256);
                 layer(b.mlp_norm, D, 1);
-                if (!hidden && (b.up.format != encoding::f32 || b.down.format != encoding::f32))
-                    hidden = alloc(H * B * W);
-                layer(b.up, W, D);
-                layer(b.down, D, W, b.up.format == encoding::f32);
+                upload_mlp(b.up, b.down);
             }
             if (persistent) {
                 pack_rollout();
                 return;
             }
             layer(w.norm, D, 1);
-            layer(w.up, W, D);
-            layer(w.down, D, W, w.up.format == encoding::f32);
+            upload_mlp(w.up, w.down);
             if (indirect && recording.create(device))
                 encode_score(recording);
             if (std::getenv("JEPA_TRACE_DISPATCH"))

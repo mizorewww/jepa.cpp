@@ -1,3 +1,4 @@
+#include "../kernels/metal/mlp.h"
 #include "jepa-metal-source.h"
 #import <Metal/Metal.h>
 #include <algorithm>
@@ -90,10 +91,8 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
     std::generate_n(b, width, sample);
     std::generate(u.begin(), u.end(), sample);
     std::generate(v.begin(), v.end(), sample);
-    std::copy(u.begin(), u.end(), static_cast<float *>(up.contents));
-    for (unsigned h = 0; h < width; ++h)
-        for (unsigned c = 0; c < d; ++c)
-            static_cast<float *>(down.contents)[h * d + c] = v[c * width + h];
+    jepa::kernels::metal::pack_mlp(u.data(), v.data(), static_cast<float *>(up.contents),
+                                   static_cast<float *>(down.contents));
     double worst = 0;
     for (unsigned pass = 0; pass < 2; ++pass) {
         std::generate_n(input, rows * d, sample);

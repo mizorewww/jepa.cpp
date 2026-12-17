@@ -121,7 +121,8 @@ inline void fused_mlp_tile(device const float *x, device const float *up, device
     for (uint t = start; t < start + W / shape.y; t += 8) {
         simdgroup_float8x8 hidden = make_filled_simdgroup_matrix<float, 8, 8>(0.f), weights, offset;
         for (uint j = 0; j < 8; ++j) {
-            simdgroup_load(weights, up + t * D + 8 * j, D, 0, true);
+            // Expansion layout [W/8,D,8] gives each group a contiguous tile.
+            simdgroup_load(weights, up + t * D + 64 * j, 8);
             simdgroup_multiply_accumulate(hidden, input[j], weights, hidden);
         }
         simdgroup_load(offset, bias + t, 0);
