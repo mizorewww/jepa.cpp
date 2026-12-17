@@ -5,6 +5,36 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## HIP prefix tile size
+
+At `bd84800` one 32-thread wave processes 16 rows for the first
+block's first two MLP windows on HIP. All other windows and CUDA use
+32-row tiles. The trained LeWM 30-epoch Toy Square FP32 S64 H3 K8 D64
+workload still has 1,621,443,072 useful dense FLOPs. Reducing the
+executed rows from 96 and 160 to 80 and 144 saves 32 × 2 × 2 × 64 × 2048
+= 16,777,216 padding FLOPs. The [bound](performance.md) excludes them.
+
+The [control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-prefix16-062f019.json) and
+[candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-prefix16-bd84800.json) kernel event medians
+fell from 32.718 to 31.499 µs and 52.830 to 47.918 µs for those windows.
+However, all four short and eight sustained HIP pairs had higher
+synchronous medians. The reason for the discrepancy remains unresolved.
+Commit `a430890` restored the original 32-row tiles.
+
+| Archive | Control median / p95 ms | Candidate median / p95 ms |
+| --- | ---: | ---: |
+| HIP short | [1.480234 / 3.064712](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-prefix16-062f019.json) | [1.497241 / 3.052519](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-prefix16-bd84800.json) |
+| [HIP sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-prefix16.json) | 1.638395 / 1.659570 | 1.652968 / 1.678013 |
+| CUDA short | [0.296728 / 0.297164](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-prefix16-062f019.json) | [0.296743 / 0.304988](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-prefix16-bd84800.json) |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-prefix16.json) | 0.313284 / 0.316590 | 0.313323 / 0.317472 |
+
+Use [gpu_pair.py](performance.md#gpu-weight-reuse) with
+`--name prefix16 --before 062f019 build-before --after bd84800 build-after --sustained`.
+Each build contributed 480 short and 15,360 sustained calls per device.
+Maximum absolute cost error was 6.11 × 10⁻⁵ on HIP and 8.40 × 10⁻⁵ on
+CUDA (rounded up). Two-model replay matched across all 14 FP32 arrays
+per backend, including iterative CEM and MPPI.
+
 ## Zen 4 MLP reduction loop
 
 Removing the two-way unroll request in `a9272e4` reduced the GCC 16.2.1

@@ -803,6 +803,7 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
     expected = projection_shapes(
         backend, wide=wide, prefix=prefix, compact=compact, action_rows=action_rows.pop(),
         paired=grids.pop() == 1,
+        prefix_tile=score["series"][0].get("gpu_mlp_rows", [[66, 96]])[0][1] - 64,
     )
     check_event_series(events["series"], expected)
 
@@ -1601,6 +1602,35 @@ def check_gpu_panels(backend, target):
 
 check_gpu_panels("cuda", "4090-laptop")
 check_gpu_panels("hip", "z1-extreme")
+
+
+def check_gpu_prefix16(backend, target):
+    results = bench / "results"
+    previous = json.loads((results / f"{target}-panels-0b1afd0.json").read_text())
+    old = json.loads((results / f"{target}-prefix16-062f019.json").read_text())
+    new = check_pairs(target, "prefix16", "062f019", "bd84800")
+    if old["libjepa_sha256"] != previous["libjepa_sha256"]:
+        raise AssertionError("GPU prefix comparison changed the baseline library")
+    original = schedule(previous["series"][0])
+    small = [[66, 80], [129, 144]]
+    updated = original | dict(gpu_mlp_rows=small) if backend == "hip" else original
+    for record, expected in ((old, original), (new, updated)):
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("unexpected prefix MLP schedule")
+        check_gpu_events(backend, "prefix16-" + record["revision"], record, True, True, True)
+    complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
+    check_rejection(complete, gpu_mlp_rows=[[66, 80], [129, 160]])
+    if backend == "cuda":
+        check_rejection(complete, gpu_mlp_rows=small)
+    else:
+        check_rejection(complete, gpu_mlp_rows=[[66, 80.0], [129, 144]])
+        check_rejection({k: v for k, v in complete.items() if k != "hip_mlp_split_group"})
+    check_paired_duration(target + "-prefix16", old, new)
+    check_product_limit(backend, new, "prefix16-bd84800")
+
+
+check_gpu_prefix16("cuda", "4090-laptop")
+check_gpu_prefix16("hip", "z1-extreme")
 
 
 def check_gpu_disjoint(backend, target, name="disjoint"):

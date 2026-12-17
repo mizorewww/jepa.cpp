@@ -57,6 +57,7 @@ if __name__ == "__main__":
             ("cuda-compact", 6 + 3),
             ("hip-compact", 6 + 3),
             ("gpu-actions", 6 + 3),
+            ("hip-prefix16", 6 + 3),
             ("metal", 9 + 3),
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
@@ -83,11 +84,11 @@ if __name__ == "__main__":
             qkv = (3 + 2 * 6) * 64 * 256 if mode.startswith("avx512") else 6 * 64 * 768
             if mode in ("metal", "metal-prefix", "metal-split-actions"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
-            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent", "metal-fused", "metal-actions", "metal-persistent-actions"):
+            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "hip-prefix16", "metal-persistent", "metal-fused", "metal-actions", "metal-persistent-actions"):
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
+            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "hip-prefix16", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions", "apple-qkv", "apple-last"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
@@ -97,7 +98,7 @@ if __name__ == "__main__":
             if mode in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact", "avx512-kv"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
-            if mode in ("gpu-actions", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
+            if mode in ("gpu-actions", "hip-prefix16", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
                 expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "apple-last":
                 expected -= 4 * 6 * (48 - 16) * 2 * 64 * 256

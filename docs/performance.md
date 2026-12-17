@@ -842,7 +842,9 @@ for CUDA and HIP before `e323592` and older full-QKV Metal scores.
 Use `--specialized gpu-prefix` for HIP from `e323592` until `95b8716` and CUDA at `e323592`.
 Use `--specialized cuda-compact` for CUDA from `c196d26` and
 `--specialized hip-compact` for HIP from `95b8716`. From `3647a67` use
-`--specialized gpu-actions` for both CUDA and HIP.
+`--specialized gpu-actions` for both CUDA and HIP. To reproduce the
+[16-row HIP experiment](results.md#hip-prefix-tile-size) at `bd84800`,
+select `--specialized hip-prefix16`. Only the executed padding changes.
 Use `--specialized metal`
 for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
 `13f5093`). Use `--specialized metal-fused` for recorded FP32 Metal with
