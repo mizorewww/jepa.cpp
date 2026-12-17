@@ -134,6 +134,13 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, median_ms=float("nan"))
         check_rejection(record, met_latency_target=not run["met_latency_target"])
         check_rejection(record, trace=["jepa: executor=unknown"])
+        gpu_rows = [[66, 96], [129, 160]]
+        if record["target"] in ("4090-laptop", "z1-extreme") and run["mode"] == "specialized":
+            audit(record | {"gpu_mlp_rows": gpu_rows})
+            check_rejection(record, gpu_mlp_rows=[[66, 80], [129, 136]])
+            check_rejection(record, gpu_mlp_rows=[[66, 96.0], [129, 160]])
+        else:
+            check_rejection(record, gpu_mlp_rows=gpu_rows)
         trace = ["jepa: executor=persistent batch=64 history=3 graph_steps=8"]
         if record["target"] == "m3-max-metal":
             direct = record.copy()

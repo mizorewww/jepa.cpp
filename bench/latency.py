@@ -165,6 +165,11 @@ def main():
         if prefix != ["jepa: apple prefix_rows=18,33 padded=20,36"]:
             raise SystemExit("unexpected Apple prefix schedule")
         record["apple_prefix_rows"] = [[18, 20], [33, 36]]
+    gpu = [line for line in result.stderr.splitlines() if line.startswith("jepa: gpu mlp_rows=")]
+    if gpu:
+        if gpu != ["jepa: gpu mlp_rows=66,129 padded=96,160"]:
+            raise SystemExit("unexpected GPU MLP schedule")
+        record["gpu_mlp_rows"] = [[66, 96], [129, 160]]
     mlp = [line for line in result.stderr.splitlines() if line.startswith("jepa: metal mlp_rows=")]
     if mlp:
         if mlp != ["jepa: metal mlp_rows=66,129 padded=80,136"]:

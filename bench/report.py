@@ -84,6 +84,15 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected Apple prefix schedule")
+        if "gpu_mlp_rows" in run:
+            rows = run["gpu_mlp_rows"]
+            if (
+                record["target"] not in ("4090-laptop", "z1-extreme")
+                or mode != "specialized"
+                or rows != [[66, 96], [129, 160]]
+                or any(type(n) is not int for step in rows for n in step)
+            ):
+                raise ValueError("unexpected CUDA or HIP MLP schedule")
         if "metal_mlp_rows" in run:
             rows = run["metal_mlp_rows"]
             if (
