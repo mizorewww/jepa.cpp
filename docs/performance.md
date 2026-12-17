@@ -191,3 +191,9 @@ It borrows the backend's contiguous device weights. The context owns an
 independent stream, graph, activation workspace and pinned input/output buffers.
 One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
+
+For the same specialized workload on macOS 15+ with a recent SDK, configure
+`-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
+divide 64. Each worker scores an independent group of candidates with
+single-threaded Accelerate projections and its own scratch space. The scorer
+transposes weights once at initialization. This is separate from Metal.

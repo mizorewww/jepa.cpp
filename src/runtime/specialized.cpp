@@ -42,6 +42,10 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
             "unsupported specialized score shape or model");
     if (ctx.scorer)
         return *ctx.scorer;
+#ifdef JEPA_APPLE_SCORE
+    if (ctx.device == device::cpu)
+        ctx.scorer = make_apple_scorer(map_predictor(ctx.params), ctx.threads);
+#endif
 #ifdef JEPA_GPU_SCORE
     if (ctx.device == device::cuda || ctx.device == device::hip)
         ctx.scorer = make_gpu_scorer(map_predictor(ctx.params));

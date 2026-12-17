@@ -19,6 +19,7 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
     : model(m), backend(string(name) == "CPU" ? ggml_backend_cpu_init()
                                               : ggml_backend_init_by_name(name, nullptr)) {
     require(backend != nullptr, "backend unavailable");
+    this->threads = threads;
     device = jepa::runtime::classify(ggml_backend_reg_name(
         ggml_backend_dev_backend_reg(ggml_backend_get_device(backend.get()))));
     if (const auto *mode = std::getenv("JEPA_SCORE_MODE"))
