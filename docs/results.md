@@ -327,6 +327,32 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## NEON conditioning on Apple CPU
+
+At `5a88aa6`, Apple silicon uses two four-lane FP32 vectors for the
+eight independent accumulators in each normalization. The final reduction
+keeps the original scalar order. Modulation and the learned affine
+transform use vector multiply-adds. The four-worker prefix schedule and
+dense work count remain unchanged.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `93193f5` | [1.739427](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm64-93193f5.json) | [1.739219](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm64rev-93193f5.json) | 1.739427 | 1.846105 |
+| `5a88aa6` | [1.687656](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm64-5a88aa6.json) | [1.696323](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm64rev-5a88aa6.json) | 1.692323 | 1.791062 |
+
+Each entry takes the median of the per-process statistic for 120 warm
+scores. All eight pairs improved on M3 Max, reducing combined median
+latency by 2.71%. The first candidate process took 13.63 ms on its
+first score. All other first calls took less than 3.31 ms. All runs
+chose candidate 26 and verified every cost with a maximum absolute
+error of 0.000061035156. A separate four-worker comparison across the
+trained and generated models matched 57,344 costs bit for bit.
+
+The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-norm64-5a88aa6.json)
+reached 1667.13 GFLOP/s. The necessary 1.5× threshold on this evidence
+is 1.514745 ms. The faster historical product rate on the same machine
+tightens this to 1.381015 ms. Every candidate median exceeds both.
+
 ## Shared history on Apple CPU
 
 On M3 Max with four workers, reusing causal history reduced the warm
