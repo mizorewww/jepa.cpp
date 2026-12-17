@@ -418,7 +418,7 @@ for label in ("split-9ee6603", "icb-4d6c224"):
     if [run["target"] for run in products["series"]] != ["cpu-4", "metal"] * 4:
         raise AssertionError("expected one product round per Metal pair")
 
-def check_metal_transition(label, before, after, count):
+def check_metal_transition(label, before, after, count, previous_count=125):
     results = bench / "results"
     candidate = check_pairs("m3-max-metal", label, before, after)
     baseline = json.loads((results / f"m3-max-metal-{label}-{before}.json").read_text())
@@ -431,7 +431,7 @@ def check_metal_transition(label, before, after, count):
     for key in ("build", "revision", "compiler", "executable_sha256", "libjepa_sha256"):
         if control[key] != candidate[key]:
             raise AssertionError(f"unmatched CPU control {key}")
-    for record, commands in ((baseline, 125), (candidate, count)):
+    for record, commands in ((baseline, previous_count), (candidate, count)):
         if any(run.get("metal_indirect_commands") != commands for run in audit(record)):
             raise AssertionError(f"incorrect Metal dispatch count for {label}")
     return baseline, candidate
@@ -467,7 +467,13 @@ def check_apple_cpu_pair(label, old, new, previous):
 
 
 neon = check_apple_cpu_pair("neon", "f0a92e3", "8a68712", rotated)
-check_apple_cpu_pair("channels", "8a68712", "61fb40e", neon)
+channels = check_apple_cpu_pair("channels", "8a68712", "61fb40e", neon)
+dynamic, fixed = check_metal_transition("sums", "79f8f23", "fb58013", 118, 118)
+if dynamic["libjepa_sha256"] != channels["libjepa_sha256"]:
+    raise AssertionError("unexpected binary before fixed Metal reductions")
+for record in (dynamic, fixed):
+    if record["build"].get("JEPA_METAL_TIMING") != "OFF":
+        raise AssertionError("unexpected Metal instrumentation")
 
 
 for revision in ("08890c9", "f9e32bd", "beadd36"):
