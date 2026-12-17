@@ -5,6 +5,54 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## GPU conditioning
+
+The [workspace contract](performance.md#gpu-workspace-lifetimes) lets the
+GPU compiler assume four arrays are disjoint. The baseline binaries match
+the [continuous runs](#continuous-scoring-on-five-devices) by SHA-256.
+Both builds use strict FP32 on LeWM 30 epochs, Toy Square S64 H3 K8 D64.
+The graph, arithmetic order and workspace size are unchanged.
+
+Each short result pools four processes of 120 synchronous scores per build.
+Each sustained result pools eight processes of 1,920 scores per build.
+Wins count pairs with a lower process median for the new build. All times
+are in milliseconds.
+
+| Device and sample | 20609f2 median | 6f9e418 median | 20609f2 p95 | 6f9e418 p95 | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CUDA short | [0.300669](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-disjoint-20609f2.json) | [0.297603](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-disjoint-6f9e418.json) | 0.317491 | 0.300899 | 4/4 |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-disjoint.json) | 0.322940 | 0.322180 | 0.325224 | 0.323171 | 8/8 |
+| ROCm short | [2.459304](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-disjoint-20609f2.json) | [2.527691](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-disjoint-6f9e418.json) | 3.662801 | 3.653734 | 3/4 |
+| [ROCm sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-disjoint.json) | 2.727794 | 2.707416 | 2.900114 | 2.879676 | 6/8 |
+
+Two other processes each used about one CPU core during the ROCm run.
+The APU was on AC power with the balanced profile. Its GPU clock read
+800 MHz in one spot check and 970 MHz in another. Under this load, the
+pooled short median **increased 2.78%** despite three individual wins.
+The sustained median fell 0.75%, but only two of eight new processes met
+2.70 ms, up from one. These results do not establish a speedup on an idle APU.
+
+CUDA median latency fell 1.02% in short runs and 0.24% in sustained runs.
+A separate synthetic diagnostic found a tradeoff. CUDA history conditioning
+rose from 2.720 to 2.848 µs. Attention residual conditioning fell from 2.560
+to 2.464 µs, the first MLP residual from 2.752 to 2.640 µs and the final
+residual from 2.112 to 1.952 µs. On HIP the corresponding medians changed
+from 8.830 to 8.498, 8.980 to 8.772, 10.234 to 10.232 and 6.714 to 6.505 µs.
+These are medians of two process medians per build, each using 120 device
+event samples of 32 repeated launches on synthetic buffers. The archived
+projection profiles exercise unchanged kernels and serve as controls.
+
+On each backend, a separate replay with the trained model and a second
+fixture matched all 14 FP32 arrays bit for bit across builds, including
+CEM and MPPI at 1, 3 and 32 iterations. The maximum absolute score error
+against the reference was 8.392334 × 10⁻⁵.
+
+The [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-disjoint-6f9e418.json)
+and [HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-disjoint-6f9e418.json)
+product runs together with [earlier matching probes](#five-device-grouped-hip-recheck)
+still exclude 1.5× the dense compute floor. Even the necessary limits of
+0.116774 ms on CUDA and 1.401178 ms on HIP are below the short medians.
+
 ## Continuous scoring on five devices
 
 One specialized process per device at `20609f2` ran 7,680 synchronous

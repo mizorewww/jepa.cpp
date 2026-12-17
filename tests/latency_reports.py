@@ -1445,6 +1445,26 @@ check_hip_mlp("grouped", "fb44f73", "005e8b1", {"hip_mlp_split_group": 8})
 check_hip_mlp("bias4", "6e4afa2", "0d2256f", {})
 
 
+def check_gpu_disjoint(backend, target):
+    results = bench / "results"
+    label = target + "-disjoint"
+    original = json.loads((results / "continuous" / f"{target}-20609f2.json").read_text())
+    old = json.loads((results / f"{label}-20609f2.json").read_text())
+    new = check_pairs(target, "disjoint", "20609f2", "6f9e418")
+    for field in ("libjepa_sha256", "executable_sha256"):
+        if old[field] != original[field]:
+            raise AssertionError(f"{backend} conditioning comparison changed its baseline")
+    for record in (old, new):
+        if any(schedule(row) != schedule(original) for row in audit(record)):
+            raise AssertionError(f"{backend} conditioning comparison changed its schedule")
+        check_gpu_events(backend, "disjoint-" + record["revision"], record, True, True, True)
+    check_paired_duration(label, old, new)
+
+
+check_gpu_disjoint("cuda", "4090-laptop")
+check_gpu_disjoint("hip", "z1-extreme")
+
+
 def check_cuda_vectors():
     results = bench / "results"
     baseline = json.loads((results / "4090-laptop-vectors-7d36438.json").read_text())

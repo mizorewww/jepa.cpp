@@ -318,6 +318,13 @@ projection, bias and SiLU. Each subsequent step replaces the oldest frame
 while preparing the next attention input. The first MLP residual also
 normalizes the next attention input. Each row owns a unique history slot.
 
+During a conditioning launch, state, normalized output, projection
+partials and history occupy separate arrays. The kernel declares these
+four pointers `__restrict__` so the compiler can schedule loads across
+stores to other arrays. State and history still update in place through
+their respective pointers. The [paired measurements](results.md#gpu-conditioning)
+keep the same reduction order and workspace size.
+
 Action, modulation and attention output projections use a 32 × 32 FP32 tile.
 Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
 thread. Since `28f138e`, compact HIP QKV uses 64 × 64 tiles. A block
