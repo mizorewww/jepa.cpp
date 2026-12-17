@@ -745,6 +745,39 @@ for record in (original, normalized):
         raise AssertionError("incorrect normalization schedule")
 
 
+def check_repeated_products():
+    results = bench / "results"
+    primary = json.loads((results / "apple-products-norm64-5a88aa6.json").read_text())
+    extra = json.loads((results / "apple-products-queue-9239b8a.json").read_text())
+    threshold, _ = limits(primary, normalized, additional=[extra, primary])
+    if not math.isclose(threshold, 1.205080226, rel_tol=1e-8):
+        raise AssertionError("incorrect repeated probe threshold")
+    try:
+        limits(extra, normalized)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unmatched primary revision accepted")
+    invalid = deepcopy(extra)
+    invalid["series"][0]["median_ms"] *= 2
+    for bad in (
+        invalid,
+        extra | {"executable_sha256": "0" * 64},
+        extra | {"driver": "other"},
+        extra | {"platform": "other"},
+        extra | {"compiler": "other"},
+        extra | {"device": "other"},
+    ):
+        try:
+            limits(primary, normalized, additional=[bad])
+        except ValueError:
+            continue
+        raise AssertionError("unmatched or invalid additional product accepted")
+
+
+check_repeated_products()
+
+
 neon = check_apple_cpu_pair("neon", "f0a92e3", "8a68712", rotated)
 channels = check_apple_cpu_pair("channels", "8a68712", "61fb40e", neon)
 dynamic, fixed = check_metal_transition("sums", "79f8f23", "fb58013", 118, 118)

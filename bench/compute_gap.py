@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -51,8 +52,21 @@ def products(record):
     return {target: max(values) for target, values in rates.items()}
 
 
-def limits(product_record, score_record):
+def limits(product_record, score_record, *, additional=()):
     rates = products(product_record)
+    # Keep the primary probe matched to the score revision. An unchanged
+    # product executable can supply a stronger throughput witness across runs.
+    for extra in additional:
+        fields = ("device", "compiler", "platform", "driver", "executable_sha256")
+        digest = product_record.get("executable_sha256")
+        if (
+            not isinstance(digest, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or any(extra.get(field) != product_record.get(field) for field in fields)
+        ):
+            raise ValueError("additional product requires identical probe and hardware")
+        for backend, rate in products(extra).items():
+            rates[backend] = max(rates[backend], rate)
 
     # Python versions differ in whether platform.platform() includes Mach-O.
     def configuration(record):
@@ -115,11 +129,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("products", type=Path)
     parser.add_argument("scores", type=Path, nargs="+")
+    parser.add_argument(
+        "--also-product", action="append", type=Path, default=[],
+        help="Include another run of the identical probe on the same hardware (repeatable)",
+    )
     args = parser.parse_args()
     evidence = json.loads(args.products.read_text())
+    additional = [json.loads(path.read_text()) for path in args.also_product]
     for path in args.scores:
         record = json.loads(path.read_text())
-        threshold, ratios = limits(evidence, record)
+        threshold, ratios = limits(evidence, record, additional=additional)
         print(record["target"], f"necessary_ms<={threshold:.6f}")
         for i, ratio in enumerate(ratios, 1):
             verdict = "excluded" if ratio > 1.5 else "inconclusive"
