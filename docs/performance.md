@@ -520,7 +520,8 @@ for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--s
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.
 Use `--specialized gpu-prefix` for HIP from `e323592` until `95b8716` and CUDA at `e323592`.
 Use `--specialized cuda-compact` for CUDA from `c196d26` and
-`--specialized hip-compact` for HIP from `95b8716`.
+`--specialized hip-compact` for HIP from `95b8716`. From `3647a67` use
+`--specialized gpu-actions` for both CUDA and HIP.
 Use `--specialized metal`
 for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
 `13f5093`). Use `--specialized metal-prefix` for specialized FP32 Metal from `7531558`. Use `--specialized metal-persistent` for persistent scores
@@ -575,6 +576,17 @@ projects only the final query. Both retain all keys and values. With
 `cuda qkv_queries=3` or `hip qkv_queries=3`, Q = 6 + 3 because the middle row still evaluates
 one masked key. Subtract 64 × 8 × (3 × 2 × 64 × 256 + 3 × 4 × 256)
 from 1,686,798,336 to get 1,634,893,824 useful FLOPs.
+
+From `3647a67`, `gpu action_rows=514 padded=544` means the two past
+actions occupy one 32-row tile shared by all candidates. Each past
+action fills 16 rows. The following 512 rows keep all eight actions for
+every candidate. The action encoder and both modulation projections
+cost 2 × (2 × 64 + 64 × 64 + 2 × 64 × 384) = 106,752 FLOPs per row.
+Subtract 126 redundant rows from the compact count for **1,621,443,072
+useful FLOPs**. The 30 extra action rows and 61 extra MLP rows bring
+the scheduled total to 1,656,627,200 FLOPs. Only useful work enters
+the bound. The two action and two modulation buffers shrink by
+96 × 2 × (64 + 384) × 4 bytes, or 336 KiB per scorer.
 
 Four-query Metal still evaluates those 12 pairs. Dropping two Q rows per
 candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.

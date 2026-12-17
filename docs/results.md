@@ -45,6 +45,47 @@ is 1.977993 ms. None of the five medians met these thresholds.
 python bench/report.py --challenge bench/results/{4090-laptop,z1-extreme,m3-max-cpu,m3-max-metal,zen4-cpu}-af4dd10.json
 ```
 
+## Shared GPU action tile
+
+At `3647a67`, CUDA and HIP pack both history actions into
+[one projection tile](performance.md#native-scorer-work-counts).
+We compared the previous scorer at `96e4c4f` with this layout using
+the same trained FP32 model and harness as the five-device recheck.
+Each device ran AB BA BA AB with product probes before each pair.
+The table takes the median of each statistic across four processes
+per build, each with 120 synchronous scores after warmup.
+
+| Device and revision | Median (ms) | p95 (ms) | First score (ms) |
+| --- | ---: | ---: | ---: |
+| [CUDA A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-actions-96e4c4f.json) | 0.306113 | 0.314028 | 2.707256 |
+| [CUDA B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-actions-3647a67.json) | 0.305680 | 0.313863 | 2.773000 |
+| [HIP A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-actions-96e4c4f.json) | 1.661579 | 3.262860 | 14.971356 |
+| [HIP B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-actions-3647a67.json) | 1.654689 | 3.222975 | 14.947494 |
+
+B won all four warm pairs on each GPU. The median changes were small
+(0.14% CUDA, 0.41% HIP). CUDA first-score latency rose. HIP remains
+sensitive to device conditions, with both medians above the earlier
+five-device recheck. Every run returned candidate 26 with maximum
+absolute cost error at most 0.000083924.
+
+Device events show an isolated regression. The action projection
+rose from 2.784 to 3.232 µs on CUDA and 6.891 to 8.745 µs on HIP.
+The modulation projection, invoked twice, fell from 4.832 to
+3.808 µs on CUDA and 26.974 to 22.433 µs on HIP. The event probes
+use repeated graph launches with their own fixtures. Their times
+cannot be summed to predict a complete score.
+
+A separate AB BA BA AB run measured 1,920 scores per process.
+Across 7,680 samples per build,
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-actions.json)
+fell from 0.323731 to 0.323240 ms and
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-actions.json)
+from 1.870061 to 1.854076 ms. HIP lost the first sustained pair.
+The paired [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-actions-3647a67.json)
+and [HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-actions-3647a67.json)
+product probes require at most 0.117193 and 1.421970 ms respectively
+for 1.5×. Neither scorer reached that threshold.
+
 ## Double-buffered HIP QKV
 
 On Z1 Extreme, `bd34b3c` overlaps weight and input loads with FP32
