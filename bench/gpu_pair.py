@@ -1,0 +1,192 @@
+"""Measure two Linux GPU scorers with the same harness in AB BA BA AB order."""
+
+import argparse
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from compute_gap import limits
+from latency import digest
+from report import audit
+
+BACKENDS = {"4090-laptop": "cuda", "z1-extreme": "hip"}
+ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
+
+
+def identities(builds):
+    files = ("jepa-bench", "libjepa.so", "test-gpu-projection", "CMakeCache.txt")
+    values = [{f: digest(b / f) for f in files} for b in builds]
+    a, b = values
+    if a["libjepa.so"] == b["libjepa.so"]:
+        raise ValueError("identical runtime libraries, check for a stale build")
+    if a["jepa-bench"] != b["jepa-bench"]:
+        raise ValueError("benchmark executable changed")
+    values[1]["jepa-gpu-product"] = digest(builds[1] / "jepa-gpu-product")
+    return values
+
+
+def run(build, *command):
+    env = dict(os.environ, NVIDIA_TF32_OVERRIDE="0")
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        filter(None, [str(build), env.get("LD_LIBRARY_PATH")])
+    )
+    result = subprocess.run(
+        command, check=False, env=env, capture_output=True, text=True
+    )
+    if result.returncode:
+        raise RuntimeError(f"{command[0]} failed: {result.stderr}")
+    return result
+
+
+def nvidia(fields):
+    cmd = ["nvidia-smi", "--query-gpu=" + fields, "--format=csv,noheader,nounits"]
+    output = subprocess.check_output(cmd, text=True).splitlines()
+    if len(output) != 1:
+        raise ValueError("expected a single NVIDIA GPU for clock attribution")
+    return output[0].split(", ")
+
+
+def collect(args):
+    backend = BACKENDS[args.target]
+    revisions, paths = zip(args.before, args.after)
+    builds = [Path(p).resolve() for p in paths]
+    ids = identities(builds)
+    common = {"platform": platform.platform(), "compiler": args.compiler}
+    if backend == "cuda":
+        common["device"], common["driver"] = nvidia("name,driver_version")
+    products = []
+    scores = [[], []]
+
+    def product(*option):
+        result = run(builds[1], builds[1] / "jepa-gpu-product", *option)
+        (device,) = re.findall(r"^GPU (.+)$", result.stderr, re.MULTILINE)
+        if common.setdefault("device", device) != device:
+            raise ValueError("device changed")
+        row = json.loads(result.stdout)
+        suffix = option[0].removeprefix("-") if option else ""
+        if row["target"] != backend + suffix:
+            raise ValueError("unexpected product mode")
+        products.append(row)
+
+    for index, i in enumerate(ORDER, 1):
+        if index % 2:
+            product()
+            product("--packed")
+            product("--tiled")
+        result = run(
+            builds[i],
+            sys.executable,
+            Path(__file__).with_name("latency.py"),
+            args.target,
+            builds[i],
+            args.model,
+            args.reference,
+            "--revision",
+            revisions[i],
+            "--mode",
+            "specialized",
+        )
+        row = json.loads(result.stdout)
+        if (
+            row["libjepa_sha256"] != ids[i]["libjepa.so"]
+            or row["executable_sha256"] != ids[i]["jepa-bench"]
+        ):
+            raise ValueError("unexpected runtime or benchmark digest")
+        row["order"] = index
+        if backend == "cuda":
+            clock, temp = nvidia("clocks.sm,temperature.gpu")
+            row.update(post_sm_mhz=int(clock), post_temp_c=float(temp))
+        print(index, revisions[i], row["median_ms"], row["p95_ms"], flush=True)
+        scores[i].append(row)
+
+    product("--wide")
+    product("--wide")
+    probes = dict(
+        common,
+        revision=revisions[1],
+        executable_sha256=ids[1]["jepa-gpu-product"],
+        series=products,
+    )
+    archives = {f"{backend}-products-{args.name}-{revisions[1]}": probes}
+    config = scores[0][0]["build"]
+    for i, rev in enumerate(revisions):
+        label = f"{args.name}-{rev}"
+        fields = (
+            "profile",
+            "target",
+            "platform",
+            "revision",
+            "build",
+            "executable_sha256",
+            "libjepa_sha256",
+            "model_sha256",
+            "reference_sha256",
+            "target_ms",
+        )
+        metadata = {k: scores[i][0][k] for k in fields}
+        if metadata["build"] != config or metadata["revision"] != rev:
+            raise ValueError("build options or revision mismatch")
+        for row in scores[i]:
+            if any(row.pop(k) != v for k, v in metadata.items()):
+                raise ValueError("configuration changed between processes")
+        record = common | metadata | {"series": scores[i]}
+        if metadata["platform"] != common["platform"]:
+            raise ValueError("score and product platforms differ")
+        audit(record)
+        if i:
+            limits(probes, record)
+        archives[f"{args.target}-{label}"] = record
+        events = run(builds[i], builds[i] / "test-gpu-projection", "--profile")
+        (error,) = re.findall(r"^max_abs=(\S+)$", events.stderr, re.MULTILINE)
+        archives[f"{backend}-kernels-{label}"] = dict(
+            common,
+            revision=rev,
+            executable_sha256=ids[i]["test-gpu-projection"],
+            max_abs=float(error),
+            series=[json.loads(s) for s in events.stdout.splitlines()],
+        )
+    if identities(builds) != ids:
+        raise ValueError("build artifacts changed while measuring")
+    return archives
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=BACKENDS)
+    parser.add_argument("model", type=Path)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument(
+        "output", type=Path, help="new directory for the five JSON reports"
+    )
+    parser.add_argument(
+        "--compiler", required=True, help="host and GPU compiler versions"
+    )
+    parser.add_argument(
+        "--name", required=True, help="experiment label for report filenames"
+    )
+    for flag in ("--before", "--after"):
+        parser.add_argument(flag, nargs=2, required=True, metavar=("REVISION", "BUILD"))
+    args = parser.parse_args()
+    if not re.fullmatch("[a-z0-9-]+", args.name):
+        parser.error(
+            "use lowercase letters, digits and hyphens for the experiment name"
+        )
+    a, b = args.before[0], args.after[0]
+    if a == b or not all(re.fullmatch("[0-9a-f]{7,40}", rev) for rev in (a, b)):
+        parser.error("expected two distinct git revisions")
+    if args.output.exists():
+        parser.error("output directory already exists")
+    reports = collect(args)
+    args.output.mkdir()
+    for name, record in reports.items():
+        (args.output / f"{name}.json").write_text(
+            json.dumps(record, indent=2, allow_nan=False) + "\n"
+        )
+
+
+if __name__ == "__main__":
+    main()
