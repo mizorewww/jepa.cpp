@@ -108,8 +108,12 @@ All 20 medians passed. The slowest p95 reached 3.473 ms on ROCm,
 1.563 ms on Metal and 2.614 ms on Zen 4. These budgets apply to warm medians only.
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
-on ROCm tightened the necessary median to 1.5814 ms. Scoring took 1.9488 ms
-in the same build.
+made it possible to rule out the goal on ROCm too.
+
+In a [later comparison on Z1 Extreme](https://mizorewww.github.io/jepa.cpp/results/#eight-row-hip-mlp),
+letting each HIP thread process eight rows reduced the median from
+1.9561 to 1.8504 ms. The throughput measurements in that build require
+at most 1.5583 ms to reach the compute goal.
 
 In a [paired Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
 recording 125 dispatches per context reduced the median from 1.1600 to

@@ -221,9 +221,11 @@ still project all three frames. The dense work count is unchanged.
 
 Both backends pack three pairs of MLP weight matrices once per context
 into the 1.5 MiB previously used for intermediate activations. Each
-128-thread block computes a 32 × 64 FP32 expansion tile, applies bias
-and GELU and contracts the tile into FP32 sums. CUDA stores one partial
-per tile. HIP accumulates two adjacent tiles before storing and limits
+block computes a 32 × 64 FP32 expansion tile, applies bias and GELU
+and contracts the tile into FP32 sums. CUDA assigns a 4 × 4 patch to
+each of 128 threads and stores one partial per tile. HIP assigns an
+8 × 4 patch to each of 64 threads so each thread can reuse four
+weights over eight rows. HIP accumulates two adjacent tiles before storing and limits
 unrolling to four iterations of the inner product to reduce register use.
 The shared tile interleaves channels for four-row vector stores and
 restores the original channel order on read.

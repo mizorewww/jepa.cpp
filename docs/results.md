@@ -81,6 +81,52 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Eight-row HIP MLP
+
+The [fused MLP](performance.md#experimental-gpu-scorer) computes the same
+32 × 64 FP32 tile in both versions. On HIP, B (`6c1f09e`) assigns eight
+rows to each of 64 threads where A (`ecd0e95`) used four rows and 128
+threads. The compiled gfx1103 kernel uses 163 vector registers per thread,
+up from 96. Both report zero spills. The CUDA control retains four rows.
+
+Each device ran A B, B A, B A, A B. Each pair followed the original
+three product probes. The two wide probes ran after the score processes.
+We checked the loaded library, reused the same benchmark executable and
+verified all 64 costs. Each process measured 120 synchronous calls and
+selected candidate 26. An earlier build reused a stale HIP object. We
+discarded that comparison and forced a rebuild before collecting these
+samples. The archive test checks that A matches the original library
+digest and that B has a different digest.
+
+| Backend and samples | Four medians (ms) | p95 range (ms) | Maximum absolute error |
+| --- | ---: | ---: | ---: |
+| [HIP A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-rows-ecd0e95.json) | 1.9533 / 1.9509 / 1.9590 / 1.9660 | 3.465–3.480 | 0.00006104 |
+| [HIP B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-rows-6c1f09e.json) | 1.8471 / 1.8526 / 1.8481 / 1.8650 | 3.333–3.390 | 0.00006104 |
+| [CUDA A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rows-ecd0e95.json) | 0.3243 / 0.3247 / 0.3244 / 0.3264 | 0.325–0.341 | 0.00008393 |
+| [CUDA B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rows-6c1f09e.json) | 0.3241 / 0.3241 / 0.3244 / 0.3247 | 0.325–0.346 | 0.00008393 |
+
+HIP latency fell 5.4% from 1.9561 to 1.8504 ms across process medians.
+The [HIP event timings for A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-rows-ecd0e95.json)
+and [B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-rows-6c1f09e.json)
+show a smaller 64-row MLP improvement (33.77 to 32.70 µs) than at
+192 rows (85.75 to 77.41 µs). CUDA medians differed by less than 0.1%.
+All eight CUDA post-run clocks read 2340 MHz.
+
+The [HIP products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-rows-6c1f09e.json)
+reached 1,719.08 GFLOP/s. The necessary median for 1.5× is now at most
+1.558292 ms. The [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-rows-6c1f09e.json)
+give 0.129651 ms in this series. Both devices still miss the compute goal.
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/z1-extreme-rows-*.json \
+    bench/results/4090-laptop-rows-*.json
+python bench/compute_gap.py bench/results/hip-products-rows-6c1f09e.json \
+    bench/results/z1-extreme-rows-6c1f09e.json
+python bench/compute_gap.py bench/results/cuda-products-rows-6c1f09e.json \
+    bench/results/4090-laptop-rows-6c1f09e.json
+```
+
 ## Wide GPU product
 
 At `ecd0e95`, we repeated the Linux GPU scoring protocol and then ran
