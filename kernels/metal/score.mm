@@ -22,6 +22,27 @@ void fail(NSError *error) {
                                    : "Metal scorer initialization failed");
 }
 
+struct score_encoder {
+    encoder direct;
+
+    void bind(pipeline ps, std::initializer_list<buffer> args) {
+        [direct setComputePipelineState:ps];
+        unsigned i = 0;
+        for (auto b : args)
+            [direct setBuffer:b offset:0 atIndex:i++];
+    }
+    template <class T> void constant(unsigned index, const T &value) {
+        [direct setBytes:&value length:sizeof(value) atIndex:index];
+    }
+    void groups(MTLSize grid, unsigned width) {
+        [direct dispatchThreadgroups:grid threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
+    }
+    void run(unsigned count) {
+        [direct dispatchThreads:MTLSizeMake(count, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    }
+};
+
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
@@ -207,59 +228,47 @@ struct metal_score final : scorer {
             layer(w.down, D, W, w.up.format == encoding::f32);
         }
     }
-    static void bind(encoder enc, pipeline ps, std::initializer_list<buffer> args) {
-        [enc setComputePipelineState:ps];
-        unsigned i = 0;
-        for (auto b : args)
-            [enc setBuffer:b offset:0 atIndex:i++];
-    }
-    static void run(encoder enc, unsigned count) {
-        [enc dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-    }
-    void mm(encoder enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
+    void mm(score_encoder &enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
             unsigned parts = 1) {
-        bind(enc, a.format == encoding::f32 ? product : packed_product, {x, get(a.weight), y});
+        enc.bind(a.format == encoding::f32 ? product : packed_product, {x, get(a.weight), y});
         if (a.format != encoding::f32) {
             const auto format = static_cast<uint32_t>(a.format);
-            [enc setBytes:&format length:sizeof(format) atIndex:4];
+            enc.constant(4, format);
         }
         unsigned params[] = {m, n, k, parts};
-        [enc setBytes:params length:sizeof(params) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake(n / 32, m / 16, parts)
-            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        enc.constant(3, params);
+        enc.groups(MTLSizeMake(n / 32, m / 16, parts), 32);
     }
-    void bias(encoder enc, buffer x, affine w, unsigned rows, unsigned width) {
-        bind(enc, activate, {x, get(w.bias)});
-        [enc setBytes:&width length:sizeof(width) atIndex:2];
-        run(enc, rows * width);
+    void bias(score_encoder &enc, buffer x, affine w, unsigned rows, unsigned width) {
+        enc.bind(activate, {x, get(w.bias)});
+        enc.constant(2, width);
+        enc.run(rows * width);
     }
-    void mlp(encoder enc, unsigned rows, affine up, affine down) {
+    void mlp(score_encoder &enc, unsigned rows, affine up, affine down) {
         if (up.format == encoding::f32 && down.format == encoding::f32) {
-            bind(enc, fused_mlp, {h, get(up.weight), get(up.bias), get(down.weight), proj});
+            enc.bind(fused_mlp, {h, get(up.weight), get(up.bias), get(down.weight), proj});
             unsigned cfg[] = {rows, splits};
-            [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
-            [enc dispatchThreadgroups:MTLSizeMake(rows / 8, splits, 1)
-                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            enc.constant(5, cfg);
+            enc.groups(MTLSizeMake(rows / 8, splits, 1), 32);
             return;
         }
         mm(enc, rows, W, D, h, up, hidden);
         bias(enc, hidden, up, rows, W);
         mm(enc, rows, D, W, hidden, down, proj, splits);
     }
-    void encode_score(encoder enc) {
-        bind(enc, prepare,
-             {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
-        run(enc, T * B * D);
+    void encode_score(score_encoder &enc) {
+        enc.bind(prepare,
+                 {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
+        enc.run(T * B * D);
         mm(enc, T * B, D, D, actions, w.action_out, act);
         bias(enc, act, w.action_out, T * B, D);
         for (int l = 0; l < 2; ++l)
             mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
         if (rollout) {
-            bind(enc, rollout,
-                 {rollout_data, input, history, mod[0], mod[1], state, h, qkv, mixed, proj, cost});
-            [enc setBytes:&splits length:sizeof(splits) atIndex:11];
-            [enc dispatchThreadgroups:MTLSizeMake(B / 8, 1, 1)
-                threadsPerThreadgroup:MTLSizeMake(rollout_threads, 1, 1)];
+            enc.bind(rollout, {rollout_data, input, history, mod[0], mod[1], state, h, qkv, mixed,
+                               proj, cost});
+            enc.constant(11, splits);
+            enc.groups(MTLSizeMake(B / 8, 1, 1), rollout_threads);
             return;
         }
         for (unsigned t = 0; t < 8; ++t) {
@@ -272,30 +281,29 @@ struct metal_score final : scorer {
                 constexpr unsigned projection_parts[] = {4, 8};
                 static_assert(projection_parts[0] <= splits && projection_parts[1] <= splits);
                 auto norm = [&](unsigned branch, affine weights, const float *bias) {
-                    bind(enc, condition,
-                         {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
-                          get(weights.weight), get(weights.bias), get(w.position), history, mod[1],
-                          get(w.block[1].modulation.bias)});
+                    enc.bind(condition, {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
+                                         get(weights.weight), get(weights.bias), get(w.position),
+                                         history, mod[1], get(w.block[1].modulation.bias)});
                     unsigned cfg[] = {branch, l, t, branch == 2 ? splits : projection_parts[l]};
-                    [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
-                    run(enc, (branch ? rows : H * B) * 32);
+                    enc.constant(12, cfg);
+                    enc.run((branch ? rows : H * B) * 32);
                 };
                 if (!l)
                     norm(0, b.attention_norm, b.projection.bias);
                 mm(enc, H * B, 768, D, h, b.qkv, qkv);
-                bind(enc, attention, {qkv, mixed});
-                [enc setBytes:&l length:sizeof(l) atIndex:2];
-                run(enc, rows * 128);
+                enc.bind(attention, {qkv, mixed});
+                enc.constant(2, l);
+                enc.run(rows * 128);
                 mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);
                 norm(1, b.mlp_norm, b.projection.bias);
                 mlp(enc, rows, b.up, b.down);
                 norm(2, l ? w.norm : w.block[1].attention_norm, b.down.bias);
             }
             mlp(enc, B, w.up, w.down);
-            bind(enc, advance, {history, proj, get(w.down.bias), input, cost});
+            enc.bind(advance, {history, proj, get(w.down.bias), input, cost});
             unsigned cfg[] = {t == 7, splits};
-            [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
-            run(enc, B * 32);
+            enc.constant(5, cfg);
+            enc.run(B * 32);
         }
     }
     bool plan(const float *states, const float *past, const float *goal, plan_config p,
@@ -317,15 +325,15 @@ struct metal_score final : scorer {
             auto enc = [cmd computeCommandEncoder];
             if (!enc)
                 fail(nil);
+            score_encoder commands{enc};
             for (p.iteration = 0; p.iteration < iterations; ++p.iteration) {
-                bind(enc, draw, {input, stats, noise});
-                [enc setBytes:&p length:sizeof(p) atIndex:3];
-                run(enc, 64 * 16);
-                encode_score(enc);
-                bind(enc, update, {input, cost, stats});
-                [enc setBytes:&p length:sizeof(p) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1)
-                    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                commands.bind(draw, {input, stats, noise});
+                commands.constant(3, p);
+                commands.run(64 * 16);
+                encode_score(commands);
+                commands.bind(update, {input, cost, stats});
+                commands.constant(3, p);
+                commands.groups(MTLSizeMake(1, 1, 1), 64);
             }
             [enc endEncoding];
             [cmd commit];
@@ -348,7 +356,8 @@ struct metal_score final : scorer {
             auto enc = [cmd computeCommandEncoder];
             if (!enc)
                 fail(nil);
-            encode_score(enc);
+            score_encoder commands{enc};
+            encode_score(commands);
             [enc endEncoding];
             [cmd commit];
             [cmd waitUntilCompleted];
