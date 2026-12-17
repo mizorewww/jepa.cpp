@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <random>
 #include <stdexcept>
@@ -123,16 +124,83 @@ struct recorded_score {
     }
 };
 
+// Pipeline states depend on the device and shader schedule only. Encoders,
+// command queues, bound resources and all model data stay with the scorer.
+struct score_pipelines {
+    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, finish,
+        draw, update;
+    pipeline rollout = nil;
+    unsigned rollout_threads = 0;
+    bool indirect;
+
+    score_pipelines(id<MTLDevice> device, bool persistent) {
+        MTLCompileOptions *options = [MTLCompileOptions new];
+        if (@available(macOS 15.0, *)) {
+            options.mathMode = MTLMathModeSafe;
+            options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+        } else {
+            options.fastMathEnabled = NO;
+        }
+        NSError *error = nil;
+        NSString *source = [NSString stringWithUTF8String:jepa_metal_source];
+        if (persistent)
+            source =
+                [source stringByAppendingString:[NSString stringWithUTF8String:jepa_metal_rollout]];
+        auto lib = [device newLibraryWithSource:source options:options error:&error];
+        if (!lib)
+            fail(error);
+        indirect = !persistent;
+        auto compile = [&](NSString *name, bool record = true) {
+            auto fn = [lib newFunctionWithName:name];
+            if (!fn)
+                fail(nil);
+            NSError *err = nil;
+            pipeline ps = nil;
+            if (record && indirect) {
+                auto desc = [MTLComputePipelineDescriptor new];
+                desc.computeFunction = fn;
+                desc.supportIndirectCommandBuffers = YES;
+                ps = [device newComputePipelineStateWithDescriptor:desc
+                                                           options:MTLPipelineOptionNone
+                                                        reflection:nil
+                                                             error:&err];
+                if (!ps || !ps.supportIndirectCommandBuffers || ps.threadExecutionWidth != 32)
+                    indirect = false;
+            }
+            if (!record || !indirect)
+                ps = [device newComputePipelineStateWithFunction:fn error:&err];
+            if (!ps || ps.threadExecutionWidth != 32)
+                fail(err);
+            return ps;
+        };
+        prepare = compile(@"prepare");
+        product = compile(@"product");
+        if (persistent) {
+            rollout = compile(@"persistent_rollout");
+            rollout_threads = 512;
+            while (rollout_threads > rollout.maxTotalThreadsPerThreadgroup)
+                rollout_threads /= 2;
+            if (rollout_threads < 32)
+                fail(nil);
+        }
+        packed_product = compile(@"packed_product");
+        fused_mlp = compile(@"fused_mlp");
+        activate = compile(@"activate");
+        condition = compile(@"condition");
+        attention = compile(@"attention");
+        finish = compile(@"finish");
+        draw = compile(@"draw_plans", false);
+        update = compile(@"update_plans", false);
+    }
+};
+
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, finish,
-        draw, update;
+    std::shared_ptr<const score_pipelines> programs;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
-    pipeline rollout = nil;
     buffer rollout_data;
-    unsigned rollout_threads = 0;
     recorded_score recording;
 #ifdef JEPA_METAL_TIMING
     // Keep diagnostics out of the default binary. One context owns its trace.
@@ -247,63 +315,7 @@ struct metal_score final : scorer {
             queue = [device newCommandQueue];
             if (!queue || ![device supportsFamily:MTLGPUFamilyApple7])
                 throw std::runtime_error("Metal score requires Apple GPU family 7 or later");
-            MTLCompileOptions *options = [MTLCompileOptions new];
-            if (@available(macOS 15.0, *)) {
-                options.mathMode = MTLMathModeSafe;
-                options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
-            } else {
-                options.fastMathEnabled = NO;
-            }
-            NSError *error = nil;
-            NSString *source = [NSString stringWithUTF8String:jepa_metal_source];
-            if (persistent)
-                source = [source
-                    stringByAppendingString:[NSString stringWithUTF8String:jepa_metal_rollout]];
-            auto lib = [device newLibraryWithSource:source options:options error:&error];
-            if (!lib)
-                fail(error);
-            bool indirect = !persistent;
-            auto compile = [&](NSString *name, bool record = true) {
-                auto fn = [lib newFunctionWithName:name];
-                if (!fn)
-                    fail(nil);
-                NSError *err = nil;
-                pipeline ps = nil;
-                if (record && indirect) {
-                    auto desc = [MTLComputePipelineDescriptor new];
-                    desc.computeFunction = fn;
-                    desc.supportIndirectCommandBuffers = YES;
-                    ps = [device newComputePipelineStateWithDescriptor:desc
-                                                               options:MTLPipelineOptionNone
-                                                            reflection:nil
-                                                                 error:&err];
-                    if (!ps || !ps.supportIndirectCommandBuffers || ps.threadExecutionWidth != 32)
-                        indirect = false;
-                }
-                if (!record || !indirect)
-                    ps = [device newComputePipelineStateWithFunction:fn error:&err];
-                if (!ps || ps.threadExecutionWidth != 32)
-                    fail(err);
-                return ps;
-            };
-            prepare = compile(@"prepare");
-            product = compile(@"product");
-            if (persistent) {
-                rollout = compile(@"persistent_rollout");
-                rollout_threads = 512;
-                while (rollout_threads > rollout.maxTotalThreadsPerThreadgroup)
-                    rollout_threads /= 2;
-                if (rollout_threads < 32)
-                    fail(nil);
-            }
-            packed_product = compile(@"packed_product");
-            fused_mlp = compile(@"fused_mlp");
-            activate = compile(@"activate");
-            condition = compile(@"condition");
-            attention = compile(@"attention");
-            finish = compile(@"finish");
-            draw = compile(@"draw_plans", false);
-            update = compile(@"update_plans", false);
+            programs = std::make_shared<score_pipelines>(device, persistent);
             stats = alloc(32, true);
             noise = alloc(32 * 64 * 16, true);
             input = alloc(H * D + 4 + B * 8 * 2 + D, true);
@@ -338,7 +350,7 @@ struct metal_score final : scorer {
             }
             layer(w.norm, D, 1);
             upload_mlp(w.up, w.down);
-            if (indirect && recording.create(device))
+            if (programs->indirect && recording.create(device))
                 encode_score(recording);
             if (std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr, "jepa: metal indirect_commands=%u\n", recording.count);
@@ -347,7 +359,8 @@ struct metal_score final : scorer {
     template <class Encoder>
     void mm(Encoder &enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
             unsigned parts = 1) {
-        enc.bind(a.format == encoding::f32 ? product : packed_product, {x, get(a.weight), y});
+        enc.bind(a.format == encoding::f32 ? programs->product : programs->packed_product,
+                 {x, get(a.weight), y});
         if (a.format != encoding::f32) {
             const auto format = static_cast<uint32_t>(a.format);
             enc.constant(4, format);
@@ -358,13 +371,14 @@ struct metal_score final : scorer {
     }
     template <class Encoder>
     void bias(Encoder &enc, buffer x, affine w, unsigned rows, unsigned width) {
-        enc.bind(activate, {x, get(w.bias)});
+        enc.bind(programs->activate, {x, get(w.bias)});
         enc.constant(2, width);
         enc.run(rows * width);
     }
     template <class Encoder> void mlp(Encoder &enc, unsigned rows, affine up, affine down) {
         if (up.format == encoding::f32 && down.format == encoding::f32) {
-            enc.bind(fused_mlp, {h, get(up.weight), get(up.bias), get(down.weight), proj});
+            enc.bind(programs->fused_mlp,
+                     {h, get(up.weight), get(up.bias), get(down.weight), proj});
             unsigned cfg[] = {rows, splits};
             enc.constant(5, cfg);
             enc.groups(MTLSizeMake(rows / 8, splits, 1), 32);
@@ -375,18 +389,18 @@ struct metal_score final : scorer {
         mm(enc, rows, D, W, hidden, down, proj, splits);
     }
     template <class Encoder> void encode_score(Encoder &enc) {
-        enc.bind(prepare,
+        enc.bind(programs->prepare,
                  {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
         enc.run(T * B * D);
         mm(enc, T * B, D, D, actions, w.action_out, act);
         bias(enc, act, w.action_out, T * B, D);
         for (int l = 0; l < 2; ++l)
             mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
-        if (rollout) {
-            enc.bind(rollout, {rollout_data, input, history, mod[0], mod[1], state, h, qkv, mixed,
-                               proj, cost});
+        if (programs->rollout) {
+            enc.bind(programs->rollout, {rollout_data, input, history, mod[0], mod[1], state, h,
+                                         qkv, mixed, proj, cost});
             enc.constant(11, splits);
-            enc.groups(MTLSizeMake(B / 8, 1, 1), rollout_threads);
+            enc.groups(MTLSizeMake(B / 8, 1, 1), programs->rollout_threads);
             return;
         }
         for (unsigned t = 0; t < 8; ++t) {
@@ -399,9 +413,10 @@ struct metal_score final : scorer {
                 constexpr unsigned projection_parts[] = {4, 8};
                 static_assert(projection_parts[0] <= splits && projection_parts[1] <= splits);
                 auto norm = [&](unsigned branch, affine weights, const float *bias) {
-                    enc.bind(condition, {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
-                                         get(weights.weight), get(weights.bias), get(w.position),
-                                         history, mod[1], get(w.block[1].modulation.bias)});
+                    enc.bind(programs->condition,
+                             {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
+                              get(weights.weight), get(weights.bias), get(w.position), history,
+                              mod[1], get(w.block[1].modulation.bias)});
                     unsigned cfg[] = {branch, l, t, branch == 1 ? projection_parts[l] : splits};
                     enc.constant(12, cfg);
                     enc.run((branch ? rows : H * B) * 32);
@@ -409,7 +424,7 @@ struct metal_score final : scorer {
                 if (!l)
                     norm(0, b.attention_norm, w.down.bias);
                 mm(enc, H * B, 768, D, h, b.qkv, qkv);
-                enc.bind(attention, {qkv, mixed});
+                enc.bind(programs->attention, {qkv, mixed});
                 enc.constant(2, l);
                 enc.run(rows * 128);
                 mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);
@@ -419,7 +434,7 @@ struct metal_score final : scorer {
             }
             mlp(enc, B, w.up, w.down);
         }
-        enc.bind(finish, {proj, get(w.down.bias), input, cost});
+        enc.bind(programs->finish, {proj, get(w.down.bias), input, cost});
         enc.constant(4, splits);
         enc.run(B * 32);
     }
@@ -450,11 +465,11 @@ struct metal_score final : scorer {
                 fail(nil);
             score_encoder commands{enc};
             for (p.iteration = 0; p.iteration < iterations; ++p.iteration) {
-                commands.bind(draw, {input, stats, noise});
+                commands.bind(programs->draw, {input, stats, noise});
                 commands.constant(3, p);
                 commands.run(64 * 16);
                 submit(commands);
-                commands.bind(update, {input, cost, stats});
+                commands.bind(programs->update, {input, cost, stats});
                 commands.constant(3, p);
                 commands.groups(MTLSizeMake(1, 1, 1), 64);
             }
