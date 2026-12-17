@@ -347,7 +347,7 @@ def check_pairs(target, experiment, before, after, mode="specialized"):
     return records[1]
 
 
-def check_gpu_events(backend, label, score, wide=False, prefix=False):
+def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
     results = bench / "results"
     events = json.loads((results / f"{backend}-kernels-{label}.json").read_text())
     for field in ("revision", "compiler", "driver", "platform"):
@@ -362,6 +362,8 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False):
         expected.add(("wide_product", 256))
     if prefix:
         expected.update({("fused_ffn", 96), ("fused_ffn", 160)})
+    if compact and backend == "hip":
+        expected.update({("qkv_skip_one", 192), ("qkv_skip_two", 192)})
     for row in events["series"]:
         expected.remove((row["kernel"], row["rows"]))
         values = row["samples_us"]
@@ -381,7 +383,7 @@ def check_gpu_queries(backend, target, old, new):
     key = f"{backend}_qkv_queries"
     results = bench / "results"
     score = check_pairs(target, "queries", old, new)
-    check_gpu_events(backend, f"queries-{new}", score, wide=True, prefix=True)
+    check_gpu_events(backend, f"queries-{new}", score, wide=True, prefix=True, compact=True)
     idle = json.loads((results / f"{target}-idle-{new}.json").read_text())
     if len(audit(idle)) != 4 or any(score[k] != idle[k] for k in score.keys() - {"series"}):
         raise AssertionError("incorrect compact GPU idle build")
@@ -404,6 +406,7 @@ def check_gpu_queries(backend, target, old, new):
 
 
 check_gpu_queries("cuda", "4090-laptop", "e323592", "c196d26")
+check_gpu_queries("hip", "z1-extreme", "c196d26", "95b8716")
 
 
 for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
