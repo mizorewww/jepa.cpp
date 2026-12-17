@@ -348,6 +348,31 @@ in a shared parity build to compare the packed path against weights expanded
 independently by Python GGUF. This isolates kernel error from quantization
 loss. These configurations are excluded from the strict FP32 latency profile.
 
+### Metal pipeline reuse
+
+Active contexts on the same Metal device can share immutable compute
+pipeline states across independently loaded models. Specialized and
+persistent schedules use separate weak references. A mutex serializes
+acquisition on first use of each context. Subsequent scores need no
+cache lookup. The last scorer releases its ownership of the pipelines.
+Weights, command queues, indirect commands and scratch buffers stay
+private to each context. Persistent scoring skips five pipeline states
+for stages already included in its rollout kernel.
+
+To reproduce one process of the [startup comparison](results.md#sharing-metal-pipelines-across-models),
+build a shared Metal scorer with timing instrumentation disabled and run
+
+```sh
+python bench/metal_contexts.py build "$MODEL" "$REFERENCE" \
+  --mode specialized --revision "$(git rev-parse --short HEAD)"
+```
+
+Repeat with `--mode persistent`. The comparison uses the frozen model
+and reference. Its dispatch trace goes to stderr. With parity tests
+enabled, `ctest --test-dir build -R metal_contexts --output-on-failure`
+also checks concurrent first use with two different sets of weights,
+isolation after teardown and creation after the last owner exits.
+
 ### Metal command timing
 
 For a diagnostic build on Apple silicon, use a separate build directory.

@@ -81,6 +81,34 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Sharing Metal pipelines across models
+
+We loaded the 30-epoch Toy Square model twice in each process. The first
+model's context stayed alive while 16 fresh contexts of the second model
+each scored a different rotation of the 64 plans. One more context ran
+the warm series. Timing covered the synchronous Python score call,
+including the binding overhead. Model loading and context construction
+were outside the timer. The first score includes lazy Metal setup.
+
+The [raw comparison](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-contexts-09710a3.json)
+covers four A B, B A, B A, A B pairs per schedule on M3 Max. A used
+`0d6daa2` and B used `09710a3`. Each table entry is a median across
+four processes. The warm series includes 120 calls per process.
+
+| Schedule | First model (ms) | Fresh second-model context (ms) | Warm median (ms) | Warm p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Specialized A | 5.090 | 2.665 | 0.897 | 1.200 |
+| Specialized B | 5.844 | 2.407 | 0.900 | 1.418 |
+| Persistent A | 4.519 | 2.977 | 1.577 | 1.891 |
+| Persistent B | 5.069 | 2.657 | 1.575 | 1.742 |
+
+First scores for later contexts improved by 9.69% and 10.75%
+respectively, in three of four pairs per schedule. Every B process
+reported one pipeline creation and 17 reuses. The first model was
+slower in both comparisons and the specialized warm p95 rose. Warm
+medians changed little. The [startup experiment](performance.md#metal-pipeline-reuse)
+is separate from the C API latency challenge.
+
 ## Fixed Metal reductions
 
 The recorded schedule sums four or eight partial projection outputs
