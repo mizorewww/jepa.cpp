@@ -672,3 +672,22 @@ increases that threshold to 2.037817 ms. Neither was reached.
 python bench/bound.py model.gguf 64 8 --specialized avx512 --packed-gelu \\
   --peak-gflops 1314.56 --median-ms 2.5835095
 ```
+
+### GPU compute-gap checks
+
+At `548b64e`, each device ran two rounds of ordinary BLAS, transposed
+weights, the custom GPU tile and the full score in that order. The
+[checker](performance.md#check-compute-gap-evidence) uses the highest
+verified product rate to place a **lower** limit on the gap to peak.
+The table reports the strongest constraint across all six products on
+each device. No TF32 or reduced-precision products were used.
+
+| Device | Product GFLOP/s | Score median (ms) | p95 (ms) | Minimum ratio | Necessary median for 1.5× (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-548b64e.json) and [scores](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-548b64e.json) | 20,759 | 0.514 / 0.514 | 0.514 / 0.514 | 5.973 / 5.973 | ≤ 0.1291 |
+| [ROCm products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-548b64e.json) and [scores](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-548b64e.json) | 1,056 | 2.355 / 2.365 | 3.962 / 3.929 | 1.393 / 1.399 | ≤ 2.5358 |
+
+All four scores passed the oracle and kept candidate 26. The CUDA results
+exclude a 1.5× claim even at the 0.35 ms challenge target. ROCm meets the
+2.70 ms budget, but a true ceiling above the observed throughput would
+tighten its 2.5358 ms threshold. The 1.5× claim remains unverified there.

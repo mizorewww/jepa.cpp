@@ -360,3 +360,18 @@ The script pairs records by revision, compiler and platform. It checks the
 product and score samples before estimating the smallest possible ratio
 under the measured throughput constraint. It can report `excluded` or
 `inconclusive`. See the [derivation](results.md#checking-the-compute-only-15-claim).
+
+For the Linux GPU builds, run `jepa-gpu-product` with no arguments, then
+with `--packed` and `--tiled`. These paths use a BLAS transpose, a weight
+transposed once before timing, and the predictor's FP32 tile respectively.
+Each uses the same FP32 inputs, 1024 × 1024 shape, four warmup calls,
+120 timed synchronous products and 32 FP64 reference dots per call.
+Input changes, buffer poisoning and readback are outside product timing.
+Full score timing includes the transfers required by the API.
+
+```sh
+python bench/compute_gap.py bench/results/cuda-products-548b64e.json \
+    bench/results/4090-laptop-548b64e.json
+python bench/compute_gap.py bench/results/hip-products-548b64e.json \
+    bench/results/z1-extreme-548b64e.json
+```
