@@ -109,6 +109,11 @@ All 20 medians passed. The slowest p95 reached 3.483 ms on ROCm,
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on CUDA, Metal and both CPUs. ROCm is inconclusive.
 
+In a [later Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
+recording 125 dispatches per context reduced the median from 1.1600 to
+0.9769 ms. All four warm medians were below 1 ms. The first score
+including setup took 4.287–6.752 ms.
+
 In a [separate paired comparison](https://mizorewww.github.io/jepa.cpp/results/#shared-cuda-and-hip-mlp),
 latency at `f9e32bd` was 15.2% lower on ROCm and 1.6% lower on CUDA
 than at `84ecada`. All eight new process medians passed with GPU warmup

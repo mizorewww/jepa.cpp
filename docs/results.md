@@ -69,6 +69,41 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Metal command replay
+
+On M3 Max, [recording the score once](performance.md#metal-scorer)
+reduced the median of process medians by 15.8%, from 1.1600 to 0.9769 ms.
+We compared A (`9ee6603`, direct encoding) and B (`4d6c224`, indirect
+commands) using the same executable in order A B, B A, B A, A B.
+Each pair followed one round of [independent products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-icb-4d6c224.json).
+Each process timed 120 synchronous FP32 scores. The four B processes
+reported 125 recorded commands each. All eight selected candidate 26
+and had maximum absolute error 0.00008393.
+
+| Library and samples | Four medians (ms) | Four p95 values (ms) | First call range (ms) |
+| --- | ---: | ---: | ---: |
+| [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-icb-9ee6603.json) | 1.1619 / 1.1582 / 1.1399 / 1.1662 | 1.326 / 1.471 / 1.783 / 1.644 | 3.693–6.127 |
+| [B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-icb-4d6c224.json) | 0.9628 / 0.9841 / 0.9861 / 0.9696 | 1.180 / 1.491 / 1.179 / 1.196 | 4.287–6.752 |
+
+Recording adds setup work on the first call. All four warm medians
+improved. The second pair had a slightly higher p95 with B. The
+independent product rate requires a median of at most 0.658184 ms
+to reach the 1.5× compute target. Four [CPU control processes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-icb-4d6c224.json)
+ran afterwards with B and gave a median of 2.1487 ms.
+
+We also compared A and B on the trained and synthetic models, changing
+states, plans and goals between calls. FP32 cost arrays and CEM and MPPI
+actions matched bit for bit in both resident and replay sampling modes
+at 1, 3 and 32 iterations. The `persistent_inputs` test interleaves scoring
+and planning on one context to detect stale inputs.
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/m3-max-*-icb-*.json
+python bench/compute_gap.py bench/results/apple-products-icb-4d6c224.json \
+    bench/results/m3-max-metal-icb-4d6c224.json bench/results/m3-max-cpu-icb-4d6c224.json
+```
+
 ## Metal output projections
 
 The [Metal scorer](performance.md#metal-scorer) used to launch 24 SIMD

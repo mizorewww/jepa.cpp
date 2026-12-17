@@ -285,6 +285,21 @@ adds those matrices in index order before applying the bias and gate.
 The [paired measurements](results.md#metal-output-projections) include
 the cost of this reduction and the effect of the changed rounding order.
 
+For `JEPA_SCORE_MODE=specialized`, the first score records the fixed
+dispatches into a Metal indirect command buffer owned by that context.
+The scorer updates the input buffer before each submission. It declares
+the resources used indirectly and places a barrier between dependent
+commands. The host still waits for completion and returns all 64 costs.
+During device planning, the same recorded score runs between sampling
+and distribution updates. Recording covers the score only.
+
+Set `JEPA_TRACE_DISPATCH=1` to see `metal indirect_commands=125` for
+FP32. A fully packed MLP schedule records 173 commands. If indirect
+pipelines or recording buffers are unavailable, the scorer encodes the
+same dispatches directly and reports zero. A failure during execution
+propagates to the caller. See the [replay results](results.md#metal-command-replay)
+for cold and warm timings.
+
 Use `JEPA_SCORE_MODE=persistent` or `--mode persistent` to test a different
 FP32 schedule on MTL0. After action encoding and modulation, one dispatch
 runs the entire prediction loop and final squared distance. Eight threadgroups
