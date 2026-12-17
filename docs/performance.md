@@ -193,6 +193,15 @@ independent stream, graph, activation workspace and pinned input/output buffers.
 One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
 
+The action and modulation layers use vendor FP32 BLAS. The predictor uses
+a shared CUDA/HIP 32 × 32 output tile. Each 64-thread block loads eight
+input coordinates at a time through 16-byte vector loads and accumulates
+16 FP32 results per thread. The MLP expansion applies bias and GELU before
+storing. The 256- and 2048-channel contractions use eight and sixteen
+independent K partitions respectively. The next residual or history update
+sums the partial outputs in a fixed order. The largest partial buffer holds
+16 × 192 × 64 floats. See the [tiled results](results.md#tiled-cuda-and-hip-projections).
+
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
 divide 64. Each worker scores an independent group of candidates with

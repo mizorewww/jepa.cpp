@@ -625,3 +625,25 @@ Repeating a resident plan with the same seed gave identical actions.
 
 The CEM column covers one, eight and 64 elites. The figures round up.
 The score latency above excludes planning and model loading.
+
+### Tiled CUDA and HIP projections
+
+The same machine and protocol as [the previous series](#cuda-rocm-and-eight-worker-zen-4-verification)
+ran `7ef2ba1` with the [tiled kernels](performance.md#experimental-gpu-scorer).
+All 12 runs passed the 64-cost FP32 check and selected candidate 26.
+The table compares the specialized scorer against the eight-step ggml
+graph from the same build. The speedup divides the mean of the two ggml
+medians by the mean of the two specialized medians.
+
+| Device | ggml medians (ms) | Tiled medians (ms) | Tiled p95 (ms) | Speedup | Tiled medians within budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-7ef2ba1.json) | 1.348 / 1.329 | 0.514 / 0.514 | 0.518 / 0.519 | 2.60× | 0/2 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-7ef2ba1.json) | 7.466 / 7.935 | 2.439 / 2.381 | 3.936 / 3.959 | 3.20× | 2/2 |
+
+The maximum absolute errors for the tiled paths were 8.40e-5 on CUDA and
+6.87e-5 on ROCm, rounded up. Both also passed a second, generated model
+with a different winner (11). The trained model passed resident and replay
+CEM and MPPI with maximum absolute action error below 0.000003 on either
+GPU. CUDA clocks varied between trials. ROCm met the 2.70 ms median target
+but both p95 values exceeded it. The 0.35 ms CUDA target and both 1.5×
+theoretical checks remain open.
