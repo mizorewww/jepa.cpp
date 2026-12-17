@@ -144,7 +144,7 @@ Five of eight pairs improved. Separate instrumented runs measured
 [15.34 µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuetimed-957c09e.json)
 and [7.94 µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuetimed-9239b8a.json)
 for encoding. Median GPU time changed from 0.607292 to 0.604719 ms.
-In a separate exploratory AB BA BA AB run of 1,920 scores per process,
+In a separate [AB BA BA AB run](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-queue.json) of 1,920 scores per process,
 pooled median latency rose from 0.837855 to 0.843667 ms while pooled
 p95 fell from 1.381458 to 1.157541 ms. These measurements show lower
 encoding cost with mixed end-to-end results.
@@ -327,6 +327,32 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Interleaved NEON GELU
+
+On M3 Max, `6f5429d` evaluates each polynomial coefficient across
+independent vectors before advancing to the next coefficient. Groups
+of four, five, three and six vectors cover 16, 20, 36 and 48 rows
+respectively. The FP32 Horner order and the three squarings within
+each lane stay unchanged. The fixed four-worker LeWM score returned
+all 64 costs and selected candidate 26 with maximum absolute error
+0.000061035156 in every process.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `ebae283` | [1.680802](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-chains-ebae283.json) | [1.676458](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-chainsrev-ebae283.json) | 1.680240 | 1.765833 |
+| `6f5429d` | [1.642365](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-chains-6f5429d.json) | [1.635052](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-chainsrev-6f5429d.json) | 1.635646 | 1.715104 |
+
+All eight paired medians improved. Each column takes the median of
+the corresponding per-process statistic for 120 warm scores. Combined
+median latency fell 2.65%. The slowest process p95 rose from 1.788958
+to 2.300667 ms. A [separate sustained comparison](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-chains.json)
+ran four processes of 1,920 scores per revision. Pooled median latency
+fell from 1.685855 to 1.638521 ms and p95 from 1.767083 to 1.723417 ms.
+
+The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-chains-6f5429d.json)
+matches the executable from the queue experiment. The 1.5× necessary
+threshold stays at 1.205080 ms when both measurements are included.
+
 ## NEON conditioning on Apple CPU
 
 At `5a88aa6`, Apple silicon uses two four-lane FP32 vectors for the
@@ -347,6 +373,9 @@ first score. All other first calls took less than 3.31 ms. All runs
 chose candidate 26 and verified every cost with a maximum absolute
 error of 0.000061035156. A separate four-worker comparison across the
 trained and generated models matched 57,344 costs bit for bit.
+A [sustained comparison](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-norm64.json)
+of 7,680 scores per revision reduced pooled median latency from
+1.731667 to 1.668375 ms.
 
 The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-norm64-5a88aa6.json)
 reached 1667.13 GFLOP/s. The necessary 1.5× threshold on this evidence

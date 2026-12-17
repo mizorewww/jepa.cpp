@@ -125,9 +125,9 @@ letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require
 at most 1.5583 ms to reach the compute goal.
 
-On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#neon-conditioning-on-apple-cpu),
-NEON conditioning reduced the four-worker warm median from 1.7394 to
-1.6923 ms. All eight paired medians improved. With shared history the
+On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#interleaved-neon-gelu),
+interleaving independent GELU evaluations reduced the four-worker warm
+median from 1.6802 to 1.6356 ms. All eight paired medians improved. With shared history the
 strongest measured throughput requires at most 1.2051 ms for the compute goal.
 
 On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-queue-residency),
