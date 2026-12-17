@@ -5,6 +5,8 @@
 #include "plan.h"
 #include "projection.cuh"
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <stdexcept>
@@ -77,10 +79,26 @@ template <int Parts = splits> __device__ float partial(const float *proj, int i,
     return a;
 }
 
+// The first block shares two causal frames at step zero and one at step
+// one. Fill a single 32-row MLP tile with equal slices of those frames,
+// followed by every candidate from each remaining frame. On readback,
+// broadcast the first output of each slice. All split panels use the same
+// compact stride. The residual state itself retains all H * B rows.
+template <int Common> struct prefix_tile {
+    static_assert(Common == 1 || Common == 2);
+    static constexpr int tile = gpu::mlp::rows;
+    static_assert(tile % Common == 0 && tile <= B);
+    static constexpr int slice = tile / Common;
+    static constexpr int rows = tile + (H - Common) * B;
+    __device__ static int index(int row, int candidate) {
+        return row < Common * B ? row / B * slice + candidate : row - Common * B + tile;
+    }
+};
+
 // branch 0 conditions attention input, branch 1 applies the attention residual
 // then conditions the MLP input, branch 2 applies the MLP residual and
 // conditions the next attention input or produces the final normalized row.
-template <int branch, bool final = false>
+template <int branch, bool final = false, int common = 0>
 __global__ void condition(float *state, float *out, const float *proj, const float *proj_bias,
                           const float *mod, const float *mod_bias, affine norm, const float *pos,
                           float *history = nullptr, const float *next = nullptr,
@@ -116,14 +134,27 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
         const int gate = (branch * 3 - 1) * D;
         constexpr int parts = branch == 2 ? splits : proj_parts;
         constexpr int rows = final ? B : H * B;
-        const float x = partial<parts>(proj, i, rows);
-        const float y = partial<parts>(proj, i + 32, rows);
+        int j = i, count = rows;
+        if constexpr (common && branch == 2) {
+            j = prefix_tile<common>::index(row, 0) * D + lane;
+            count = prefix_tile<common>::rows;
+        }
+        const float x = partial<parts>(proj, j, count);
+        const float y = partial<parts>(proj, j + 32, count);
         a += (x + proj_bias[lane]) * (mod[gate] + mod_bias[gate]);
         b += (y + proj_bias[lane + 32]) * (mod[gate + 32] + mod_bias[gate + 32]);
     }
     if constexpr (!(branch == 2 && final)) {
         state[i] = a;
         state[i + 32] = b;
+    }
+    int dst = i;
+    if constexpr (common && branch == 1) {
+        // All lanes own the same row. The state update above is required
+        // even for duplicates that skip both normalizations below.
+        if (row < common * B && row % B >= prefix_tile<common>::slice)
+            return;
+        dst = prefix_tile<common>::index(row, row % B) * D + lane;
     }
     if constexpr (branch == 2 && !final) {
         mod = next + row * 6 * D + lane;
@@ -137,8 +168,8 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
             (mod[shift + 32] + mod_bias[shift + 32]);
     }
     normalize(a, b, 1e-5f);
-    out[i] = a * norm.weight[lane] + norm.bias[lane];
-    out[i + 32] = b * norm.weight[lane + 32] + norm.bias[lane + 32];
+    out[dst] = a * norm.weight[lane] + norm.bias[lane];
+    out[dst + 32] = b * norm.weight[lane + 32] + norm.bias[lane + 32];
 }
 
 #ifdef __HIPCC__
@@ -225,10 +256,26 @@ struct gpu_score final : scorer {
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
                                                                      v.proj, rows);
         mod += (H * B - rows) * 384;
-        condition<1, last><<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.projection.bias, mod,
-                                                    b.modulation.bias, b.mlp_norm, nullptr);
-        mlp(rows, b.up, b.down, v);
-        condition<2, last>
+        if constexpr (!last) {
+            if (t == 0)
+                return finish_block<false, 2>(t, v, state, mod);
+            if (t == 1)
+                return finish_block<false, 1>(t, v, state, mod);
+        }
+        finish_block<last, 0>(t, v, state, mod);
+    }
+
+    template <bool last, int common>
+    void finish_block(int t, workspace &v, float *state, const float *mod) {
+        const block64 &b = w.block[last];
+        constexpr int rows = last ? B : H * B;
+        condition<1, last, common><<<rows, 32, 0, stream>>>(
+            state, v.h, v.proj, b.projection.bias, mod, b.modulation.bias, b.mlp_norm, nullptr);
+        if constexpr (common)
+            mlp(prefix_tile<common>::rows, b.up, b.down, v);
+        else
+            mlp(rows, b.up, b.down, v);
+        condition<2, last, common>
             <<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
                                       last ? w.norm : w.block[1].attention_norm, nullptr, nullptr,
                                       v.mod[1] + t * B * 384, w.block[1].modulation.bias);
@@ -394,6 +441,9 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     result->device = attr.device;
     result->w = weights;
     result->init();
+    static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
+    if (std::getenv("JEPA_TRACE_DISPATCH"))
+        std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
     return result;
 }
 } // namespace jepa::kernels
