@@ -13,6 +13,7 @@
 #ifndef __HIPCC__
 #include "../kernels/gpu/attention.cuh"
 #endif
+#include "../kernels/gpu/actions.cuh"
 #include "../kernels/gpu/mlp.cuh"
 #include "../kernels/gpu/projection.cuh"
 
@@ -63,6 +64,94 @@ std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
         dst = float((2.0 * double((z ^ (z >> 31)) >> 11) / 9007199254740992.0 - 1.0) * limit);
     }
     return v;
+}
+
+using jepa::kernels::affine;
+constexpr int past = 32, state_size = H * D, K = 8;
+// Three-launch control for the fused action encoder.
+__global__ void prepare(const float *input, float *history, float *act, affine action) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < H * B * D)
+        history[i] = input[i / (B * D) * D + i % D];
+    const int row = i / D, col = i % D;
+    const int time = row < past ? row / (past / 2) : 2 + (row - past) / B;
+    const int b = row < past ? 0 : (row - past) % B;
+    const float *xy = input + state_size + (time < 2 ? time * 2 : 4 + (b * K + time - 2) * 2);
+    const auto *w = action.weight + col * 2;
+    const float v = xy[0] * w[0] + xy[1] * w[1] + action.bias[col];
+    act[i] = v / (1.f + expf(-v));
+}
+
+__global__ void silu(float *x, const float *bias) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const float v = x[i] + bias[i % D];
+    x[i] = v / (1.f + expf(-v));
+}
+
+void check_actions(bool reverse, double &worst) {
+    namespace gpu = jepa::kernels::gpu;
+    constexpr int rows = past + B * K, n = rows * D, h = H * B * D;
+    std::uint64_t seed = 0x414354ULL;
+    auto w = fill(2 * D, 1, seed), b = fill(D, .3, seed), v = fill(D * D, .25, seed),
+         c = fill(D, .3, seed);
+    device_buffer dw(w.size()), db(D), dv(v.size()), dc(D), dx(state_size + 4 + B * K * 2), tmp(n),
+        dy(n + 2 * kGuard), dh(h + 2 * kGuard);
+    dw.upload(w);
+    db.upload(b);
+    dv.upload(v);
+    dc.upload(c);
+    affine first{dw.ptr, db.ptr}, last{dv.ptr, dc.ptr};
+    for (int pass = 0; pass < 2; ++pass) {
+        auto x = fill(state_size + 4 + B * K * 2, 2, seed);
+        dx.upload(x);
+        std::vector<float> other;
+        for (bool fused : {reverse, !reverse}) {
+            std::vector<float> y(n + 2 * kGuard, kNan), history(h + 2 * kGuard, kNan);
+            dy.upload(y);
+            dh.upload(history);
+            auto out = dy.ptr + kGuard, states = dh.ptr + kGuard;
+            profile.run(
+                pass, fused ? "fused_actions" : "split_actions", rows, [&](GPU(Stream_t) stream) {
+                    if (fused) {
+                        gpu::encode_actions<<<rows / gpu::action_tile, gpu::action_threads, 0,
+                                              stream>>>(dx.ptr, states, out, first, last);
+                    } else {
+                        prepare<<<n / 256, 256, 0, stream>>>(dx.ptr, states, tmp.ptr, first);
+                        gpu::tiled_projection<D, D, 1><<<dim3(D / 32, rows / 32), 64, 0, stream>>>(
+                            tmp.ptr, dv.ptr, out, rows);
+                        silu<<<n / 256, 256, 0, stream>>>(out, dc.ptr);
+                    }
+                });
+            dy.download(y);
+            dh.download(history);
+            for (size_t i = 0; i < kGuard; ++i)
+                if (!std::isnan(y[i]) || !std::isnan(y[kGuard + n + i]) ||
+                    !std::isnan(history[i]) || !std::isnan(history[kGuard + h + i]))
+                    throw std::runtime_error("action guard overwritten");
+            for (int i = 0; i < h; ++i)
+                if (history[kGuard + i] != x[i / (B * D) * D + i % D])
+                    throw std::runtime_error("history broadcast mismatch");
+            auto activate = [](double a) { return a / (1. + std::exp(-a)); };
+            for (int r = 0; r < rows; ++r) {
+                int pair = r < 32 ? r / 16 : 2 + ((r - 32) % B) * K + (r - 32) / B;
+                double a[D];
+                for (int j = 0; j < D; ++j)
+                    a[j] = activate(double(x[state_size + 2 * pair]) * w[2 * j] +
+                                    double(x[state_size + 2 * pair + 1]) * w[2 * j + 1] + b[j]);
+                for (int j = 0; j < D; ++j) {
+                    double z = c[j];
+                    for (int k = 0; k < D; ++k)
+                        z += a[k] * v[j * D + k];
+                    auto idx = kGuard + r * D + j;
+                    double err = std::abs(y[idx] - activate(z));
+                    if (!(err <= kTol) || (!other.empty() && other[idx] != y[idx]))
+                        throw std::runtime_error("action projection mismatch");
+                    worst = std::max(worst, err);
+                }
+            }
+            other.swap(y);
+        }
+    }
 }
 
 template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0,
@@ -328,13 +417,15 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
 
 int main(int argc, char **argv) {
     try {
-        profile.enabled = argc == 2 && std::string(argv[1]) == "--profile";
+        const bool actions = argc == 2 && std::string(argv[1]) == "--profile-actions";
+        profile.enabled = actions || (argc == 2 && std::string(argv[1]) == "--profile");
 #ifdef __HIPCC__
         const bool compare_qkv = argc == 2 && std::string(argv[1]) == "--profile-qkv";
         profile.enabled = profile.enabled || compare_qkv;
-        constexpr auto usage = "usage: test-gpu-projection [--profile|--profile-qkv]";
+        constexpr auto usage =
+            "usage: test-gpu-projection [--profile-actions|--profile|--profile-qkv]";
 #else
-        constexpr auto usage = "usage: test-gpu-projection [--profile]";
+        constexpr auto usage = "usage: test-gpu-projection [--profile-actions|--profile]";
 #endif
         if (argc != 1 && !profile.enabled)
             throw std::invalid_argument(usage);
@@ -348,6 +439,14 @@ int main(int argc, char **argv) {
 
         std::uint64_t state = 0x4a455041475055ULL;
         double worst = 0.0;
+        if (argc == 1 || actions)
+            check_actions(false, worst);
+        if (actions) {
+            check_actions(true, worst);
+            profile.report();
+            std::fprintf(stderr, "max_abs=%.9g\n", worst);
+            return 0;
+        }
 #ifdef __HIPCC__
         if (compare_qkv) {
             // Balance every position and every ordered transition within a
