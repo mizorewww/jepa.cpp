@@ -9,7 +9,7 @@ namespace jepa::kernels::cpu {
 // Input and output are [Rows, D]. No alignment beyond float is required.
 template <int Rows>
 inline void apple_mlp(const float *x, affine up, affine down, float *hidden, float *out) {
-    static_assert(Rows == 16 || Rows == 48);
+    static_assert(Rows == 16 || Rows == 20 || Rows == 36 || Rows == 48);
     // Write (X U)^T directly. Both transpose flags describe stored operands.
     cblas_sgemm(CblasRowMajor, CblasTrans, CblasTrans, W, Rows, D, 1.f, up.weight, W, x, D, 0.f,
                 hidden, Rows);

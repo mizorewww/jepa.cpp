@@ -81,7 +81,10 @@ int main(int argc, char **argv) {
     if (__builtin_available(macOS 15.0, *)) {
         BLASSetThreading(BLAS_THREADING_SINGLE_THREADED);
         bool profile = argc == 2 && !std::strcmp(argv[1], "--profile");
-        return check<16>(profile) && check<48>(profile) ? 0 : 1;
+        return check<16>(profile) && check<20>(profile) && check<36>(profile) &&
+                       check<48>(profile)
+                   ? 0
+                   : 1;
     }
     return 77;
 }
