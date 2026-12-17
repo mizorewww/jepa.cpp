@@ -419,7 +419,12 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
         check_projection_error(events["max_abs"])
         if events["device"] != score["device"]:
             raise AssertionError("unexpected projection device")
-    expected = projection_shapes(backend, wide=wide, prefix=prefix, compact=compact)
+    action_rows = {run.get("gpu_action_rows", [640, 640])[1] for run in audit(score)}
+    if len(action_rows) != 1:
+        raise AssertionError("mixed projection sizes")
+    expected = projection_shapes(
+        backend, wide=wide, prefix=prefix, compact=compact, action_rows=action_rows.pop()
+    )
     check_event_series(events["series"], expected)
 
 
@@ -645,6 +650,40 @@ def check_hip_frame_tile(label, old, new, previous):
 
 check_hip_frame_tile("frame64", "d00d34d", "28f138e", "queries-95b8716")
 check_hip_frame_tile("pipeline", "a684302", "bd34b3c", "frame64-28f138e")
+
+
+def check_gpu_actions(backend, target):
+    results = bench / "results"
+    old, new = "96e4c4f", "3647a67"
+    candidate = check_pairs(target, "actions", old, new)
+    baseline = json.loads((results / f"{target}-actions-{old}.json").read_text())
+    prior = json.loads((results / f"{target}-af4dd10.json").read_text())
+    key = "gpu_action_rows"
+    if baseline["libjepa_sha256"] != prior["libjepa_sha256"] or any(
+        key in run or run.get(f"{backend}_qkv_queries") != 3 for run in audit(baseline)
+    ):
+        raise AssertionError("unexpected action baseline")
+    if any(run.get(key) != [514, 544] for run in audit(candidate)):
+        raise AssertionError("missing GPU action reuse")
+    single = {k: v for k, v in candidate.items() if k != "series"} | candidate["series"][0]
+    for bad in ([514, 514], [544, 544], [514.0, 544], 514, None):
+        check_rejection(single, gpu_action_rows=bad)
+    for record in (baseline, candidate):
+        check_gpu_events(backend, "actions-" + record["revision"], record, True, True, True)
+    check_sustained(target + "-actions", baseline, candidate)
+    products = json.loads((results / f"{backend}-products-actions-{new}.json").read_text())
+    full = deepcopy(candidate)
+    for run in full["series"]:
+        del run[key]
+    ratio = limits(products, candidate)[0] / limits(products, full)[0]
+    saved = (640 - 514) * 2 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
+    if not math.isclose(ratio, 1 - saved / 1634893824):
+        raise AssertionError("incorrect GPU action count")
+
+
+check_gpu_actions("hip", "z1-extreme")
+check_gpu_actions("cuda", "4090-laptop")
+
 
 
 def check_clock_windows():
