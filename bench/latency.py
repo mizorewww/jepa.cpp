@@ -165,6 +165,11 @@ def main():
         if prefix != ["jepa: apple prefix_rows=18,33 padded=20,36"]:
             raise SystemExit("unexpected Apple prefix schedule")
         record["apple_prefix_rows"] = [[18, 20], [33, 36]]
+    actions = [line for line in result.stderr.splitlines() if line.startswith("jepa: apple action_rows=")]
+    if actions:
+        if actions != ["jepa: apple action_rows=130"]:
+            raise SystemExit("unexpected Apple action schedule")
+        record["apple_action_rows"] = 130
     for backend in ("cuda", "hip"):
         prefix = f"jepa: {backend} qkv_queries="
         queries = [line for line in result.stderr.splitlines() if line.startswith(prefix)]

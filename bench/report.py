@@ -84,6 +84,10 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected Apple prefix schedule")
+        if "apple_action_rows" in run:
+            rows = run["apple_action_rows"]
+            if "apple_prefix_rows" not in run or type(rows) is not int or rows != 130:
+                raise ValueError("unexpected Apple action schedule")
         for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
             key = f"{backend}_qkv_queries"
             if key in run and (

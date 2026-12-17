@@ -88,7 +88,7 @@ def limits(product_record, score_record, *, additional=()):
     if kind not in rates or product_record.get("driver") != score_record.get("driver"):
         raise ValueError("product and score hardware differ")
     # Independent count for the frozen 64-candidate full-history predictor.
-    actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
+    action_macs = 2 * 64 + 64 * 64 + 2 * 64 * 384
     runs = audit(score_record)
     if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
@@ -108,7 +108,11 @@ def limits(product_record, score_record, *, additional=()):
         pairs = 6 + 3
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
-    work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
+    # Four Apple workers each encode two past actions and 16 full plans.
+    action_rows = {4 * r.get("apple_action_rows", 160) for r in runs}
+    if len(action_rows) != 1:
+        raise ValueError("mixed action schedules require separate bounds")
+    work = 2 * (action_rows.pop() * action_macs + 64 * 8 * (blocks + 2 * pairs * 256))
     prefix = {"apple_prefix_rows" in r for r in runs}
     if len(prefix) != 1:
         raise ValueError("mixed prefix schedules require separate bounds")
