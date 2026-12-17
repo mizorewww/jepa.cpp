@@ -319,3 +319,18 @@ CPU and Metal tests cover LeWM, joint and factorized Token WM and both RoPE
 layouts of V-JEPA 2-AC. The patch-state tests use generated weights. Check
 trained-model accuracy and workspace size before enabling this on larger
 patch grids. The rollout graph is independent of the fixed-shape scorer.
+
+## Check compute-gap evidence
+
+From the repository root, recompute the necessary thresholds for the M3 Max
+FP32 score runs with
+
+```sh
+python bench/compute_gap.py bench/results/apple-products-811ca50.json \
+    bench/results/m3-max-cpu-811ca50.json bench/results/m3-max-metal-811ca50.json
+```
+
+The script pairs records by revision, compiler and platform. It checks the
+product and score samples before estimating the smallest possible ratio
+under the measured throughput constraint. It can report `excluded` or
+`inconclusive`. See the [derivation](results.md#checking-the-compute-only-15-claim).

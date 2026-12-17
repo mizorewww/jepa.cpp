@@ -7,6 +7,7 @@ from pathlib import Path
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
+from compute_gap import limits
 from report import PROFILE, audit
 
 
@@ -39,3 +40,21 @@ for path in sorted((bench / "results").glob("*.json")):
     print("checked", path.name)
 if seen != set(PROFILE["targets"]):
     raise AssertionError("missing device measurements")
+
+for path in sorted((bench / "results").glob("apple-products-*.json")):
+    product = json.loads(path.read_text())
+    for kind in ("cpu", "metal"):
+        score_path = path.with_name(
+            path.name.replace("apple-products", f"m3-max-{kind}")
+        )
+        score = json.loads(score_path.read_text())
+        limits(product, score)
+        bad = deepcopy(product)
+        bad["series"][0]["observed_gflops"] *= 2
+        try:
+            limits(bad, score)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid product rate accepted")
+    print("checked", path.name)
