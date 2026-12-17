@@ -45,6 +45,37 @@ is 1.977993 ms. None of the five medians met these thresholds.
 python bench/report.py --challenge bench/results/{4090-laptop,z1-extreme,m3-max-cpu,m3-max-metal,zen4-cpu}-af4dd10.json
 ```
 
+## Metal kernel timings
+
+The [raw M3 Max archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-ed03d1a.json)
+contains four independent runs of the [Metal profiler](development/index.md#time-metal-kernels)
+at `ed03d1a`. Each column summarizes the four process statistics by
+their median. Units are microseconds per dispatch, measured in a serial
+batch of 32 on resident FP32 fixtures. The synthetic fixtures exercise
+the shapes used by the specialized scorer.
+
+| Operation | Rows | Parts | Median (µs) | p95 (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Action projection | 640 | 1 | 5.281 | 5.640 |
+| Modulation projection | 640 | 1 | 8.506 | 9.004 |
+| Full QKV | 192 | 1 | 5.993 | 6.917 |
+| Final query plus all K/V | 192 | 1 | 5.497 | 6.278 |
+| Causal attention | 192 | 1 | 2.916 | 4.865 |
+| Last-frame attention | 64 | 1 | 1.925 | 2.613 |
+| Attention output projection | 192 | 4 | 4.663 | 5.648 |
+| Attention output projection | 64 | 8 | 3.033 | 3.983 |
+| Fused MLP | 192 | 16 | 15.089 | 18.597 |
+| Fused MLP | 136 | 16 | 13.243 | 15.498 |
+| Fused MLP | 80 | 16 | 8.810 | 9.592 |
+| Fused MLP | 64 | 16 | 8.564 | 9.540 |
+
+Across the measured cases the largest absolute error against FP64 was
+3.489 × 10⁻⁶. The two attention checks reached at most 3.378 × 10⁻⁷.
+The final-query test fills the unused Q rows with NaNs to detect
+an accidental dependency on those rows. These isolated measurements
+omit normalization, residual updates, command submission and readback.
+Do not sum them to predict end-to-end latency.
+
 ## Shared GPU action tile
 
 At `3647a67`, CUDA and HIP pack both history actions into

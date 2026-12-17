@@ -109,3 +109,31 @@ actual scorer project 192 rows. These repeated launches reuse the
 same buffers and omit transfers, packing, normalization, residuals and
 host synchronization. Measure [full API latency](../performance.md#check-the-five-device-challenge)
 separately. Record device clocks and warmup conditions when comparing runs.
+
+## Time Metal kernels
+
+Configure a Release build on Apple silicon with `GGML_METAL=ON`,
+`JEPA_METAL_SCORE=ON` and `JEPA_TESTS=ON`. Run
+
+```sh
+cmake --build build --target test-metal-projection
+build/test-metal-projection --profile > metal.jsonl
+```
+
+The first input runs once. The changed input runs four warmup command
+buffers and 120 measured buffers per shape. One serial encoder dispatches
+the same kernel 32 times per buffer. The reported microseconds equal
+the GPU interval from command buffer start to end divided by 32.
+This includes device scheduling within the buffer. Reused buffers stay
+resident, with compilation, CPU encoding and host waits outside the interval.
+
+The program emits one JSON line per shape after checking both inputs
+against FP64, including the last stored output after timing. Output guards,
+unused query slots and reduction order are checked separately. For
+`fused_ffn`, rows count executed rows including padding. For `attention`,
+rows count outputs, with three input frames in both cases. For
+`qkv_last`, 192 includes the two frames that contribute only K and V.
+`parts` is the number of independent reduction partitions.
+
+See the [M3 Max measurements](../results.md#metal-kernel-timings).
+Keep the command buffer measurements separate from synchronous scoring.
