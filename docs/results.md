@@ -327,6 +327,36 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Fused NEON GELU correction
+
+Revision `dfb2cc4` rounds the final FP32 multiply and subtract once
+and processes the 48-row tile in groups of four vectors. It preserves
+the Horner order, cutoff and three squarings. On the four-worker M3 Max
+LeWM profile all eight paired medians improved. Each process returned
+64 costs synchronously for 120 warm scores. The table takes the median
+of each process statistic.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `98c1bda` | [1.622719](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fms-98c1bda.json) | [1.625250](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fmsrev-98c1bda.json) | 1.623625 | 1.710959 |
+| `dfb2cc4` | [1.598105](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fms-dfb2cc4.json) | [1.608969](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fmsrev-dfb2cc4.json) | 1.602667 | 1.695000 |
+
+Median latency fell 1.29%. The slowest process p95 rose from 1.745500
+to 1.859542 ms. In the [sustained runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-fms.json)
+all four pairs improved. Pooling 7,680 samples per revision gave medians
+of 1.625459 and 1.591167 ms and p95 of 1.722625 and 1.682666 ms.
+The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-fms-dfb2cc4.json) and the
+[earlier queue probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-queue-9239b8a.json) still
+require at most 1.205080 ms for the 1.5× criterion.
+
+Candidate 26 won throughout. The maximum absolute cost error against
+the fixed reference rose from 0.000061035156 to 0.000068664551.
+A separate comparison with the previous library covered ten input
+sets on each of the trained and fixture models at all seven worker
+counts. Rankings agreed. With seed 12 and 1, 3 and 32 host planner
+iterations, CEM outputs agreed exactly. The largest absolute change
+in an MPPI action component was 0.000007317 (rounded up).
+
 ## NEON GELU cutoff
 
 At `3391ed5` one mask zeros the magnitude at and beyond six before
