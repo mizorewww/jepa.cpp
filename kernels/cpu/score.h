@@ -128,23 +128,27 @@ template <class Projection> struct cpu_score : scorer {
                     condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
                 const int rows = layer ? n : n * H;
                 Projection::attention(v, n, layer, b.qkv);
-                Projection::mm(rows, D, 256, v.mixed.data(), b.projection, v.proj.data());
-                for (int i = 0; i < rows; ++i) {
-                    int r = layer ? i * H + H - 1 : i;
-                    auto *x = v.x.data() + r * D;
-                    for (int j = 0; j < D; ++j)
-                        x[j] += v.proj[i * D + j] * mod(r)[2 * D + j];
-                    condition(x, v.h.data() + i * D, mod(r) + 3 * D, b.mlp_norm);
-                }
-                mlp(v, rows, b.up, b.down);
-                for (int i = 0; i < rows; ++i) {
-                    int r = layer ? i * H + H - 1 : i;
-                    auto *x = v.x.data() + r * D;
-                    for (int j = 0; j < D; ++j)
-                        x[j] += v.proj[i * D + j] * mod(r)[5 * D + j];
-                    if (layer)
-                        condition(x, v.h.data() + i * D, nullptr, w.norm);
-                }
+                // Map each projected row back to its candidate and history position.
+                auto finish = [&](int count, int padded, auto row) {
+                    Projection::mm(padded, D, 256, v.mixed.data(), b.projection, v.proj.data());
+                    for (int i = 0; i < count; ++i) {
+                        const int r = row(i);
+                        auto *x = v.x.data() + r * D;
+                        for (int j = 0; j < D; ++j)
+                            x[j] += v.proj[i * D + j] * mod(r)[2 * D + j];
+                        condition(x, v.h.data() + i * D, mod(r) + 3 * D, b.mlp_norm);
+                    }
+                    mlp(v, padded, b.up, b.down);
+                    for (int i = 0; i < count; ++i) {
+                        const int r = row(i);
+                        auto *x = v.x.data() + r * D;
+                        for (int j = 0; j < D; ++j)
+                            x[j] += v.proj[i * D + j] * mod(r)[5 * D + j];
+                        if (layer)
+                            condition(x, v.h.data() + i * D, nullptr, w.norm);
+                    }
+                };
+                finish(rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
             }
             mlp(v, n, w.up, w.down);
             for (int i = 0; i < n; ++i) {
