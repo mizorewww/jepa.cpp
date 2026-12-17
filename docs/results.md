@@ -383,6 +383,56 @@ python bench/compute_gap.py bench/results/hip-products-short4-390cb5b.json \
     bench/results/z1-extreme-short4-390cb5b.json
 ```
 
+## Scheduling both GPU modulation products together
+
+At `d5d8d5d` each predictor block has a separate modulation launch.
+At `6c0cd7a` a single grid uses its third dimension to select the
+block's weights and output. Each plane still multiplies 544 rows of
+64 FP32 inputs by a 64 × 384 matrix. The two versions share the
+benchmark executable and have identical useful and executed FLOP counts.
+
+The [paired runner](performance.md#pair-two-linux-gpu-builds) recorded
+four 120-call processes per build under the label `mod2`. Longer runs
+used the same A B, B A, B A, A B order and then its inverse. Each build
+contributed 15,360 sustained calls per device. Rows pool all samples
+within a phase. Every call was synchronous. Each process verified all
+64 costs and chose candidate 26.
+
+| Backend and phase | Two grids median (ms) | One grid median (ms) | Two grids p95 (ms) | One grid p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| CUDA short | 0.305172 | 0.304957 | 0.321328 | 0.321177 |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-mod2.json) | 0.322380 | 0.321688 | 0.329482 | 0.370549 |
+| ROCm short | 1.718491 | 1.753666 | 3.308963 | 3.287594 |
+| [ROCm sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-mod2.json) | 1.899742 | 1.914571 | 1.976686 | 1.958081 |
+
+The CUDA candidate won seven of eight sustained pairs. The pooled
+median fell 0.21%. The first candidate process of the reversed order
+had a 0.382541 ms p95. All other candidate processes had p95 below
+0.330 ms. The pooled p95 rose 12.5%. All post-process SM readings
+were 2,340 MHz. They do not establish clocks during those calls.
+
+On ROCm, both sustained orders slowed down. The pooled median rose
+0.78% and the candidate won three of eight pairs. Maximum absolute
+cost errors stayed at 0.00008392334 on CUDA and 0.000061035156 on
+ROCm. Both devices reproduced the 14 FP32 score and resident planner
+arrays across two models bit for bit.
+
+The candidate's device events measured 5.376 µs on CUDA and 41.800 µs
+on ROCm for both planes together. A single plane measured 3.872 and
+23.404 µs respectively. The separate probes do not time two back-to-back
+launches. The full scores above determine the backend choice.
+Independent FP32 probes put the necessary 1.5× latency thresholds
+at most at 0.116504 ms on CUDA and 1.421019 ms on ROCm.
+
+```sh
+python bench/gpu_pair.py 4090-laptop model.gguf reference64.bin cuda-out \
+    --name mod2 --compiler 'GCC 16.2.1 + NVCC 13.5' \
+    --before d5d8d5d build-cuda-a --after 6c0cd7a build-cuda-b
+python bench/gpu_pair.py z1-extreme model.gguf reference64.bin hip-out \
+    --name mod2 --compiler 'GCC 16.2.1 + HIP 7.17.0, AMD clang 24.0.0git' \
+    --before d5d8d5d build-hip-a --after 6c0cd7a build-hip-b
+```
+
 ## Shared GPU action tile
 
 At `3647a67`, CUDA and HIP pack both history actions into

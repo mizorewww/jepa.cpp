@@ -723,7 +723,7 @@ def check_zen_panels():
     check_sustained("zen4-panels", old, new, diagnostic=True)
 
 
-def check_sustained(label, old, new, *, diagnostic=False):
+def check_sustained(label, old, new, *, diagnostic=False, reverse_repeat=False):
     path = bench / "results" / "sustained" / f"{label}.json"
     sustained = json.loads(path.read_text())
     for key in old.keys() - {"revision", "libjepa_sha256", "target_ms", "series"}:
@@ -731,6 +731,8 @@ def check_sustained(label, old, new, *, diagnostic=False):
             raise AssertionError(f"mismatched sustained measurement {key}")
     # Keep the challenge at 120 calls and audit these longer runs separately.
     expected = ([new] if diagnostic else []) + [(old, new)[i] for i in ORDER]
+    if reverse_repeat:
+        expected.extend((new, old)[i] for i in ORDER)
     audit_sustained_runs(label, sustained, expected)
 
 
@@ -1012,6 +1014,30 @@ def check_gpu_actions(backend, target):
 check_gpu_actions("hip", "z1-extreme")
 check_gpu_actions("cuda", "4090-laptop")
 
+
+
+def check_modulation(backend, target):
+    results = bench / "results"
+    old, new = "d5d8d5d", "6c0cd7a"
+    candidate = check_pairs(target, "mod2", old, new)
+    baseline = json.loads((results / f"{target}-mod2-{old}.json").read_text())
+    probes = json.loads((results / f"{backend}-products-mod2-{new}.json").read_text())
+    for record, grids in ((baseline, None), (candidate, 1)):
+        for row in audit(record):
+            if row.get("gpu_modulation_grids") != grids or row.get("gpu_action_rows") != [514, 544]:
+                raise AssertionError("incorrect modulation dispatch")
+        check_gpu_events(backend, "mod2-" + record["revision"], record, True, True, True)
+    # Scheduling the two planes together preserves every matrix dimension.
+    two_grids = deepcopy(candidate)
+    for row in two_grids["series"]:
+        del row["gpu_modulation_grids"]
+    if limits(probes, two_grids) != limits(probes, candidate):
+        raise AssertionError("paired grid changed the dense bound")
+    check_sustained(target + "-mod2", baseline, candidate, reverse_repeat=True)
+
+
+check_modulation("cuda", "4090-laptop")
+check_modulation("hip", "z1-extreme")
 
 
 def check_clock_windows(label, source):
