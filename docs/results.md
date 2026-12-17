@@ -5,6 +5,49 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA attention channel vectors
+
+On the RTX 4090 Laptop the fused attention kernel keeps each group
+of four input channels together from global memory through the shared
+tile. The SM 89 build uses 48 registers per thread, up from 40.
+Both layouts use 12 KiB of shared memory per block and zero local
+memory according to `cuobjdump --dump-resource-usage`. The first
+six warps now write one vector each per lane in place of four scalar
+stores. The FP32 multiplication and addition order is unchanged.
+
+| Attention rows | [Transposed median / p95 in µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-vectors-7d36438.json) | [Contiguous median / p95 in µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-vectors-b8a150e.json) |
+| --- | ---: | ---: |
+| 192 | 3.424 / 3.456 | 3.360 / 3.360 |
+| 64 | 3.232 / 3.264 | 3.072 / 3.072 |
+
+Each event profile contains 120 samples of 32 launches per shape.
+CUDA Compute Sanitizer reported no memory errors on the scorer and
+no shared memory hazards on the fused attention projection tests.
+
+| Synchronous scores, pooled median / p95 in ms | [7d36438](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-vectors-7d36438.json) | [b8a150e](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-vectors-b8a150e.json) | Faster pairs for b8a150e |
+| --- | ---: | ---: | ---: |
+| Short, 4 × 120 calls per build | 0.303173 / 0.305468 | 0.299807 / 0.316238 | 4/4 |
+| [Sustained, 8 × 1,920 calls per build](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-vectors.json) | 0.324283 / 0.328842 | 0.323201 / 0.324984 | 7/8 |
+
+The paired scorer ran the 30-epoch Toy Square LeWM S64 H3 K8 D64
+workload with TF32 disabled. Every process checked all 64 costs and
+selected candidate 26. Maximum absolute error was 0.00008393. The
+short median fell 1.11% but short p95 increased 3.53%. Sustained
+median and p95 fell 0.33% and 1.17%. All process medians passed
+0.35 ms. The [product controls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-vectors-b8a150e.json)
+exclude 1.5× for all four short processes with contiguous inputs.
+The necessary threshold was at most 0.117241 ms.
+
+```sh
+python bench/gpu_pair.py 4090-laptop model.gguf reference64.bin vectors-run \
+    --name vectors --compiler 'GCC 16.2.1 + NVCC 13.5' \
+    --before 7d36438 build-before --after b8a150e build-after --sustained
+python bench/report.py --require-target vectors-run/4090-laptop-*.json
+python bench/report.py --sustained vectors-run/sustained/*.json
+python bench/compute_gap.py vectors-run/cuda-products-vectors-b8a150e.json \
+    vectors-run/4090-laptop-vectors-b8a150e.json
+```
+
 ## HIP attention output projection
 
 On the Z1 Extreme, [the new HIP tile](performance.md#gpu-workspace-lifetimes)

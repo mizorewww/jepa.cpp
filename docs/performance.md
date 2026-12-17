@@ -282,7 +282,10 @@ contraction kernels remain available as benchmark controls.
 CUDA packs both QKV matrices once in 384 KiB per context. This replaces
 the 576 KiB QKV intermediate and saves 16 launches per eight-step score.
 Each block computes one attention head for four candidates.
-The first six warps transpose the input in shared memory. Since `c196d26`,
+Since `b8a150e` the first six warps copy the input as contiguous groups
+of four FP32 channels into shared memory. Every projection warp reads
+four candidate vectors per group and preserves channel order. See the
+[layout comparison](results.md#cuda-attention-channel-vectors). Since `c196d26`,
 512 threads in block one and 448 in block two project the frames
 in parallel, each lane accumulating four
 FP32 values in channel order. A warp then mixes each requested output row.

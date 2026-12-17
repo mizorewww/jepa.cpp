@@ -1256,6 +1256,29 @@ def check_hip_output():
 check_hip_output()
 
 
+def check_cuda_vectors():
+    results = bench / "results"
+    baseline = json.loads((results / "4090-laptop-vectors-7d36438.json").read_text())
+    candidate = check_pairs("4090-laptop", "vectors", "7d36438", "b8a150e")
+    reference = schedule(baseline["series"][0])
+    if reference["cuda_qkv_queries"] != 3 or reference["gpu_workspace_bytes"] != 7263632:
+        raise AssertionError("incorrect CUDA vector comparison")
+    probes = set()
+    for score in (baseline, candidate):
+        if any(schedule(run) != reference for run in audit(score)):
+            raise AssertionError("changed dispatch during CUDA vector comparison")
+        label = "vectors-" + score["revision"]
+        check_gpu_events("cuda", label, score, True, True, True)
+        events = json.loads((results / f"cuda-kernels-{label}.json").read_text())
+        probes.add(events["executable_sha256"])
+    if len(probes) != 2:
+        raise AssertionError("same attention executable for both layouts")
+    check_paired_gpu_duration("4090-laptop-vectors", baseline, candidate)
+
+
+check_cuda_vectors()
+
+
 def check_worker_cycles(revision, *, runtime=False):
     results = bench / "results"
     data = json.loads((results / f"zen4-cpu-team-{revision}.json").read_text())
