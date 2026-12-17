@@ -78,8 +78,9 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
 
 // Grid [count/32,splits] with 128 CUDA or 64 HIP threads. Input [count,64], packed weights,
 // bias [2048] and output [splits,count,64] are contiguous and disjoint. The
-// three matrices and output require 16-byte alignment. No inter-block
-// synchronization. A subsequent residual kernel sums the FP32 slices.
+// three matrices and output require 16-byte alignment. Bias needs only
+// float alignment. Blocks do not synchronize with each other. A later
+// residual kernel sums the FP32 slices.
 __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restrict__ input,
                                                           const float *__restrict__ up,
                                                           const float *__restrict__ bias,
@@ -136,6 +137,14 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             product(up + (col0 + k) * width, b[slot], a[slot], acc);
 #endif
         }
+        const float *channel = bias + col0 + c;
+#ifdef __HIPCC__
+        // Load the four adjacent biases together before the first erff.
+        // Scalar accesses keep the float-aligned bias contract.
+        const float offsets[4] = {channel[0], channel[1], channel[2], channel[3]};
+#else
+        const float *offsets = channel;
+#endif
         // Interleave channels so adjacent lanes store adjacent four-row
         // vectors in different banks. Read them in the original FP32 order.
 #pragma unroll
@@ -145,7 +154,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
                 float z[4];
 #pragma unroll
                 for (int i = 0; i < 4; ++i) {
-                    const float v = acc[y + i][l] + bias[col0 + c + l];
+                    const float v = acc[y + i][l] + offsets[l];
                     z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
                 }
                 *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r + y]) =

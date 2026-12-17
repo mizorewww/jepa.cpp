@@ -271,10 +271,9 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     const auto bias = fill(W, 3.5, state);
     const auto down = fill(D * W, .2, state);
     const int count = splits * rows * D;
-    device_buffer du(W * D), db(W), dd(D * W), packed(2 * W * D), dx(rows * D),
+    device_buffer du(W * D), db(W + 1), dd(D * W), packed(2 * W * D), dx(rows * D),
         dy(count + 2 * kGuard);
     du.upload(up);
-    db.upload(bias);
     dd.upload(down);
     gpu::panel_pack<<<W * D / 256, 256>>>(du.ptr, dd.ptr, packed.ptr);
     check(GPU(GetLastError)(), "panel_pack");
@@ -283,9 +282,13 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     for (int pass = 0; pass < 2; ++pass) {
         const auto x = fill(rows * D, pass ? .5 : .25, state);
         dx.upload(x);
+        // Pass zero offsets the bias by one float. Keep the timed pass aligned.
+        float *channel = db.ptr + (pass == 0);
+        check(GPU(Memcpy)(channel, bias.data(), W * sizeof(float), GPU(MemcpyHostToDevice)),
+              "MLP bias");
         profile.run(pass, "fused_ffn", rows, [&](GPU(Stream_t) stream) {
             gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
-                dx.ptr, packed.ptr, db.ptr, packed.ptr + D * W, dy.ptr + kGuard, rows);
+                dx.ptr, packed.ptr, channel, packed.ptr + D * W, dy.ptr + kGuard, rows);
         });
         dy.download(output);
         for (std::size_t j = 0; j < kGuard; ++j)
