@@ -62,7 +62,7 @@ bool check_mlp(uint64_t &seed, double &worst) {
     std::vector<float> p(up.size()), q(down.size());
     jepa::avx512::pack(up.data(), p.data(), hidden, width);
     jepa::avx512::pack(down.data(), q.data(), width, hidden);
-    for (size_t rows : {8, 24, 64, 192}) {
+    for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192}) {
         std::vector<float> scratch(rows * jepa::avx512::mlp_tile + 2, kMark);
         std::vector<float> output(rows * width + 2, kMark);
         for (double scale : {.25, 1.5}) {
