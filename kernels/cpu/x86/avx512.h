@@ -55,22 +55,23 @@ inline void activate4(__m512 *values) {
     }
 }
 
-// The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint
+// The dispatcher guarantees complete Rows x 32 tiles. Each worker owns disjoint
 // output tiles and retains its partial sums across contiguous K panels.
-template <bool activate, size_t K>
+template <bool activate, size_t K, int Rows = 8>
 inline void project_impl(const float *x, const float *panels, const float *bias, float *y, size_t m,
                          size_t n, size_t inner, int tid, int threads) {
+    static_assert(!activate || Rows == 8);
     const size_t k = K ? K : inner;
-    const size_t tiles = m / 8, total = tiles * (n / 32), end = total * (tid + 1) / threads;
+    const size_t tiles = m / Rows, total = tiles * (n / 32), end = total * (tid + 1) / threads;
     for (size_t tile = total * tid / threads; tile < end;) {
         const size_t col = (tile / tiles) * 32, first = tile % tiles;
         const size_t blocks = std::min({tiles - first, end - tile, size_t(6)});
         for (size_t start = 0; start < k; start += 128) {
             const size_t stop = std::min(k, start + 128);
             for (size_t b = first; b < first + blocks; ++b) {
-                auto *dst = y + b * 8 * n + col;
-                __m512 lo[8], hi[8];
-                for (int r = 0; r < 8; ++r) {
+                auto *dst = y + b * Rows * n + col;
+                __m512 lo[Rows], hi[Rows];
+                for (int r = 0; r < Rows; ++r) {
                     lo[r] = start  ? _mm512_loadu_ps(dst + r * n)
                             : bias ? _mm512_loadu_ps(bias + col)
                                    : _mm512_setzero_ps();
@@ -81,9 +82,9 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
                 for (size_t i = start; i < stop; ++i) {
                     const float *w = panels + col * k + i * 32;
                     const auto w0 = _mm512_loadu_ps(w), w1 = _mm512_loadu_ps(w + 16);
-#pragma GCC unroll 8
-                    for (int r = 0; r < 8; ++r) {
-                        const auto a = _mm512_set1_ps(x[(b * 8 + r) * k + i]);
+#pragma GCC unroll 11
+                    for (int r = 0; r < Rows; ++r) {
+                        const auto a = _mm512_set1_ps(x[(b * Rows + r) * k + i]);
                         lo[r] = _mm512_fmadd_ps(a, w0, lo[r]);
                         hi[r] = _mm512_fmadd_ps(a, w1, hi[r]);
                     }
@@ -96,7 +97,7 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
                         activate4(hi + 4);
                     }
                 }
-                for (int r = 0; r < 8; ++r) {
+                for (int r = 0; r < Rows; ++r) {
                     _mm512_storeu_ps(dst + r * n, lo[r]);
                     _mm512_storeu_ps(dst + r * n + 16, hi[r]);
                 }
@@ -104,6 +105,26 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
         }
         tile += blocks;
     }
+}
+
+// Single-worker prefix and action products. FP32 X[m,k], packed 32-column
+// weights, optional bias[n] and disjoint Y[m,n] need only float alignment.
+// Reject other shapes before touching any buffers. The 17-row window uses
+// one 8-row tile followed by a 9-row tile, each with the full K reduction.
+inline bool project_compact(const float *x, const float *w, const float *bias, float *y, size_t m,
+                            size_t n, size_t k) {
+    if (m == 66 && n == 64 && k == 2)
+        project_impl<false, 2, 11>(x, w, bias, y, m, n, k, 0, 1);
+    else if (m == 66 && (n == 64 || n == 384) && k == 64)
+        project_impl<false, 64, 11>(x, w, bias, y, m, n, k, 0, 1);
+    else if (m == 10 && n == 64 && k == 256)
+        project_impl<false, 256, 10>(x, w, bias, y, m, n, k, 0, 1);
+    else if (m == 17 && n == 64 && k == 256) {
+        project_impl<false, 256>(x, w, bias, y, 8, n, k, 0, 1);
+        project_impl<false, 256, 9>(x + 8 * k, w, bias, y + 8 * n, 9, n, k, 0, 1);
+    } else
+        return false;
+    return true;
 }
 
 // The MLP consumes two packed 32-channel panels together. One broadcast

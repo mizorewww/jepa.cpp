@@ -107,10 +107,15 @@ bool check_condition() {
 struct timing {
     size_t rows;
     std::array<double, 201> us;
+    size_t n = 0, k = 0;
     void report() const {
         auto sorted = us;
         std::sort(sorted.begin(), sorted.end());
-        std::printf("{\"kernel\":\"avx512_mlp\",\"rows\":%zu,\"median_us\":%.9f,"
+        if (n)
+            std::printf("{\"kernel\":\"avx512_projection\",\"n\":%zu,\"k\":%zu,", n, k);
+        else
+            std::printf("{\"kernel\":\"avx512_mlp\",");
+        std::printf("\"rows\":%zu,\"median_us\":%.9f,"
                     "\"p95_us\":%.9f,\"samples_us\":[",
                     rows, sorted[sorted.size() / 2], sorted[(95 * sorted.size() + 99) / 100 - 1]);
         for (size_t i = 0; i < us.size(); ++i)
@@ -118,6 +123,67 @@ struct timing {
         std::puts("]}");
     }
 };
+
+bool check_compact(std::vector<timing> *profile, double &worst) {
+    using namespace jepa::avx512;
+    for (const shape &s : {shape{9, 64, 256, 1}, shape{17, 64, 64, 1}, shape{66, 384, 2, 1}})
+        if (project_compact(nullptr, nullptr, nullptr, nullptr, s.m, s.n, s.k))
+            return false;
+    uint64_t seed = 38;
+    const shape cases[] = {
+        {66, 64, 2, 1}, {66, 64, 64, 1}, {66, 384, 64, 1}, {10, 64, 256, 1}, {17, 64, 256, 1}};
+    for (const auto &s : cases) {
+        const auto w = fill(s.n * s.k, .15, seed), bias = fill(s.n, .5, seed);
+        std::vector<float> panel(w.size());
+        pack(w.data(), panel.data(), s.n, s.k);
+        const size_t padded = (s.m + 7) / 8 * 8;
+        for (const float *b : {static_cast<const float *>(nullptr), bias.data()}) {
+            auto x = fill(s.m * s.k, .15, seed);
+            x.resize(padded * s.k, kNan);
+            std::vector<float> ref(padded * s.n), out(s.m * s.n + 2, kMark);
+            for (size_t rows : {padded, s.m}) {
+                float *dst = rows == padded ? ref.data() : out.data() + 1;
+                auto run = [&] {
+                    if (rows == padded)
+                        project(x.data(), panel.data(), b, dst, padded, s.n, s.k, 0, 1);
+                    else if (!project_compact(x.data(), panel.data(), b, dst, s.m, s.n, s.k))
+                        return false;
+                    __asm__ __volatile__("" : : "r"(dst) : "memory");
+                    return true;
+                };
+                if (!run())
+                    return false;
+                if (profile && b) {
+                    for (int i = 0; i < 20; ++i)
+                        run();
+                    profile->push_back({rows, {}, s.n, s.k});
+                    using clock = std::chrono::steady_clock;
+                    for (double &us : profile->back().us) {
+                        const auto t = clock::now();
+                        run();
+                        us = std::chrono::duration<double, std::micro>(clock::now() - t).count();
+                        if (!(us > 0) || !std::isfinite(us))
+                            return false;
+                    }
+                }
+            }
+            if (out.front() != kMark || out.back() != kMark ||
+                !std::equal(out.begin() + 1, out.end() - 1, ref.begin()))
+                return false;
+            for (size_t r = 0; r < s.m; ++r)
+                for (size_t c = 0; c < s.n; ++c) {
+                    double expected = b ? b[c] : 0.;
+                    for (size_t i = 0; i < s.k; ++i)
+                        expected += double(x[r * s.k + i]) * w[c * s.k + i];
+                    const float got = out[1 + r * s.n + c];
+                    if (!std::isfinite(got))
+                        return false;
+                    worst = std::max(worst, std::abs(got - expected));
+                }
+        }
+    }
+    return worst <= 5e-5;
+}
 
 bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
     constexpr size_t width = 64, hidden = 2048;
@@ -235,6 +301,8 @@ int check_projection(bool profile) {
     }
     std::vector<timing> results;
     if (!check_mlp(state, worst, profile ? &results : nullptr))
+        return 1;
+    if (!check_compact(profile ? &results : nullptr, worst))
         return 1;
     for (const auto &result : results)
         result.report();
