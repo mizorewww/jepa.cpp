@@ -71,10 +71,13 @@ def audit(record):
             queries = run["metal_qkv_queries"]
             if (
                 record["target"] != "m3-max-metal"
-                or mode != "specialized"
+                or mode not in {"specialized", "persistent"}
                 or type(queries) is not int
                 or queries != 4
-                or run.get("metal_indirect_commands") not in (0, 118)
+                or (
+                    mode == "specialized"
+                    and run.get("metal_indirect_commands") not in (0, 118)
+                )
             ):
                 raise ValueError("unexpected compact Metal QKV schedule")
         if "metal_indirect_commands" in run:

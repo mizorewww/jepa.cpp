@@ -78,7 +78,7 @@ def limits(product_record, score_record):
     runs = audit(score_record)
     if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
-    # Historical Metal scores and persistent rollouts project all six Q rows.
+    # Older specialized and persistent Metal scores project all six Q rows.
     queries = {r.get("metal_qkv_queries", 6) for r in runs}
     if len(queries) != 1:
         raise ValueError("mixed projection schedules require separate bounds")
