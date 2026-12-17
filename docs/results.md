@@ -379,3 +379,30 @@ series. The per-seed planning medians including host sampling ranged from
 that the random stream matters for the preceding comparison.
 [Replay samples](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-replay-472157b.json)
 use the same task seeds and score model.
+
+### Encoder regression on M3 Max
+
+At `1ea3df7` the Release build with both Apple specializations enabled passed
+elementwise comparisons on four trained checkpoints. These calls use the
+portable ggml encoder. The specialized LeWM predictor does not accelerate
+them. Each test used one seeded Gaussian input (41), eight CPU workers and
+`rtol=atol=1e-4`. Entries show relative L2 error and maximum absolute error.
+
+| Encoder | Input | CPU | Metal |
+| --- | --- | --- | --- |
+| I-JEPA ViT-H/14 | 224² | 1.43445e-5 / 6.29425e-5 | 1.41662e-6 / 6.19888e-6 |
+| LeJEPA | 32² | 3.79372e-7 / 7.74860e-7 | 4.31701e-7 / 1.43051e-6 |
+| V-JEPA ViT-L/16 | 16 × 224² | 1.35799e-6 / 8.58307e-6 | 8.16088e-6 / 2.75373e-5 |
+| V-JEPA 2 ViT-L/16 | 64 × 256² | 3.15175e-6 / 3.55244e-5 | 2.69670e-7 / 3.21865e-6 |
+
+Use `tests/ijepa.py SNAPSHOT MODEL CPU MTL0` with the Transformers snapshot for
+I-JEPA. For the remaining rows use `bench/encoder.py BUNDLE MODEL MTL0 CPU`
+with the corresponding CleanJepa bundles. Set `JEPA_LIB` to the shared library.
+GGUF SHA-256 digests in table order follow.
+
+```text
+bb1ff9984850954f0569f6ca3951d9a2e60b96a851bf29e10765b3d7bdabf645
+f689f6820ac5ebf7997b2ca717ce2bb8ef8b64caec584708e4361fe9886983b1
+95ce67a148253351ff00584da3704f46b78fddd99c93c080072a610e8db42e98
+652e61cac42edfd04532edf9a1a53aaeb93fa9b0ac3401b1ca191fa3c394fe3a
+```
