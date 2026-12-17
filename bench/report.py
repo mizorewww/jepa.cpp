@@ -11,7 +11,13 @@ from pathlib import Path
 PROFILE = json.loads((Path(__file__).parent / "profiles/lewm-latency.json").read_text())
 
 
-def audit(record):
+SUSTAINED_CALLS = 1920
+
+
+def audit(record, *, sustained=False):
+    iterations = SUSTAINED_CALLS if sustained else PROFILE["iterations"]
+    if record.get("calls_per_process", PROFILE["iterations"]) != iterations:
+        raise ValueError("wrong timing campaign length")
     target = PROFILE["targets"][record["target"]]
     if (
         record["profile"] != PROFILE["name"]
@@ -26,7 +32,7 @@ def audit(record):
         raise ValueError("empty report")
     for run in series:
         samples = run["samples_ms"]
-        if len(samples) != PROFILE["iterations"] or not all(
+        if len(samples) != iterations or not all(
             math.isfinite(x) and x > 0 for x in samples
         ):
             raise ValueError("invalid warm samples")
@@ -262,6 +268,36 @@ def audit(record):
     return series
 
 
+def schedule(run):
+    prefixes = ("apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
+    return {key: value for key, value in run.items() if key.startswith(prefixes)}
+
+GPU_ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
+SUSTAINED_ORDER = GPU_ORDER + tuple(1 - i for i in GPU_ORDER)
+
+
+def sustained_pair(record):
+    """Check the alternating campaign and keep each build's samples separate."""
+    if record["target"] not in ("4090-laptop", "z1-extreme"):
+        raise ValueError("expected CUDA or HIP diagnostics")
+    target = PROFILE["targets"][record["target"]]
+    runs = audit(dict(record, target_ms=target["median_ms"]), sustained=True)
+    if len(runs) != len(SUSTAINED_ORDER):
+        raise ValueError("incomplete sustained comparison")
+    for key in ("revision", "libjepa_sha256"):
+        if runs[0][key] == runs[1][key]:
+            raise ValueError(f"identical sustained {key}")
+    if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
+        raise ValueError("duplicate sustained samples")
+    for index, (run, i) in enumerate(zip(runs, SUSTAINED_ORDER)):
+        if (run["order"] != index or run["mode"] != "specialized"
+                or run["revision"] != runs[i]["revision"]
+                or run["libjepa_sha256"] != runs[i]["libjepa_sha256"]
+                or schedule(run) != schedule(runs[i]) or run["max_abs"] > 1e-4):
+            raise ValueError("mismatched sustained process")
+    return runs
+
+
 def instrumented(run):
     return "metal_timing_ms" in run or "team_user_cycles" in run
 
@@ -298,10 +334,6 @@ def check_challenge(records, initial=None):
                 raise ValueError("expected one uninstrumented specialized initial process")
             runs = before + runs
             # Compare dispatch fields without comparing timings or process order.
-            def schedule(run):
-                prefixes = ("apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
-                return {key: value for key, value in run.items() if key.startswith(prefixes)}
-
             if any(schedule(r) != schedule(runs[0]) for r in runs[1:]):
                 raise ValueError("initial and warm kernel schedules differ")
         for run in runs:
@@ -335,7 +367,10 @@ def main():
         "--initial", type=Path, nargs=len(PROFILE["targets"]), metavar="FILE",
         help="With --challenge, audit matching initial processes separately from the warm gate",
     )
+    parser.add_argument("--sustained", action="store_true", help="Summarize paired GPU diagnostics")
     args = parser.parse_args()
+    if args.sustained and (args.challenge or args.require_target or args.initial):
+        parser.error("sustained diagnostics are separate from latency gates")
     if args.initial and not args.challenge:
         parser.error("--initial requires --challenge")
     groups = defaultdict(list)
@@ -343,6 +378,10 @@ def main():
     for path in args.files:
         try:
             report = json.loads(path.read_text())
+            if args.sustained:
+                for run in sustained_pair(report):
+                    groups[report["target"], run["revision"], "sustained"].append(run)
+                continue
             records.append(report)
             for run in audit(report):
                 mode = run["mode"] + (" (timed)" if instrumented(run) else "")

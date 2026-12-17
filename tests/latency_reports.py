@@ -24,7 +24,7 @@ from gpu_pair import (
     projection_shapes,
 )
 from latency import metal_timings, team_counts
-from report import PROFILE, audit, check_challenge, metal_medians
+from report import PROFILE, audit, check_challenge, metal_medians, sustained_pair
 
 
 def check_rejection(record, **changes):
@@ -783,6 +783,14 @@ def check_sustained(label, old, new, *, diagnostic=False, reverse_repeat=False):
     if reverse_repeat:
         expected.extend((new, old)[i] for i in ORDER)
     audit_sustained_runs(label, sustained, expected)
+    if reverse_repeat and old["target"] in ("4090-laptop", "z1-extreme"):
+        check_rejection(sustained, target_ms=old["target_ms"])
+        try:
+            sustained_pair(old)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted challenge as a sustained comparison")
 
 
 def audit_sustained_runs(label, sustained, expected):

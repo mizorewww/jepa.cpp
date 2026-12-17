@@ -12,9 +12,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .report import PROFILE, audit
+    from .report import PROFILE, SUSTAINED_CALLS, audit
 else:
-    from report import PROFILE, audit
+    from report import PROFILE, SUSTAINED_CALLS, audit
 
 
 def digest(path):
@@ -77,7 +77,14 @@ def main():
     parser.add_argument(
         "--team-cycles", action="store_true", help="Record per-worker Linux CPU cycles outside the challenge"
     )
+    parser.add_argument(
+        "--sustained", action="store_true", help="Collect a separate 1920-call GPU diagnostic"
+    )
     args = parser.parse_args()
+    if args.sustained:
+        if args.target not in ("4090-laptop", "z1-extreme") or args.mode != "specialized" or args.require_target:
+            parser.error("sustained diagnostics require specialized CUDA or HIP without --require-target")
+        profile = PROFILE | {"iterations": SUSTAINED_CALLS}
     if args.team_cycles and (
         sys.platform != "linux" or args.target != "zen4-cpu"
         or args.mode != "specialized" or args.require_target
@@ -314,7 +321,9 @@ def main():
         record["team_user_cycles"] = team_counts(result.stdout, profile["iterations"], target["threads"])
     elif "team_sample=" in result.stdout or "median_user_cycles=" in result.stdout:
         raise SystemExit("unexpected CPU cycle diagnostics")
-    audit(record)
+    if args.sustained:
+        record["calls_per_process"] = SUSTAINED_CALLS
+    audit(record, sustained=args.sustained)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:
         raise SystemExit(1)

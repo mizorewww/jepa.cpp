@@ -13,10 +13,9 @@ from pathlib import Path
 
 from compute_gap import limits
 from latency import digest
-from report import audit
+from report import GPU_ORDER as ORDER, SUSTAINED_CALLS, SUSTAINED_ORDER, audit, schedule, sustained_pair
 
 BACKENDS = {"4090-laptop": "cuda", "z1-extreme": "hip"}
-ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
 
 
 def check_projection_error(error):
@@ -133,11 +132,7 @@ def collect(args):
             raise ValueError("unexpected product mode")
         products.append(row)
 
-    for index, i in enumerate(ORDER, 1):
-        if index % 2:
-            product()
-            product("--packed")
-            product("--tiled")
+    def score(index, i, *, sustained=False):
         result = run(
             builds[i],
             sys.executable,
@@ -150,6 +145,7 @@ def collect(args):
             revisions[i],
             "--mode",
             "specialized",
+            *(["--sustained"] if sustained else []),
         )
         row = json.loads(result.stdout)
         if (
@@ -162,7 +158,14 @@ def collect(args):
             clock, temp = nvidia("clocks.sm,temperature.gpu")
             row.update(post_sm_mhz=int(clock), post_temp_c=float(temp))
         print(index, revisions[i], row["median_ms"], row["p95_ms"], flush=True)
-        scores[i].append(row)
+        return row
+
+    for index, i in enumerate(ORDER, 1):
+        if index % 2:
+            product()
+            product("--packed")
+            product("--tiled")
+        scores[i].append(score(index, i))
 
     product("--wide")
     product("--wide")
@@ -173,21 +176,21 @@ def collect(args):
         series=products,
     )
     archives = {f"{backend}-products-{args.name}-{revisions[1]}": probes}
+    fields = (
+        "profile",
+        "target",
+        "platform",
+        "revision",
+        "build",
+        "executable_sha256",
+        "libjepa_sha256",
+        "model_sha256",
+        "reference_sha256",
+        "target_ms",
+    )
     config = scores[0][0]["build"]
     for i, rev in enumerate(revisions):
         label = f"{args.name}-{rev}"
-        fields = (
-            "profile",
-            "target",
-            "platform",
-            "revision",
-            "build",
-            "executable_sha256",
-            "libjepa_sha256",
-            "model_sha256",
-            "reference_sha256",
-            "target_ms",
-        )
         metadata = {k: scores[i][0][k] for k in fields}
         if metadata["build"] != config or metadata["revision"] != rev:
             raise ValueError("build options or revision mismatch")
@@ -208,6 +211,30 @@ def collect(args):
             executable_sha256=ids[i]["test-gpu-projection"],
             **projection_profile(events, backend, scores[i][0]),
         )
+    if args.sustained:
+        # Keep the 120-call archive and its one-based order unchanged.
+        # The sustained archive is zero-based and repeats with A/B swapped.
+        baseline = archives[f"{args.target}-{args.name}-{revisions[0]}"]
+        common_fields = set(fields) - {"revision", "libjepa_sha256", "target_ms"}
+        header = common | {key: baseline[key] for key in common_fields}
+        series = []
+        for index, i in enumerate(SUSTAINED_ORDER):
+            row = score(index, i, sustained=True)
+            if schedule(row) != schedule(scores[i][0]):
+                raise ValueError("sustained dispatch changed")
+            for key in common_fields:
+                if row.pop(key) != header[key]:
+                    raise ValueError(f"sustained configuration changed: {key}")
+            if row["revision"] != revisions[i]:
+                raise ValueError("sustained revision changed")
+            row.pop("calls_per_process")
+            row.pop("target_ms")
+            series.append(row)
+        comparison = dict(
+            header, calls_per_process=SUSTAINED_CALLS, series=series
+        )
+        sustained_pair(comparison)
+        archives[f"sustained/{args.target}-{args.name}"] = comparison
     if identities(builds) != ids:
         raise ValueError("build artifacts changed while measuring")
     return archives
@@ -229,6 +256,9 @@ def main():
     )
     for flag in ("--before", "--after"):
         parser.add_argument(flag, nargs=2, required=True, metavar=("REVISION", "BUILD"))
+    parser.add_argument(
+        "--sustained", action="store_true", help="Also measure 16 processes of 1920 calls in both orders"
+    )
     args = parser.parse_args()
     if not re.fullmatch("[a-z0-9-]+", args.name):
         parser.error(
@@ -241,6 +271,8 @@ def main():
         parser.error("output directory already exists")
     reports = collect(args)
     args.output.mkdir()
+    if args.sustained:
+        (args.output / "sustained").mkdir()
     for name, record in reports.items():
         (args.output / f"{name}.json").write_text(
             json.dumps(record, indent=2, allow_nan=False) + "\n"

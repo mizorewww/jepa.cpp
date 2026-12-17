@@ -821,6 +821,16 @@ For HIP, select `z1-extreme` and supply the matching builds and compiler
 versions. On CUDA the runner expects one GPU visible to `nvidia-smi`
 for clock attribution. The output directory must be new.
 
+Add `--sustained` to the paired command to collect a separate diagnostic
+after the normal 120-call processes. It runs 1,920 synchronized calls in
+each of 16 processes. The second group of eight swaps the two builds
+in the first group's order. Inspect these archives with
+`python bench/report.py --sustained frames-out/sustained/*.json`.
+This reader requires the full dispatch and latency records from the
+paired runner. Earlier standalone diagnostics have fewer fields and use
+their original checks in `tests/latency_reports.py`. Neither diagnostic
+format counts towards the challenge.
+
 The runner requires an identical benchmark executable and different
 runtime libraries. It checks which library each process loads. It runs
 A B, B A, B A, A B, with one round of the default, packed and tiled
