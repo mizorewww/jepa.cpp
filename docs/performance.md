@@ -369,8 +369,15 @@ With dispatch tracing enabled by the harness, the context retains up to
 `metal_timing_ms` holds input preparation and encoding, commit through
 completion, and the Metal command buffer GPU interval, in milliseconds.
 The last interval overlaps the second. The first five entries precede
-the 120 measured samples. The harness rejects missing or reordered
-entries and checks nested durations. [Timed runs](results.md#metal-command-timings)
+the 120 measured samples. Starting at `90771d8`, two more columns
+measure the time from just before commit to GPU start, and from GPU
+end to the return from the completion wait. They use Metal host
+timestamps and `CLOCK_UPTIME_RAW`. The harness rejects missing or
+reordered entries, negative intervals and inconsistent duration sums.
+The split assumes aligned clocks. A constant clock offset may move
+time between the two intervals without changing their sum. Treat these
+as estimates on the tested host. Older archives report dashes for
+these columns. [Timed runs](results.md#metal-command-timings)
 are excluded from the five-device challenge. Leave `JEPA_METAL_TIMING`
 off for normal benchmarking.
 

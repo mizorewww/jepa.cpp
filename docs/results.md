@@ -110,6 +110,34 @@ supersedes the earlier 0.650358 ms limit for the same dense work.
 
 ## Metal command timings
 
+### After the fixed reductions
+
+The [paired traces at 90771d8](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-timing-90771d8.json)
+include both sides of GPU execution. We ran four pairs in A B, B A,
+B A, A B order on M3 Max, with 120 warm scores per process. Each
+column below reports the median of the four process medians in ms.
+
+| Schedule | Wall | Encode | Before GPU | GPU | After GPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Recorded | 0.898271 | 0.015229 | 0.117313 | 0.632292 | 0.118896 |
+| Persistent | 1.576323 | 0.009375 | 0.112136 | 1.320479 | 0.122135 |
+
+For the recorded schedule, 20 of the 480 warm calls took longer than
+1.50 ms. Grouping individual samples by wall time shows where these
+calls differed most. Each entry below is a median in ms.
+
+| Recorded calls | Count | Wall | Before GPU | GPU | After GPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| At most 1.50 ms | 460 | 0.893229 | 0.117105 | 0.631250 | 0.118271 |
+| Over 1.50 ms | 20 | 1.797354 | 0.800813 | 0.643792 | 0.123416 |
+
+Most of the difference appeared between commit and GPU start. These
+[timings](performance.md#metal-command-timing) cannot distinguish driver
+work from scheduling or contention. The target applies to the warm
+median of an uninstrumented run. This split only describes the tail.
+
+### Before the fixed reductions
+
 On M3 Max, the GPU interval accounts for most of the difference between
 the recorded and persistent schedules. We ran four pairs in A B, B A,
 B A, A B order on the same instrumented library. A replayed 118 commands
