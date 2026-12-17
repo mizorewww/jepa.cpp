@@ -95,6 +95,46 @@ for path in sorted((bench / "results").glob("*-4904593.json")):
 if paired != set(PROFILE["targets"]):
     raise AssertionError("missing paired v1 comparison")
 
+
+def check_cuda_schedules():
+    # Keep both the clock-sensitive runs and the per-process preconditioning.
+    # Every process must use the same harness, inputs and build settings.
+    a, b, c = "08890c9", "ea668b3", "84ecada"
+    order = [a, b, c, c, b, a, c, b, a, a, b, c]
+    configs, libraries = [], {}
+    for label, interval in (("pair", 6), ("warm", 1)):
+        observed = []
+        for revision in (a, b, c):
+            path = bench / "results" / f"4090-laptop-{label}-{revision}.json"
+            record = json.loads(path.read_text())
+            if (
+                record["revision"] != revision
+                or record["target"] != "4090-laptop"
+                or record["product_interval_processes"] != interval
+                or libraries.setdefault(revision, record["libjepa_sha256"])
+                != record["libjepa_sha256"]
+            ):
+                raise AssertionError(f"mismatched CUDA run {path.name}")
+            configs.append(
+                [record[k] for k in ("platform", "compiler", "driver", "build", "executable_sha256")]
+            )
+            for run in audit(record):
+                if run["mode"] != "specialized" or run["post_sm_mhz"] <= 0:
+                    raise AssertionError(f"invalid CUDA process {path.name}")
+                observed.append((run["order"], revision))
+        if sorted(observed) != list(enumerate(order, 1)):
+            raise AssertionError("incomplete or reordered CUDA comparison")
+        path = bench / "results" / f"cuda-products-{label}-{c}.json"
+        products = json.loads(path.read_text())
+        expected = ["cuda", "cuda-packed", "cuda-tiled"] * (len(order) // interval)
+        if [r["target"] for r in products["series"]] != expected:
+            raise AssertionError("incorrect product preconditioning schedule")
+    if len(set(libraries.values())) != 3 or any(v != configs[0] for v in configs):
+        raise AssertionError("CUDA comparison requires three builds and a common harness")
+
+
+check_cuda_schedules()
+
 challenge = [
     json.loads((bench / "results" / f"{target}-08890c9.json").read_text())
     for target in PROFILE["targets"]
