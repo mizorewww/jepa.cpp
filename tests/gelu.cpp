@@ -8,6 +8,30 @@
 #include <cstdio>
 #include <limits>
 #include <vector>
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+// Compare a whole channel with independent four-lane evaluations. Exercise
+// nonzero bias, values around the cutoff and a float-aligned row with guards.
+template <int Rows> static bool check_broadcast() {
+    float row[Rows + 2], expected[Rows];
+    for (int step = -1024; step <= 1024; ++step) {
+        const float bias = (step % 11) * .125f;
+        row[0] = row[Rows + 1] = -123456.f;
+        for (int i = 0; i < Rows; ++i)
+            row[i + 1] = expected[i] = (step + float(i) / Rows) / 128.f;
+        for (int i = 0; i < Rows; i += 4)
+            jepa::neon::gelu_bias<4, true>(expected + i, &bias);
+        jepa::neon::gelu_bias<Rows, true>(row + 1, &bias);
+        if (row[0] != -123456.f || row[Rows + 1] != -123456.f)
+            return false;
+        for (int i = 0; i < Rows; ++i)
+            if (row[i + 1] != expected[i])
+                return false;
+    }
+    return true;
+}
+#endif
+
 int main() {
     std::vector<float> x(2000001), y(x.size());
     for (size_t i = 0; i < x.size(); ++i)
@@ -35,6 +59,9 @@ int main() {
     for (size_t i = 0; i < x.size(); ++i)
         y[i] = float(int(i % 11) - 5) * .125f;
 #if defined(__aarch64__) && defined(__ARM_NEON)
+    if (!check_broadcast<16>() || !check_broadcast<20>() || !check_broadcast<36>() ||
+        !check_broadcast<48>())
+        return 1;
     // Misalign both rows and leave a poisoned element on each side.
     constexpr int width = 2048;
     float row[width + 2], bias[width + 2];
