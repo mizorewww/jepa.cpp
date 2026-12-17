@@ -81,6 +81,41 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Compact Metal queries and fused MLP
+
+On M3 Max, compare `09710a3` with `d9d97f9` on the same trained LeWM
+FP32 profile. Both use 118 recorded commands. The second block drops
+two unused query projections and the fused MLP unrolls four tiles at a
+time. Query pruning alone showed no consistent wall-time gain in
+exploratory runs. The table measures the combined changes.
+
+| Process order | Baseline median (ms) | Candidate median (ms) | Baseline p95 (ms) | Candidate p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| AB BA BA AB | [0.885188](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queries-09710a3.json) | [0.877532](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queries-d9d97f9.json) | 1.179167 | 1.114667 |
+| BA AB AB BA | [0.889427](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queriesreverse-09710a3.json) | [0.852979](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queriesreverse-d9d97f9.json) | 1.174229 | 2.137709 |
+| Both orders | 0.887208 | 0.865802 | 1.179167 | 1.184958 |
+
+Each column reports the median of process statistics over 120 warm
+synchronous scores per process. Six of eight pairs improved and the
+combined median fell 2.41%. The reverse order had worse tail latency.
+The first candidate process took 64.671 ms for its first score. The
+warm comparison excludes first calls on both sides. All runs selected
+candidate 26 with maximum absolute error 0.00008392334 across 64 costs.
+
+Separate [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queriestimed-09710a3.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queriestimed-d9d97f9.json)
+timing builds measured GPU intervals of 0.623635 and 0.599510 ms.
+The candidate still spent about 0.108 ms before GPU execution and
+0.099 ms after it. Only complete API times count toward the goal.
+
+The [paired products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-queries-d9d97f9.json)
+give a necessary 1.5× threshold of 0.673856 ms for the
+[reduced work](performance.md#native-scorer-work-counts).
+Using the faster [earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-sums-fb58013.json)
+on this device at 4,280.739 GFLOP/s tightens it to 0.614030 ms.
+Both exclude a 1.5× result. The [four-worker CPU control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-queries-d9d97f9.json)
+used the same candidate library.
+
 ## Sharing Metal pipelines across models
 
 We loaded the 30-epoch Toy Square model twice in each process. The first
