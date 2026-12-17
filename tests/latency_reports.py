@@ -24,7 +24,7 @@ from gpu_pair import (
     projection_shapes,
 )
 from latency import metal_timings, team_counts
-from report import PROFILE, audit, check_challenge, metal_medians, sustained_pair
+from report import PROFILE, audit, check_challenge, metal_medians, schedule, sustained_pair
 
 
 def check_rejection(record, **changes):
@@ -1186,6 +1186,43 @@ def check_cuda_stages():
 
 
 check_cuda_stages()
+
+
+def check_gpu_scratch(backend, target):
+    results = bench / "results"
+    candidate = check_pairs(target, "scratch", "96e5e51", "fc4920b")
+    baseline = json.loads((results / f"{target}-scratch-96e5e51.json").read_text())
+    cuda = backend == "cuda"
+    # FP32 elements in input/costs, modulation, recurrent state, attention,
+    # packed products, split reductions, planner statistics and noise.
+    shared = (1284 + 64 + 2 * 544 * 384 + 3 * 192 * 64 + 192 * 256
+              + (2 * 64 * 768 if cuda else 0) + 3 * 2 * 64 * 2048
+              + (32 if cuda else 16) * 192 * 64 + 32 + 32 * 64 * 8 * 2)
+    removed = 2 * 544 * 64 + (0 if cuda else 192 * 768)
+    for score, elements in ((baseline, shared + removed), (candidate, shared)):
+        if any(run["gpu_workspace_bytes"] != 4 * elements for run in audit(score)):
+            raise AssertionError("unexpected GPU workspace footprint")
+        check_gpu_events(backend, "scratch-" + score["revision"], score, True, True, True)
+    label = target + "-scratch"
+    check_sustained(label, baseline, candidate, reverse_repeat=True)
+    comparison = json.loads((results / "sustained" / f"{label}.json").read_text())
+    for row in sustained_pair(comparison):
+        origin = baseline if row["revision"] == baseline["revision"] else candidate
+        if schedule(row) != schedule(origin["series"][0]):
+            raise AssertionError("sustained GPU dispatch changed")
+    for change in ({"order": 2}, {"samples_ms": comparison["series"][3]["samples_ms"]},
+                   {"gpu_workspace_bytes": 4 * shared}):
+        invalid = deepcopy(comparison)
+        invalid["series"][0].update(change)
+        try:
+            sustained_pair(invalid)
+        except ValueError:
+            continue
+        raise AssertionError("accepted inconsistent sustained archive")
+
+
+check_gpu_scratch("cuda", "4090-laptop")
+check_gpu_scratch("hip", "z1-extreme")
 
 
 def check_worker_cycles():

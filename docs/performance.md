@@ -240,6 +240,18 @@ independent stream, graph, activation workspace and pinned input/output buffers.
 One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
 
+#### GPU workspace lifetimes
+
+The [workspace comparison](results.md#cuda-and-hip-workspace-reuse)
+counts bytes requested for the scorer's device workspace. The two
+544 × 64 action arrays occupy the attention output and split projection
+buffers until modulation consumes them. The first attention block
+can then overwrite both. On HIP, conditioning reads the previous
+projection before QKV writes 192 × 768 floats into the same buffer.
+Attention consumes them before the next output projection. CUDA keeps
+its packed QKV weights across calls. Stream order enforces these
+dependencies within a context. Independent contexts retain private buffers.
+
 The input kernel broadcasts history and computes the two-channel action
 projection, bias and SiLU. Each subsequent step replaces the oldest frame
 while preparing the next attention input. The first MLP residual also

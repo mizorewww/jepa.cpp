@@ -5,6 +5,38 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA and HIP workspace reuse
+
+The specialized scorer [reuses temporary arrays](performance.md#gpu-workspace-lifetimes)
+within each context. CUDA workspace fell from 7,542,160 to 7,263,632 bytes
+(272 KiB saved). HIP fell from 6,952,336 to 6,083,984 bytes (848 KiB saved).
+These figures exclude weights, pinned host buffers and driver allocations.
+
+The table uses synchronous LeWM 30-epoch Toy Square FP32 S64 H3 K8 D64
+scores with TF32 disabled on CUDA. Each cell gives pooled median / p95
+in ms. Short runs have 4 × 120 samples per build and sustained runs have
+8 × 1,920. All processes chose candidate 26. Maximum absolute error
+against the 64 reference costs stayed at 0.00008393 on CUDA and
+0.00006104 on HIP.
+
+| Device and sample set | Original (96e5e51) | Reused (fc4920b) |
+| --- | ---: | ---: |
+| RTX 4090 Laptop, short | [0.300114 / 0.313168](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-scratch-96e5e51.json) | [0.303896 / 0.316474](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-scratch-fc4920b.json) |
+| [RTX 4090 Laptop, sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-scratch.json) | 0.321874 / 0.324589 | 0.322095 / 0.324830 |
+| Z1 Extreme, short | [1.677203 / 3.278844](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-scratch-96e5e51.json) | [1.645469 / 3.260890](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-scratch-fc4920b.json) |
+| [Z1 Extreme, sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-scratch.json) | 1.878182 / 1.905505 | 1.834872 / 1.865457 |
+
+CUDA median latency increased by 1.26% short and 0.07% sustained.
+HIP median latency fell by 1.89% short and 2.31% sustained. The HIP
+short p95 still exceeded 3 ms. The absolute median budgets passed
+in every process. The [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-scratch-fc4920b.json)
+and [HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-scratch-fc4920b.json) product controls
+exclude 1.5× in all short processes of the updated build. Necessary
+latencies were at most 0.117050 and 1.439195 ms respectively.
+
+To reproduce, use the [paired runner](performance.md) with
+`--name scratch --before 96e5e51 build-before --after fc4920b build-after --sustained`.
+
 ## CUDA MLP double buffering
 
 We compared [53779c7](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-stages-53779c7.json) with
