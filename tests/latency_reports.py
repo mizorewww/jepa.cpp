@@ -1833,7 +1833,7 @@ for record in (dynamic, fixed):
         raise AssertionError("unexpected Metal instrumentation")
 
 
-with_initial = ("93c8da1", "7bb4c7c", "a6d8b52", "af4dd10")
+with_initial = ("74e0afe", "93c8da1", "7bb4c7c", "a6d8b52", "af4dd10")
 for revision in ("08890c9", "f9e32bd", "beadd36", *with_initial):
     challenge = []
     initial_records = []
@@ -1855,7 +1855,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", *with_initial):
                 "4090-laptop": {"cuda_qkv_queries": 3},
                 "z1-extreme": {"hip_qkv_queries": 3},
             }.get(target, {})
-            if revision in ("a6d8b52", "7bb4c7c", "93c8da1"):
+            if revision in ("a6d8b52", "7bb4c7c", "93c8da1", "74e0afe"):
                 expected = {
                     "m3-max-cpu": {"apple_last_queries": [18, 33] + [16] * 6},
                     "m3-max-metal": {"metal_indirect_commands": 102, "metal_qkv_queries": 3},
@@ -1863,8 +1863,21 @@ for revision in ("08890c9", "f9e32bd", "beadd36", *with_initial):
                     "z1-extreme": {"hip_qkv_queries": 3, "gpu_action_rows": [514, 544]},
                     "zen4-cpu": {"avx512_action_rows": [66, 66], "avx512_condition_rows": 4},
                 }[target]
-                if target == "zen4-cpu" and revision in ("7bb4c7c", "93c8da1"):
+                if target == "zen4-cpu" and revision in ("7bb4c7c", "93c8da1", "74e0afe"):
                     expected["avx512_kv_rows"] = [10, 17]
+            if revision == "74e0afe":
+                source = {
+                    "m3-max-cpu": "scratch-5ab3f21",
+                    "m3-max-metal": "workspace-1fa29f5",
+                    "zen4-cpu": "scratch-5ab3f21",
+                }.get(target, "93c8da1")
+                previous = json.loads(path.with_name(f"{target}-{source}.json").read_text())
+                if any(schedule(r) != schedule(previous["series"][0]) for r in runs):
+                    raise AssertionError("unexpected recheck schedule or private workspace")
+                if target == "zen4-cpu" and data.get("affinity") != "0-7":
+                    raise AssertionError("unexpected Zen 4 CPU placement")
+                if initial["series"][0]["met_latency_target"] != (target != "4090-laptop"):
+                    raise AssertionError("unexpected initial latency verdict")
             if revision == "93c8da1":
                 source = {"4090-laptop": "vectors-b8a150e", "z1-extreme": "output-61bc682"}.get(
                     target, "7bb4c7c"
