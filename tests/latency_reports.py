@@ -138,22 +138,34 @@ def check_cuda_schedules():
 check_cuda_schedules()
 
 
-def check_gpu_events(backend, target):
+def check_pairs(target, experiment, before, after):
     results = bench / "results"
     records = [
-        json.loads((results / f"{target}-mlp-{rev}.json").read_text())
-        for rev in ("84ecada", "f9e32bd")
+        json.loads((results / f"{target}-{experiment}-{rev}.json").read_text())
+        for rev in (before, after)
     ]
-    for field in ("build", "executable_sha256", "compiler", "driver", "platform"):
+    for data, revision in zip(records, (before, after)):
+        if data["target"] != target or data["revision"] != revision:
+            raise AssertionError(f"mislabeled {experiment} comparison")
+        if any(run["mode"] != "specialized" for run in audit(data)):
+            raise AssertionError(f"unexpected {experiment} dispatch")
+    if records[0]["libjepa_sha256"] == records[1]["libjepa_sha256"]:
+        raise AssertionError(f"duplicate {experiment} comparison library")
+    for field in ("build", "executable_sha256", "compiler", "driver", "platform", "affinity"):
         if records[0].get(field) != records[1].get(field):
-            raise AssertionError(f"mismatched MLP comparison {field}")
+            raise AssertionError(f"mismatched {experiment} comparison {field}")
     order = sorted((r["order"], i) for i, d in enumerate(records) for r in audit(d))
     if order != list(enumerate([0, 1, 1, 0, 1, 0, 0, 1], 1)):
-        raise AssertionError("incorrect MLP comparison order")
+        raise AssertionError(f"incorrect {experiment} comparison order")
+    return records[1]
 
+
+def check_gpu_events(backend, target):
+    results = bench / "results"
+    candidate = check_pairs(target, "mlp", "84ecada", "f9e32bd")
     events = json.loads((results / f"{backend}-kernels-mlp-f9e32bd.json").read_text())
     for field in ("revision", "compiler", "driver", "platform"):
-        if events.get(field) != records[1].get(field):
+        if events.get(field) != candidate.get(field):
             raise AssertionError(f"mismatched GPU event configuration {field}")
     names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
     if backend == "cuda":
@@ -177,6 +189,12 @@ def check_gpu_events(backend, target):
 
 check_gpu_events("hip", "z1-extreme")
 check_gpu_events("cuda", "4090-laptop")
+for target in ("m3-max-cpu", "zen4-cpu"):
+    check_pairs(target, "reuse", "f9e32bd", "5975bbb")
+check_pairs("m3-max-metal", "split", "14b9bab", "9ee6603")
+split = json.loads((bench / "results" / "apple-products-split-9ee6603.json").read_text())
+if [run["target"] for run in split["series"]] != ["cpu-4", "metal"] * 4:
+    raise AssertionError("expected one product round per Metal pair")
 
 for revision in ("08890c9", "f9e32bd"):
     challenge = []
