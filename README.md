@@ -125,6 +125,12 @@ letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require
 at most 1.5583 ms to reach the compute goal.
 
+On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
+contiguous expansion tiles reduced the warm median from 0.9614 to
+0.9129 ms. Rotating three history slots removed seven dispatches.
+The new schedule measured 0.9048 ms in a separate comparison, with
+two of four pairs faster. Its slowest first call took 63.473 ms.
+
 In a [paired Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
 recording 125 dispatches per context reduced the median from 1.1600 to
 0.9769 ms. All four warm medians were below 1 ms. The first score

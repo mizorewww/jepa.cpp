@@ -81,6 +81,51 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Metal weight layout and history
+
+We ran two separate A B, B A, B A, A B comparisons on M3 Max.
+Each pair followed an independent CPU and Metal product round.
+Every score process checked all 64 costs and selected candidate 26.
+Each table entry summarizes four processes of 120 warm calls apiece.
+The first call includes pipeline creation. All first calls and all
+warm samples are in the linked reports.
+
+| Change and library | Commands | Warm median (ms) | p95 range (ms) | First call range (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [Original expansion · 107029e](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mlppack-107029e.json) | 125 | 0.961406 | 1.102–3.711 | 5.740–10.137 |
+| [Tiled expansion · d7a2347](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mlppack-d7a2347.json) | 125 | 0.912927 | 1.495–3.991 | 4.221–70.433 |
+| [Shift history · d7a2347](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-ring-d7a2347.json) | 125 | 0.919990 | 1.091–1.461 | 4.018–6.470 |
+| [Rotate history · f0a92e3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-ring-f0a92e3.json) | 118 | 0.904781 | 1.134–1.341 | 6.113–63.473 |
+
+The first change puts each 8 × 8 expansion tile in contiguous storage.
+The median of process medians fell 5.0%, with three of four pairs faster.
+The slowest p95 increased. The second experiment reused the exact same
+intermediate library and [rotated the history slots](performance.md#metal-scorer).
+The median fell 1.7% but only two of four pairs improved. The reduction
+in command count is reproducible. The timings give weaker evidence for
+a latency improvement. Neither comparison establishes a cold-start gain.
+
+The maximum absolute cost error was 0.00008392334. The Metal MLP test
+checked all 16 partial products against FP64 at 64 and 192 rows using
+two inputs each. Maximum absolute error was below 0.00000349. With
+Metal validation enabled, the original and final builds returned identical
+FP32 score and plan bytes for trained and synthetic inputs, both execution
+modes and both CEM and MPPI at 1, 3 and 32 iterations.
+
+The [layout products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-mlppack-d7a2347.json)
+give a necessary median of at most 0.650358 ms for the 1.5× compute goal.
+The [history products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-ring-f0a92e3.json)
+give 0.687851 ms in the second experiment. Neither series reaches the goal.
+Separate CPU controls used each new build after the respective Metal comparison.
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/m3-max-metal-mlppack-*.json \
+    bench/results/m3-max-metal-ring-*.json
+python bench/compute_gap.py bench/results/apple-products-ring-f0a92e3.json \
+    bench/results/m3-max-metal-ring-f0a92e3.json
+```
+
 ## Zen 4 panel pairs
 
 At `d44d971` the AVX-512 MLP reuses a broadcast across two packed

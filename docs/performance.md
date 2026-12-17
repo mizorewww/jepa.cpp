@@ -301,8 +301,22 @@ commands. The host still waits for completion and returns all 64 costs.
 During device planning, the same recorded score runs between sampling
 and distribution updates. Recording covers the score only.
 
-Set `JEPA_TRACE_DISPATCH=1` to see `metal indirect_commands=125` for
-FP32. A fully packed MLP schedule records 173 commands. If indirect
+The FP32 MLP stores expansion weights as [256, 64, 8] and contraction
+weights as [2048, 64]. Each SIMD group reads an 8 × 8 expansion tile
+from 64 adjacent floats. The specialized and persistent paths pack
+these weights once per context. A pair with either matrix quantized
+retains its original layout for the separate projection kernels.
+
+History occupies three physical slots. At step t the logical frame f
+maps to slot (t + f) modulo three. On steps 1–7 the newest frame reduces
+the preceding prediction head's 16 partitions and replaces the retired
+slot. The two older frames read different slots. The final head reduces
+directly into the distance computation. This saves seven dispatches in
+the [specialized score](results.md#metal-weight-layout-and-history)
+and seven threadgroup barriers in the persistent loop.
+
+Set `JEPA_TRACE_DISPATCH=1` to see `metal indirect_commands=118` for
+FP32. A fully packed MLP schedule records 166 commands. If indirect
 pipelines or recording buffers are unavailable, the scorer encodes the
 same dispatches directly and reports zero. A failure during execution
 propagates to the caller. See the [replay results](results.md#metal-command-replay)
