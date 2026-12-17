@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import math
 import os
 import platform
 import re
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +17,59 @@ from report import audit
 
 BACKENDS = {"4090-laptop": "cuda", "z1-extreme": "hip"}
 ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
+
+
+def check_projection_error(error):
+    # Match kTol in tests/gpu_projection.cu, independently of the score tolerance.
+    if type(error) not in (int, float) or not 0 <= error <= 2e-5:
+        raise ValueError("invalid GPU projection error")
+
+
+def check_event_samples(row):
+    values = row["samples_us"]
+    if (
+        row["launches"] != 32
+        or len(values) != 120
+        or not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in values)
+        or not math.isclose(statistics.median(values), row["median_us"], abs_tol=1e-8)
+        or sorted(values)[113] != row["p95_us"]
+    ):
+        raise ValueError("invalid GPU event timing")
+
+
+def projection_shapes(backend, *, wide=True, prefix=True, compact=True):
+    names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
+    if backend == "cuda":
+        names.add("fused_attention")
+    expected = {(name, rows) for name in names for rows in (64, 192)}
+    expected.update({("action", 640), ("modulation", 640)})
+    if wide:
+        expected.add(("wide_product", 256))
+    if prefix:
+        expected.update({("fused_ffn", 96), ("fused_ffn", 160)})
+    if compact and backend == "hip":
+        expected.update({("qkv_skip_one", 192), ("qkv_skip_two", 192)})
+    return expected
+
+
+def check_event_series(rows, expected):
+    shapes = {(row["kernel"], row["rows"]) for row in rows}
+    if len(shapes) != len(rows) or shapes != expected:
+        raise ValueError(f"duplicate or unexpected GPU events, shape difference {shapes ^ expected}")
+    for row in rows:
+        check_event_samples(row)
+
+
+def projection_profile(result, backend, score):
+    (error,) = re.findall(r"^max_abs=(\S+)$", result.stderr, re.MULTILINE)
+    error = float(error)
+    check_projection_error(error)
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    expected = projection_shapes(
+        backend, prefix="gpu_mlp_rows" in score, compact=score.get("hip_qkv_queries") == 3
+    )
+    check_event_series(rows, expected)
+    return dict(max_abs=error, series=rows)
 
 
 def identities(builds):
@@ -141,13 +196,11 @@ def collect(args):
             limits(probes, record)
         archives[f"{args.target}-{label}"] = record
         events = run(builds[i], builds[i] / "test-gpu-projection", "--profile")
-        (error,) = re.findall(r"^max_abs=(\S+)$", events.stderr, re.MULTILINE)
         archives[f"{backend}-kernels-{label}"] = dict(
             common,
             revision=rev,
             executable_sha256=ids[i]["test-gpu-projection"],
-            max_abs=float(error),
-            series=[json.loads(s) for s in events.stdout.splitlines()],
+            **projection_profile(events, backend, scores[i][0]),
         )
     if identities(builds) != ids:
         raise ValueError("build artifacts changed while measuring")

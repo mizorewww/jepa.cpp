@@ -8,12 +8,21 @@ import tempfile
 from copy import deepcopy
 from itertools import permutations
 from pathlib import Path
+from subprocess import CompletedProcess
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
 from compare_v1 import compare
 from compute_gap import limits
-from gpu_pair import ORDER, identities
+from gpu_pair import (
+    ORDER,
+    check_event_samples,
+    check_event_series,
+    check_projection_error,
+    identities,
+    projection_profile,
+    projection_shapes,
+)
 from latency import metal_timings
 from report import PROFILE, audit, check_challenge, metal_medians
 
@@ -348,20 +357,37 @@ def check_pairs(target, experiment, before, after, mode="specialized"):
     return records[1]
 
 
-def check_event_samples(row):
-    values = row["samples_us"]
-    if (
-        row["launches"] != 32
-        or len(values) != 120
-        or not all(math.isfinite(x) and x > 0 for x in values)
-        or not math.isclose(statistics.median(values), row["median_us"], abs_tol=1e-8)
-        or sorted(values)[113] != row["p95_us"]
-    ):
-        raise AssertionError("invalid GPU event timing")
+def check_projection_capture():
+    archive = json.loads((bench / "results/hip-kernels-frame64-28f138e.json").read_text())
+    rows = archive["series"]
+    score = json.loads((bench / "results/z1-extreme-frame64-28f138e.json").read_text())
+
+    def capture(error, series):
+        output = "\n".join(map(json.dumps, series))
+        result = CompletedProcess([], 0, output, f"max_abs={error}\n")
+        return projection_profile(result, "hip", score["series"][0])
+
+    if capture(2e-5, rows) != dict(max_abs=2e-5, series=rows):
+        raise AssertionError("projection capture changed the measurements")
+    for error, series in [
+        ("nan", rows), ("inf", rows), (-1, rows), (2.001e-5, rows),
+        (0, []), (0, rows[1:]), (0, rows[:-1]), (0, rows + rows[:1]),
+        (0, [rows[0] | {"median_us": 0}, *rows[1:]]),
+        (0, [rows[0] | {"samples_us": [True] * 120, "median_us": 1, "p95_us": 1}, *rows[1:]]),
+    ]:
+        try:
+            capture(error, series)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid GPU projection measurements")
+
+
+check_projection_capture()
 
 
 def check_hip_projection_order(data, revision):
-    if data["revision"] != revision or not 0 <= data["max_abs"] <= 1e-4:
+    check_projection_error(data["max_abs"])
+    if data["revision"] != revision:
         raise AssertionError("incorrect HIP query profile")
     variants = ("qkv", "qkv_skip_one", "qkv_skip_two")
     schedule = [name for order in permutations(variants) for name in order]
@@ -382,22 +408,14 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
     for field in ("revision", "compiler", "driver", "platform"):
         if events.get(field) != score.get(field):
             raise AssertionError(f"mismatched GPU event configuration {field}")
-    names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
-    if backend == "cuda":
-        names.add("fused_attention")
-    expected = {(name, rows) for name in names for rows in (64, 192)}
-    expected.update({("action", 640), ("modulation", 640)})
-    if wide:
-        expected.add(("wide_product", 256))
-    if prefix:
-        expected.update({("fused_ffn", 96), ("fused_ffn", 160)})
-    if compact and backend == "hip":
-        expected.update({("qkv_skip_one", 192), ("qkv_skip_two", 192)})
-    for row in events["series"]:
-        expected.remove((row["kernel"], row["rows"]))
-        check_event_samples(row)
-    if expected:
-        raise AssertionError(f"missing GPU event timings {expected}")
+    # Early timing archives predate the projection error field.
+    legacy = ("mlp-", "rows-", "history-", "queries-")
+    if not label.startswith(legacy) or "max_abs" in events:
+        check_projection_error(events["max_abs"])
+        if events["device"] != score["device"]:
+            raise AssertionError("unexpected projection device")
+    expected = projection_shapes(backend, wide=wide, prefix=prefix, compact=compact)
+    check_event_series(events["series"], expected)
 
 
 def check_gpu_queries(backend, target, old, new):
@@ -507,8 +525,6 @@ def check_gpu_pair(backend, target, label, before, after):
         rev = score["revision"]
         check_gpu_events(backend, f"{label}-{rev}", score, wide=True)
         events = read(f"{backend}-kernels-{label}-{rev}")
-        if not 0 <= events["max_abs"] <= 2e-5 or events["device"] != score["device"]:
-            raise AssertionError("unexpected projection error or device")
         if backend == "cuda" and any(r["post_sm_mhz"] <= 0 for r in score["series"]):
             raise AssertionError("missing post-run clock")
         if score is baseline or backend == "hip":
