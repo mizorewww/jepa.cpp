@@ -11,4 +11,5 @@ nav = [
     {"Bindings" = "bindings.md"},
     {"Performance" = "performance.md"},
     {"Measurements" = "results.md"},
+    {"Developer guide" = "development/index.md"},
 ]

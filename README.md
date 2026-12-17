@@ -80,6 +80,8 @@ cover encoding, rollout and scoring in Python, Rust and Swift. Python also suppo
 
 ## Contributing
 
+See the [contribution guide](CONTRIBUTING.md) for builds, tests and review expectations.
+
 For a bug report, include the model architecture, backend, build revision and a minimal reproduction.
 For a new model, include a numerical comparison against the same weights in the reference runtime.
 Keep checkpoints and private observations out of issue attachments.

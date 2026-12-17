@@ -10,3 +10,4 @@ __pycache__/
 .DS_Store
 /bindings/rust/target/
 /bindings/swift/.build/
+/AGENTS.local.md
