@@ -108,6 +108,25 @@ bool check_case(size_t groups, size_t length, size_t heads, size_t width, int th
     std::vector<double> ref(out_size);
     ref_short_attention(qkv.data(), ref.data(), groups, length, heads, width);
 
+    // Poison the unused queries. The compact output still needs every K/V.
+    for (size_t g = 0; g < groups; ++g)
+        for (size_t t = 0; t + 1 < length; ++t)
+            std::fill_n(qkv.data() + (g * length + t) * token_stride, inner, sentinel);
+    std::vector<float> last(groups * inner + 2 * pad, sentinel);
+    for (int tid = threads - 1; tid >= 0; --tid)
+        jepa::short_attention<true>(qkv.data(), last.data() + pad, groups, length, heads, width,
+                                    tid, threads);
+    for (size_t i = 0; i < pad; ++i)
+        if (!std::isnan(last[i]) || !std::isnan(last[pad + groups * inner + i]))
+            return false;
+    for (size_t g = 0; g < groups; ++g)
+        for (size_t i = 0; i < inner; ++i) {
+            const size_t j = ((g + 1) * length - 1) * inner + i;
+            const float value = last[pad + g * inner + i];
+            if (!std::isfinite(value) || std::abs(value - ref[j]) > tol * (1.0 + std::abs(ref[j])))
+                return false;
+        }
+
     for (size_t i = 0; i < out_size; ++i) {
         if (!std::isfinite(out[i])) {
             std::printf("non-finite output at %zu (g=%zu l=%zu h=%zu w=%zu th=%d)\n", i, groups,
