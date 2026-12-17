@@ -110,6 +110,11 @@ The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
 made it possible to rule out the goal on ROCm too.
 
+On the [RTX 4090 Laptop](https://mizorewww.github.io/jepa.cpp/results/#parallel-cuda-frame-projections),
+projecting three attention frames in parallel reduced the warm median
+from 0.3240 to 0.3143 ms. All four paired medians improved. The slowest
+p95 was 0.338 ms with the new kernel.
+
 In a [later comparison on Z1 Extreme](https://mizorewww.github.io/jepa.cpp/results/#eight-row-hip-mlp),
 letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require

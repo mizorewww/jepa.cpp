@@ -214,8 +214,11 @@ contraction kernels remain available as benchmark controls.
 
 CUDA packs both QKV matrices once in 384 KiB per context. This replaces
 the 576 KiB QKV intermediate and saves 16 launches per eight-step score.
-Each 192-thread block computes one attention head for four candidates.
-Six warps share the three input frames and QKV products within the block.
+Each 576-thread block computes one attention head for four candidates.
+The first six warps transpose the input in shared memory. Three groups
+of six warps project the frames in parallel, each lane accumulating four
+FP32 values in channel order. A warp then mixes each requested output row.
+The shared input and QKV tiles occupy 12 KiB per block in total.
 The second predictor block reduces only the newest query. Both layers
 still project all three frames. The dense work count is unchanged.
 
@@ -405,6 +408,38 @@ latency verdict. It recomputes the median and nearest-rank p95 from each series.
 The optional gate fails if any included series misses its target, including
 controls. These are consistency checks on recorded evidence. Device execution
 and numerical reference comparisons occur in the benchmark itself.
+
+## Pair two Linux GPU builds
+
+Use Python 3.11 or newer. Build both revisions with the same compiler,
+GPU architecture, Release options, shared libraries, tests and benchmark
+tools. Keep the two build directories separate. Provide the exact revision
+and compiler versions for your builds. For example, to repeat the
+[CUDA frame experiment](results.md#parallel-cuda-frame-projections), run
+the following from a checkout containing the paired runner.
+
+```sh
+python bench/gpu_pair.py 4090-laptop model.gguf reference64.bin frames-out \
+    --name frames --compiler 'GCC 16.2.1 + NVCC 13.5' \
+    --before 6c1f09e build-before --after 0c03bd3 build-after
+python bench/report.py --require-target frames-out/4090-laptop-*.json
+python bench/compute_gap.py frames-out/cuda-products-frames-0c03bd3.json \
+    frames-out/4090-laptop-frames-0c03bd3.json
+```
+
+For HIP, select `z1-extreme` and supply the matching builds and compiler
+versions. On CUDA the runner expects one GPU visible to `nvidia-smi`
+for clock attribution. The output directory must be new.
+
+The runner requires an identical benchmark executable and different
+runtime libraries. It checks which library each process loads. It runs
+A B, B A, B A, A B, with one round of the default, packed and tiled
+products before each pair. The two wide probes run after all eight scores.
+The product executable comes from B. Each build then runs its own kernel
+profile against FP64 references. Five JSON files retain both score series,
+both profiles and the product samples. The runner preserves missed medians
+so the report can show failures. Digests detect repeated or changing
+artifacts. They cannot establish which source revision produced a binary.
 
 ## Resident trajectories
 

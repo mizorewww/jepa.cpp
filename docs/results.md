@@ -81,6 +81,41 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Parallel CUDA frame projections
+
+At `0c03bd3` the CUDA scorer projects all three frames of an attention head
+in parallel. The block grew from 192 to 576 threads while keeping its
+12 KiB shared tile and FP32 accumulation order. Both layers compute all
+QKV products. The second layer mixes only the newest query as before.
+
+On the RTX 4090 Laptop, the median of four warm process medians fell
+**3.0%**, from 0.323978 to 0.314258 ms. All four pairs improved.
+Each process scored 120 batches of 64 candidates, verified all costs and
+chose candidate 26. The maximum absolute error was 0.00008392334.
+All eight post-run SM clock samples read 2340 MHz.
+
+| Revision and raw scores | Four medians (ms) | p95 range (ms) | First score range (ms) |
+| --- | --- | --- | --- |
+| [A · 6c1f09e](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-frames-6c1f09e.json) | 0.323853 / 0.323882 / 0.324073 / 0.324284 | 0.324–0.340 | 2.863–2.968 |
+| [B · 0c03bd3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-frames-0c03bd3.json) | 0.314145 / 0.314215 / 0.314301 / 0.314521 | 0.315–0.338 | 2.721–2.945 |
+
+The [A kernel profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-frames-6c1f09e.json)
+and [B kernel profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-frames-0c03bd3.json)
+show a drop from 4.384 to 3.678 µs for 192 output rows and 4.096 to
+3.424 µs for 64. These are isolated device events. The table measures
+synchronous host calls including transfers. The fastest
+[FP32 product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-frames-0c03bd3.json)
+reached 20,782.88 GFLOP/s. The necessary median for the 1.5× compute
+goal is at most 0.128896 ms. All four B medians exceed 3.65× the
+estimated upper limit on the compute floor.
+
+We also checked the [paired runner](performance.md#pair-two-linux-gpu-builds)
+on the same HIP binaries as the [eight-row MLP comparison](#eight-row-hip-mlp).
+The medians were [1.9258 ms for A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-verify-ecd0e95.json)
+and [1.7919 ms for B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-verify-6c1f09e.json).
+B's p95 ranged from 3.312 to 3.354 ms. Both medians shifted between
+experiments with identical binaries. Compare A and B within each run.
+
 ## Eight-row HIP MLP
 
 The [fused MLP](performance.md#experimental-gpu-scorer) computes the same
