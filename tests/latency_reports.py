@@ -755,6 +755,36 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
+def check_gpu_duration():
+    results = bench / "results"
+    for target, backend in (("4090-laptop", "cuda"), ("z1-extreme", "hip")):
+        name = f"{target}-duration-3647a67.json"
+        original = json.loads((results / f"{target}-actions-3647a67.json").read_text())
+        short = json.loads((results / name).read_text())
+        long = json.loads((results / "sustained" / name).read_text())
+        for key in original.keys() - {"series"}:
+            if short[key] != original[key]:
+                raise AssertionError(f"different GPU duration binary or configuration {key}")
+            if key not in {"target_ms", "revision", "libjepa_sha256"} and long[key] != short[key]:
+                raise AssertionError(f"mismatched GPU duration series {key}")
+        runs = audit(short)
+        if [run["order"] for run in runs] != [1, 2, 3, 4] or any(
+            run.get("gpu_action_rows") != [514, 544]
+            or run.get(f"{backend}_qkv_queries") != 3
+            or run.get("gpu_mlp_rows") != [[66, 96], [129, 160]]
+            for run in runs
+        ):
+            raise AssertionError("incorrect GPU duration schedule")
+        audit_sustained_runs(name, long, [short] * 4)
+        for run in [*runs, *long["series"]]:
+            fields = ("post_sm_mhz", "post_memory_mhz") if backend == "cuda" else ("post_sclk_mhz",)
+            if any(type(run[key]) is not int or run[key] <= 0 for key in fields):
+                raise AssertionError("invalid post-process GPU clock")
+
+
+check_gpu_duration()
+
+
 def check_linux_sequence():
     results = bench / "results"
     for target in ("4090-laptop", "z1-extreme", "zen4-cpu"):

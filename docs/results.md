@@ -263,6 +263,31 @@ an accidental dependency on those rows. These isolated measurements
 omit normalization, residual updates, command submission and readback.
 Do not sum them to predict end-to-end latency.
 
+## GPU duration check
+
+This repeat used the exact `3647a67` libraries, benchmark executables,
+model and reference from the [shared action experiment](#shared-gpu-action-tile).
+Each GPU ran four cycles, each with a 120-call process followed by a
+1,920-call process. CUDA ran first with TF32 disabled. Each call scored
+all 64 candidates synchronously. The table lists process medians in
+execution order. Aggregate columns pool the warm calls per row.
+
+| Device and calls per process | 1 (ms) | 2 (ms) | 3 (ms) | 4 (ms) | Pooled median (ms) | Pooled p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [CUDA 120](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-duration-3647a67.json) | 0.379823 | 0.305489 | 0.305669 | 0.305695 | 0.305765 | 0.380113 |
+| [CUDA 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-duration-3647a67.json) | 0.321247 | 0.321097 | 0.321126 | 0.321037 | 0.321166 | 0.379391 |
+| [ROCm 120](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-duration-3647a67.json) | 1.613580 | 1.621234 | 1.626974 | 1.631683 | 1.624909 | 3.253088 |
+| [ROCm 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-duration-3647a67.json) | 1.616409 | 1.769475 | 1.810459 | 1.819786 | 1.792848 | 1.842893 |
+
+The first CUDA short process missed 0.35 ms. Its post-process SM clock
+was 1,815 MHz, compared with 2,340 MHz after each subsequent process.
+Every ROCm median met 2.70 ms. Sustained medians rose over the four
+cycles. The AMD clock file reported 800 MHz after each process. These
+snapshots cannot establish the in-flight clocks or explain latency changes.
+Median first calls in the short runs were 2.747 ms on CUDA and 15.376 ms
+on ROCm. All runs selected candidate 26. Maximum absolute errors were
+0.00008392334 and 0.000061035156 respectively.
+
 ## Shared GPU action tile
 
 At `3647a67`, CUDA and HIP pack both history actions into
