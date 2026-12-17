@@ -1,5 +1,8 @@
 #pragma once
 #include "../common/score.h"
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+#include "arm/normalize.h"
+#endif
 #include "short_attention.h"
 #include <algorithm>
 #include <cmath>
@@ -9,6 +12,11 @@
 
 namespace jepa::kernels::cpu {
 inline constexpr int D = 64, H = 3, K = 8, T = 10, W = 2048;
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+static_assert(D == 64);
+using arm::condition;
+using arm::normalize;
+#else
 inline void normalize(const float *x, float *out, float eps) {
     float sum[8]{};
     // Expose the eight independent accumulators to the vectorizer without
@@ -51,6 +59,8 @@ inline void condition(const float *x, float *out, const float *mod, affine norm)
     for (int j = 0; j < D; ++j)
         out[j] = out[j] * norm.weight[j] + norm.bias[j];
 }
+
+#endif
 
 // The scheduler assigns complete candidate ranges to workers. A worker owns
 // one workspace and runs all eight steps without cross-worker synchronization.
