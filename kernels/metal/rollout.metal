@@ -11,11 +11,12 @@ inline void rollout_product(device const float *x, device const float *w, device
                             uint frames, uint first, uint simd, uint groups, bool last = false) {
     constexpr uint width = 8 * C, columns = N / width;
     static_assert(N % width == 0 && K % 8 == 0, "incomplete rollout tile");
-    // Only the second QKV projection drops queries. Skip four tiles at
-    // the start of frames 0 and 1 while preserving the [3,B,768] stride.
-    const uint count = frames * columns - (last ? 8 : 0);
+    // Q occupies four 64-column tiles per frame. Skip the first frame's
+    // queries in both blocks and the second frame's in the final block.
+    static_assert(N != 768 || width == 64, "invalid QKV tile");
+    const uint count = frames * columns - (N == 768 ? (last ? 8 : 4) : 0);
     for (uint index = simd; index < count; index += groups) {
-        const uint tile = last ? index + (index < 8 ? 4 : 8) : index;
+        const uint tile = index + (N == 768 ? (last && index >= 8 ? 8 : 4) : 0);
         const uint row = first + tile / columns * B, col = tile % columns * width;
         simdgroup_float8x8 acc[C];
         for (uint j = 0; j < C; ++j)
@@ -72,10 +73,16 @@ kernel void persistent_rollout(device const rollout_weights &w, device const flo
             }
             rollout_product<768, 64, 8>(h, b.qkv, qkv, 3, first, simd, groups, l == 1);
             threadgroup_barrier(mem_flags::mem_device);
-            for (uint i = simd; i < frames * 8 * 4; i += groups) {
+            auto values = reinterpret_cast<device float2 *>(mixed);
+            // The first causal row has one key, so its attention output is V.
+            // Copy 128 float2 pairs per candidate without reading the skipped Q.
+            if (!l) {
+                for (uint i = simd * 32 + lane; i < 8 * 128; i += groups * 32)
+                    values[first * 128 + i] = pairs(qkv)[(first + i / 128) * 384 + 256 + i % 128];
+            }
+            for (uint i = simd + (l ? 0 : 32); i < frames * 8 * 4; i += groups) {
                 uint row = first + (i / 4) % 8 + (i / 32) * B;
-                attention_tile(pairs(qkv), reinterpret_cast<device float2 *>(mixed), l,
-                               row * 128 + (i % 4) * 32 + lane);
+                attention_tile(pairs(qkv), values, l, row * 128 + (i % 4) * 32 + lane);
             }
             threadgroup_barrier(mem_flags::mem_device);
             rollout_product<64, 256, 2>(mixed, b.projection, proj, frames, first, simd, groups);
