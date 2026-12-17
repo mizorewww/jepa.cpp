@@ -13,16 +13,24 @@ __global__ void panel_pack(const float *up, const float *down, float *packed) {
 }
 
 namespace mlp {
-constexpr int rows = 32, width = 64, threads = 128, depth = 16;
+constexpr int rows = 32, width = 64, depth = 16;
+#ifdef __HIPCC__
+// Each lane reuses the same four weights across eight candidate rows.
+constexpr int thread_rows = 8;
+#else
+constexpr int thread_rows = 4;
+#endif
+constexpr int threads = rows * width / (thread_rows * 4);
+static_assert(rows * depth % (threads * 4) == 0 && width * depth % (threads * 4) == 0);
 constexpr int stride = width + 4;
 constexpr int panels = 2048 / (splits * width);
 static_assert(panels * splits * width == 2048);
 
-// Load a 16 x 64 panel. Each thread accumulates the same 4 x 4 output
+// Load a depth x 64 panel. Each thread accumulates the same thread_rows x 4 output
 // patch at every step. The caller synchronizes before reusing scratch.
 template <bool interleaved = false>
 __device__ __forceinline__ void product(const float *weights, float (&b)[depth][stride],
-                                        const float (*a)[rows + 4], float (&acc)[4][4]) {
+                                        const float (*a)[rows + 4], float (&acc)[thread_rows][4]) {
     const int tid = threadIdx.x;
 #pragma unroll
     for (int p = 0; p < depth * width / (threads * 4); ++p) {
@@ -31,7 +39,7 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
             *reinterpret_cast<const float4 *>(weights + offset);
     }
     __syncthreads();
-    const int r = tid / 16 * 4, c = tid % 16 * 4;
+    const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
 #ifdef __HIPCC__
     // Fully unrolling this product spills hundreds of registers on gfx1103.
 #pragma unroll 4
@@ -40,14 +48,14 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
 #endif
     for (int j = 0; j < depth; ++j)
 #pragma unroll
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < thread_rows; ++i)
 #pragma unroll
             for (int l = 0; l < 4; ++l)
                 acc[i][l] += a[interleaved ? j / 4 + j % 4 * (width / 4) : j][r + i] * b[j][c + l];
 }
 } // namespace mlp
 
-// Grid [count/32,splits] with 128 threads. Input [count,64], packed weights,
+// Grid [count/32,splits] with 128 CUDA or 64 HIP threads. Input [count,64], packed weights,
 // bias [2048] and output [splits,count,64] are contiguous and disjoint. The
 // three matrices and output require 16-byte alignment. No inter-block
 // synchronization. A subsequent residual kernel sums the FP32 slices.
@@ -62,8 +70,8 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
     __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
     const int row0 = blockIdx.x * rows;
-    const int r = tid / 16 * 4, c = tid % 16 * 4;
-    float sums[4][4] = {};
+    const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
+    float sums[thread_rows][4] = {};
     // HIP accumulates two adjacent panels before the global store.
     // Wait for every prior reader of b before starting another panel.
 #pragma unroll 1
@@ -71,32 +79,38 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
         if (panel)
             __syncthreads();
         const int col0 = (blockIdx.y * panels + panel) * width;
-        float acc[4][4] = {};
+        float acc[thread_rows][4] = {};
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
-            const int row = tid / 4, offset = tid % 4 * 4;
-            const float4 x =
-                *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
             if (k)
                 __syncthreads();
-            a[offset][row] = x.x;
-            a[offset + 1][row] = x.y;
-            a[offset + 2][row] = x.z;
-            a[offset + 3][row] = x.w;
+#pragma unroll
+            for (int p = 0; p < rows * depth / 4; p += threads) {
+                const int row = (tid + p) / (depth / 4), offset = tid % (depth / 4) * 4;
+                const float4 x =
+                    *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
+                a[offset][row] = x.x;
+                a[offset + 1][row] = x.y;
+                a[offset + 2][row] = x.z;
+                a[offset + 3][row] = x.w;
+            }
             product(up + (col0 + k) * width, b, a, acc);
         }
         // Interleave channels so adjacent lanes store adjacent four-row
         // vectors in different banks. Read them in the original FP32 order.
 #pragma unroll
         for (int l = 0; l < 4; ++l) {
-            float z[4];
 #pragma unroll
-            for (int i = 0; i < 4; ++i) {
-                const float v = acc[i][l] + bias[col0 + c + l];
-                z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
+            for (int y = 0; y < thread_rows; y += 4) {
+                float z[4];
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    const float v = acc[y + i][l] + bias[col0 + c + l];
+                    z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
+                }
+                *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r + y]) =
+                    make_float4(z[0], z[1], z[2], z[3]);
             }
-            *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r]) =
-                make_float4(z[0], z[1], z[2], z[3]);
         }
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
@@ -105,7 +119,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
         }
     }
 #pragma unroll
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < thread_rows; ++i)
         *reinterpret_cast<float4 *>(out + ((blockIdx.y * count + row0 + r + i) * width + c)) =
             make_float4(sums[i][0], sums[i][1], sums[i][2], sums[i][3]);
 }
