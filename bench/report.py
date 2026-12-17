@@ -40,6 +40,25 @@ def audit(record):
         if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
             raise ValueError("invalid score summary")
         mode = run["mode"]
+        timed = (
+            record.get("build", {}).get("JEPA_METAL_TIMING", "").upper() in {"ON", "YES", "TRUE", "1"}
+            and record["target"] == "m3-max-metal"
+            and mode in {"specialized", "persistent"}
+        )
+        if timed != ("metal_timing_ms" in run):
+            raise ValueError("Metal timing trace disagrees with build or executor")
+        if timed:
+            rows = run["metal_timing_ms"]
+            if len(rows) != len(samples) + 5:
+                raise ValueError("wrong Metal timing count")
+            for i, (encode, wait, gpu) in enumerate(rows):
+                if not all(math.isfinite(x) and x > 0 for x in (encode, wait, gpu)):
+                    raise ValueError("invalid Metal duration")
+                if gpu > wait + 1e-5:
+                    raise ValueError("GPU time exceeds commit and wait")
+                wall = run["first_ms"] if i == 0 else samples[i - 5] if i >= 5 else None
+                if wall is not None and encode + wait > wall + 1e-5:
+                    raise ValueError("Metal intervals exceed synchronous score")
         if "metal_indirect_commands" in run:
             count = run["metal_indirect_commands"]
             if (
@@ -82,6 +101,8 @@ def check_challenge(records):
             if not re.fullmatch("[0-9a-f]{64}", record.get(field, "")):
                 raise ValueError(f"missing or invalid {field}")
         runs = audit(record)
+        if any("metal_timing_ms" in r for r in runs):
+            raise ValueError("instrumented runs cannot count toward the challenge")
         if len(runs) != 4 or any(r["mode"] != "specialized" for r in runs):
             raise ValueError("expected four specialized processes per target")
         if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):

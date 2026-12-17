@@ -22,6 +22,22 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def metal_timings(stderr, iterations):
+    # jepa-bench scores the original input, a permutation and three warmups.
+    count = iterations + 5
+    totals = re.findall(r"^jepa: metal_timing_calls=(.*)$", stderr, re.MULTILINE)
+    lines = re.findall(r"^jepa: metal_timing_ms=(.*)$", stderr, re.MULTILINE)
+    if totals != [str(count)] or len(lines) != count:
+        raise ValueError("incomplete Metal timing trace")
+    values = []
+    for i, line in enumerate(lines):
+        index, encode, wait, gpu = line.split()
+        if index != str(i):
+            raise ValueError("out-of-order Metal timing trace")
+        values.append([float(encode), float(wait), float(gpu)])
+    return values
+
+
 def main():
     profile = PROFILE
     parser = argparse.ArgumentParser(description=__doc__)
@@ -142,6 +158,8 @@ def main():
         if len(recorded) != 1:
             raise SystemExit("expected one Metal score context")
         record["metal_indirect_commands"] = int(recorded[0])
+    if "jepa: metal_timing_" in result.stderr:
+        record["metal_timing_ms"] = metal_timings(result.stderr, profile["iterations"])
     audit(record)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:

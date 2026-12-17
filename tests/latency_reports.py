@@ -13,6 +13,7 @@ sys.path.insert(0, str(bench))
 from compare_v1 import compare
 from compute_gap import limits
 from gpu_pair import ORDER, identities
+from latency import metal_timings
 from report import PROFILE, audit, check_challenge
 
 
@@ -24,6 +25,32 @@ def check_rejection(record, **changes):
     except ValueError:
         return
     raise AssertionError(f"accepted invalid {list(changes)}")
+
+
+def check_metal_timings():
+    archive = json.loads((bench / "results/m3-max-metal-channels-61fb40e.json").read_text())
+    run = archive.pop("series")[0]
+    record = archive | run
+    count = PROFILE["iterations"] + 5
+    lines = [f"jepa: metal_timing_calls={count}"]
+    lines += [f"jepa: metal_timing_ms={i} .01 .5 .4" for i in range(count)]
+    rows = metal_timings("\n".join(lines), PROFILE["iterations"])
+    check_rejection(record, metal_timing_ms=rows)
+    record["build"]["JEPA_METAL_TIMING"] = "ON"
+    check_rejection(record)
+    audit(record | {"metal_timing_ms": rows})
+    check_rejection(record, metal_timing_ms=rows[:-1])
+    for invalid in ([0, .5, .4], [.01, .5, float("nan")], [.01, .5, .6], [1, 10, .4]):
+        check_rejection(record, metal_timing_ms=rows[:-1] + [invalid])
+    for bad in (lines[:-1], lines + lines, lines[:-1] + [lines[-2]]):
+        try:
+            metal_timings("\n".join(bad), PROFILE["iterations"])
+        except ValueError:
+            continue
+        raise AssertionError("accepted corrupt Metal trace")
+
+
+check_metal_timings()
 
 
 seen = set()
