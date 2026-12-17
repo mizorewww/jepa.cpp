@@ -758,6 +758,7 @@ def check_apple_followup(label, old, new, previous):
 queue_score = json.loads((bench / "results/m3-max-metal-queue-9239b8a.json").read_text())
 normalized = check_apple_followup("norm64", "93193f5", "5a88aa6", queue_score)
 interleaved = check_apple_followup("chains", "ebae283", "6f5429d", normalized)
+check_apple_followup("cutoff", "58dc182", "3391ed5", interleaved)
 
 
 def check_repeated_products():
