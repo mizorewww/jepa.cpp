@@ -391,6 +391,31 @@ for label in ("split-9ee6603", "icb-4d6c224"):
     if [run["target"] for run in products["series"]] != ["cpu-4", "metal"] * 4:
         raise AssertionError("expected one product round per Metal pair")
 
+def check_metal_transition(label, before, after, count):
+    results = bench / "results"
+    candidate = check_pairs("m3-max-metal", label, before, after)
+    baseline = json.loads((results / f"m3-max-metal-{label}-{before}.json").read_text())
+    control = json.loads((results / f"m3-max-cpu-{label}-{after}.json").read_text())
+    products = json.loads((results / f"apple-products-{label}-{after}.json").read_text())
+    if [r["target"] for r in products["series"]] != ["cpu-4", "metal"] * 4:
+        raise AssertionError(f"incorrect Apple product order for {label}")
+    if len(audit(control)) != 4 or control["target"] != "m3-max-cpu":
+        raise AssertionError("incomplete CPU control")
+    for key in ("build", "revision", "compiler", "executable_sha256", "libjepa_sha256"):
+        if control[key] != candidate[key]:
+            raise AssertionError(f"unmatched CPU control {key}")
+    for record, commands in ((baseline, 125), (candidate, count)):
+        if any(run.get("metal_indirect_commands") != commands for run in audit(record)):
+            raise AssertionError(f"incorrect Metal dispatch count for {label}")
+    return baseline, candidate
+
+
+_, packed = check_metal_transition("mlppack", "107029e", "d7a2347", 125)
+shifted, rotated = check_metal_transition("ring", "d7a2347", "f0a92e3", 118)
+if packed["libjepa_sha256"] != shifted["libjepa_sha256"]:
+    raise AssertionError("Metal experiments must share the intermediate library")
+
+
 for revision in ("08890c9", "f9e32bd", "beadd36"):
     challenge = []
     for target in PROFILE["targets"]:
