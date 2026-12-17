@@ -10,7 +10,7 @@ namespace jepa::neon {
 template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, const float *bias) {
     static_assert(Width > 0 && Width % 4 == 0);
     const auto zero = vdupq_n_f32(0.f);
-    const auto six = vreinterpretq_u32_f32(vdupq_n_f32(6.f));
+    const auto six = vdupq_n_f32(6.f);
     // Advance independent Horner chains together to hide FMA latency.
     // Keep at most five sets of x, magnitude, u and p live alongside the
     // coefficients. The 48-row tile then runs three groups of four chains.
@@ -25,10 +25,10 @@ template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, c
         for (int i = 0; i < group; ++i) {
             const auto b = Broadcast ? vdupq_n_f32(*bias) : vld1q_f32(bias + j + 4 * i);
             x[i] = vaddq_f32(vld1q_f32(row + j + 4 * i), b);
-            // After abs, unsigned FP32 bits sort in magnitude order. Zeroing
-            // the tail bounds the polynomial input and removes its correction.
-            const auto bits = vreinterpretq_u32_f32(vabsq_f32(x[i]));
-            magnitude[i] = vreinterpretq_f32_u32(vandq_u32(bits, vcltq_u32(bits, six)));
+            // Compare absolute values directly so the mask and magnitude
+            // can execute independently. Zero the tail before squaring.
+            const auto keep = vcaltq_f32(x[i], six);
+            magnitude[i] = vbslq_f32(keep, vabsq_f32(x[i]), zero);
             u[i] = vsubq_f32(magnitude[i], vdupq_n_f32(3.f));
             p[i] = vdupq_n_f32(gelu_coeff[8]);
         }
