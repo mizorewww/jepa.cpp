@@ -5,6 +5,45 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## GPU action fusion
+
+At `8479b72`, [one grid](performance.md#gpu-workspace-lifetimes) replaces
+three launches for action encoding. Against `e2b2d75`, sustained median
+latency fell 1.25% on CUDA and 0.17% on HIP. CUDA short-run p95 increased
+2.41%. The small HIP gain may vary with device clocks and system load.
+
+The workload is the 30-epoch LeWM Toy Square model, S64 H3 K8 D64,
+strict FP32 with TF32 disabled. Cells show pooled synchronous full-score
+median / p95 in ms. Each build contributed 480 short calls and 15,360
+sustained calls per backend. Wins compare paired process medians.
+
+| Device and phase | Split | Fused | Wins |
+| --- | ---: | ---: | ---: |
+| CUDA short | [0.296657 / 0.299944](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-actfusion-e2b2d75.json) | [0.296667 / 0.307186](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-actfusion-8479b72.json) | 2/4 |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-actfusion.json) | 0.321203 / 0.321604 | 0.317175 / 0.321513 | 8/8 |
+| HIP short | [1.527067 / 3.137570](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-actfusion-e2b2d75.json) | [1.486696 / 3.066457](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-actfusion-8479b72.json) | 4/4 |
+| [HIP sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-actfusion.json) | 1.624905 / 1.644797 | 1.622200 / 1.644717 | 7/8 |
+
+Both sustained medians beat the absolute goals of 0.35 and 2.70 ms.
+The independent product probes set necessary ceilings for the 1.5×
+compute target of 0.117095 ms on CUDA and 1.415105 ms on HIP. Both
+devices miss that stricter target.
+
+Isolated action encoding used 120 device events per series, each
+averaging 32 graph repetitions. In forward and reverse order, the
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-actfusion-8479b72.json)
+split medians were 6.176 and 6.142 µs versus 4.512 µs for both fused runs.
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-actfusion-8479b72.json)
+split medians varied from 22.461 to 13.040 µs, with fused medians of
+12.450 and 11.973 µs. Each backend matched the split outputs exactly,
+with maximum absolute error 1.21 × 10⁻⁶ against FP64.
+
+Across two models, all 14 FP32 arrays per device matched the previous
+build bit for bit, including iterative CEM and MPPI. Maximum reference
+score errors were 8.392334 × 10⁻⁵ on CUDA and 6.1035156 × 10⁻⁵ on HIP.
+Reproduce with the [GPU pair runner](performance.md#gpu-weight-reuse),
+`--name actfusion --before e2b2d75 OLD --after 8479b72 NEW --sustained`.
+
 ## HIP conditioning workspace
 
 At `e334259`, the HIP scorer [reuses attention storage](performance.md#gpu-workspace-lifetimes)

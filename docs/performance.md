@@ -374,10 +374,20 @@ python bench/gpu_pair.py z1-extreme "$MODEL" "$REFERENCE" out \
 #### GPU workspace lifetimes
 
 The [workspace comparison](results.md#cuda-and-hip-workspace-reuse)
-counts bytes requested for the scorer's device workspace. The two
-544 × 64 action arrays occupy the attention output and split projection
-buffers until modulation consumes them. The first attention block
-can then overwrite both. On HIP, conditioning reads the previous
+counts bytes requested for the scorer's device workspace. Before action fusion,
+two 544 × 64 action arrays occupied the attention output and split
+projection buffers. From `8479b72`, one grid broadcasts the initial
+history and evaluates both affine layers with SiLU. The first activation
+stays in block-local memory. Modulation consumes the second activation
+from the split projection buffer before attention reuses it. Neither
+allocation shrinks because attention still needs both buffers.
+
+Use `test-gpu-projection --profile-actions` to compare the three-launch
+control and the fused kernel in both orders. The GPU pair harness records
+these [device events](results.md#gpu-action-fusion) separately from the
+synchronous score when the dispatch trace reports `gpu action_grids=1`.
+
+On HIP, conditioning reads the previous
 projection before QKV writes 192 × 768 floats into the same buffer.
 Attention consumes them before the next output projection. CUDA keeps
 its packed QKV weights across calls. Stream order enforces these

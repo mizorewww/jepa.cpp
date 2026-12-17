@@ -16,6 +16,8 @@ from compare_v1 import compare
 from compute_gap import limits
 from gpu_pair import (
     ORDER,
+    action_profile,
+    check_action_events,
     check_event_samples,
     check_event_series,
     check_projection_error,
@@ -1635,7 +1637,35 @@ def check_gpu_layout(backend, target, experiment, revision):
             check_rejection({k: v for k, v in complete.items() if k != "hip_mlp_split_group"})
 
 
+def check_action_fusion(backend, target):
+    results = bench / "results"
+    old = json.loads((results / f"{target}-actfusion-e2b2d75.json").read_text())
+    new = check_pairs(target, "actfusion", "e2b2d75", "8479b72")
+    original = schedule(old["series"][0])
+    if "gpu_action_grids" in original:
+        raise AssertionError("expected split action control")
+    for record, expected in ((old, original), (new, original | {"gpu_action_grids": 1})):
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("unexpected action dispatch")
+        check_gpu_events(backend, "actfusion-" + record["revision"], record, True, True, True)
+    check_paired_duration(target + "-actfusion", old, new)
+    check_product_limit(backend, new, "actfusion-8479b72")
+    events = json.loads((results / f"{backend}-kernels-actfusion-8479b72.json").read_text())
+    comparison = events["action_comparison"]
+    check_action_events(comparison)
+    replay = CompletedProcess(
+        [], 0, stdout="\n".join(map(json.dumps, comparison["series"])),
+        stderr=f"max_abs={comparison['max_abs']}\n",
+    )
+    if action_profile(replay) != comparison:
+        raise AssertionError("action event round trip failed")
+    complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
+    check_rejection(complete, gpu_action_grids=True)
+    check_rejection(complete, gpu_action_grids=3)
+
+
 for backend, target in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
+    check_action_fusion(backend, target)
     check_gpu_layout(backend, target, "prefix16", "bd84800")
     check_gpu_layout(backend, target, "condspace", "e334259")
 
