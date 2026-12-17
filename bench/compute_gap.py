@@ -33,7 +33,7 @@ def products(record):
         ):
             raise ValueError("product rate disagrees with samples")
         name = run["target"]
-        kind = name.removesuffix("-packed").removesuffix("-tiled")
+        kind = name.removesuffix("-packed").removesuffix("-tiled").removesuffix("-wide")
         if kind not in rates:
             raise ValueError("wrong product backend")
         rates[kind].append(rate)
@@ -42,6 +42,10 @@ def products(record):
     for k in ("cuda", "hip"):
         if k in rates:
             required.update((k + "-packed", k + "-tiled"))
+            # Retain the three original probes in every archive. A later
+            # throughput probe may tighten the ceiling on the compute floor.
+            if k + "-wide" in seen:
+                required.add(k + "-wide")
     if seen != required:
         raise ValueError("missing or unexpected product measurements")
     return {target: max(values) for target, values in rates.items()}

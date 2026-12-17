@@ -48,8 +48,9 @@ struct resources {
 int main(int argc, char **argv) try {
     const bool tiled = argc == 2 && !std::strcmp(argv[1], "--tiled");
     const bool packed = argc == 2 && !std::strcmp(argv[1], "--packed");
-    if (argc > 1 && !tiled && !packed)
-        throw std::invalid_argument("usage: jepa-gpu-product [--tiled|--packed]");
+    const bool wide = argc == 2 && !std::strcmp(argv[1], "--wide");
+    if (argc > 1 && !tiled && !packed && !wide)
+        throw std::invalid_argument("usage: jepa-gpu-product [--tiled|--packed|--wide]");
     resources r;
 #ifdef __HIPCC__
     hipDeviceProp_t prop{};
@@ -88,12 +89,19 @@ int main(int argc, char **argv) try {
                 transpose[i * N + j] = host.weight[j * N + i];
     }
     upload(d.weight, packed ? transpose.data() : host.weight);
-    auto label = std::string(target) + (packed ? "-packed" : tiled ? "-tiled" : "");
+    auto label = std::string(target) + (packed  ? "-packed"
+                                        : tiled ? "-tiled"
+                                        : wide  ? "-wide"
+                                                : "");
     const float alpha = 1, beta = 0;
     measure(
         label.c_str(), host,
         [&] {
-            if (tiled) {
+            if (wide) {
+                jepa::kernels::gpu::tiled_projection<N, N, 1, false, true>
+                    <<<dim3(N / 128, N / 128), 256, 0, r.stream>>>(d.x, d.weight, d.out, N);
+                check(GPU(GetLastError)());
+            } else if (tiled) {
                 jepa::kernels::gpu::tiled_projection<N, N, 1>
                     <<<dim3(N / 32, N / 32), 64, 0, r.stream>>>(d.x, d.weight, d.out, N);
                 check(GPU(GetLastError)());
