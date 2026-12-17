@@ -1,4 +1,5 @@
 #include "../common/score.h"
+#include "attention.cuh"
 #include "backend.cuh"
 #include "plan.h"
 #include "projection.cuh"
@@ -37,17 +38,7 @@ __global__ void update_plans(const float *input, const float *costs, float *stat
         planning::update(config, lane, input + state_size + 4, weights, stats);
 }
 
-__device__ float sum32(float x) {
-#pragma unroll
-    for (int i = 16; i; i >>= 1) {
-#ifdef __HIPCC__
-        x += __shfl_xor(x, i, 32);
-#else
-        x += __shfl_xor_sync(0xffffffffu, x, i);
-#endif
-    }
-    return x;
-}
+using gpu::sum32;
 
 __global__ void prepare(const float *input, float *history, float *act, affine action) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -158,26 +149,8 @@ template <bool last> __global__ void attention(const float *qkv, float *out) {
     const int t = last ? 2 : row / B;
     const float *base = qkv + (row % B) * 768 + head * D + lane;
     const float *q = base + t * B * 768;
-    float scores[3], top = -INFINITY;
-#pragma unroll
-    for (int j = 0; j < H; ++j) {
-        const float *key = base + j * B * 768 + 256;
-        const float val = sum32(q[0] * key[0] + q[32] * key[32]) * .125f;
-        scores[j] = j <= t ? val : -INFINITY;
-        top = fmaxf(top, scores[j]);
-    }
-    float a = 0, b = 0, total = 0;
-#pragma unroll
-    for (int j = 0; j < H; ++j) {
-        const float p = expf(scores[j] - top);
-        const float *v = base + j * B * 768 + 512;
-        a += p * v[0];
-        b += p * v[32];
-        total += p;
-    }
     const int i = row * 256 + head * D + lane;
-    out[i] = a / total;
-    out[i + 32] = b / total;
+    gpu::mix<B * 768>(q, base + 256, base + 512, t, out + i);
 }
 
 __global__ void finish(const float *next, const float *bias, const float *goal, float *costs) {
