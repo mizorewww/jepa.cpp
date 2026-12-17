@@ -115,6 +115,8 @@ std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int worke
     if (workers < 1 || 8 % workers)
         throw std::invalid_argument("AVX-512 scoring requires 1, 2, 4 or 8 workers");
     auto result = std::make_unique<x86_score>(weights, workers);
+    if (std::getenv("JEPA_TRACE_DISPATCH"))
+        std::fprintf(stderr, "jepa: cpu workspace_bytes=%zu\n", result->workspace_bytes());
     if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {
         std::fprintf(stderr, "jepa: avx512 condition_rows=4\n");
         std::fprintf(stderr, "jepa: avx512 kv_rows=10,17 first_queries=9,16\n");

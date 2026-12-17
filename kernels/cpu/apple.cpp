@@ -134,6 +134,7 @@ std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int worker
         if (workers > 0 && 64 % workers == 0) {
             auto result = std::make_unique<apple_score>(weights, workers);
             if (std::getenv("JEPA_TRACE_DISPATCH")) {
+                std::fprintf(stderr, "jepa: cpu workspace_bytes=%zu\n", result->workspace_bytes());
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
                 if (share_prefix && workers == 4) {
 #if defined(__aarch64__) && defined(__ARM_NEON)

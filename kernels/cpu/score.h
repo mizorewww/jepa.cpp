@@ -83,6 +83,15 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         }
     };
     std::vector<workspace> buffers;
+    // Requested FP32 payload across workers, excluding packed weights,
+    // allocator overhead and any extra vector capacity.
+    std::size_t workspace_bytes() const {
+        std::size_t elements = 0;
+        for (const auto &v : buffers)
+            elements += v.mod[0].size() + v.mod[1].size() + v.history.size() + v.x.size() +
+                        v.h.size() + v.mixed.size() + v.hidden.size() + v.proj.size();
+        return elements * sizeof(float);
+    }
     std::vector<std::vector<float>> packed;
     void pack(affine &a, int n, int k) {
         // Keep 16-float panel loads within one cache line. Reserve enough

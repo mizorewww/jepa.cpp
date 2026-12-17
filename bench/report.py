@@ -165,6 +165,11 @@ def audit(record, *, sustained=False):
             tile = run["hip_output_tile"]
             if "hip_qkv_queries" not in run or tile != [16, 4] or any(type(v) is not int for v in tile):
                 raise ValueError("unexpected HIP output projection schedule")
+        if "cpu_workspace_bytes" in run:
+            size = run["cpu_workspace_bytes"]
+            if (target["device"] != "CPU" or mode != "specialized"
+                    or type(size) is not int or size <= 0 or size % 4):
+                raise ValueError("invalid CPU workspace size")
         if "gpu_workspace_bytes" in run:
             size = run["gpu_workspace_bytes"]
             if "gpu_action_rows" not in run or type(size) is not int or size <= 0 or size % 16:
@@ -277,7 +282,7 @@ def audit(record, *, sustained=False):
 
 
 def schedule(run):
-    prefixes = ("apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
+    prefixes = ("cpu_", "apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
     return {key: value for key, value in run.items() if key.startswith(prefixes)}
 
 GPU_ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
