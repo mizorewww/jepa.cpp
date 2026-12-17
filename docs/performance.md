@@ -180,8 +180,9 @@ latency budget independently of the theoretical bound.
 ## Experimental GPU scorer
 
 Configure with `-DJEPA_GPU_SCORE=ON` and exactly one of `-DGGML_CUDA=ON` or
-`-DGGML_HIP=ON`. The current implementation uses CUDA 12+ or ROCm with
-hipBLAS and graph capture. Select it with `JEPA_SCORE_MODE=specialized`.
+`-DGGML_HIP=ON`. The scorer requires graph capture with CUDA 12+
+or ROCm. Select the scorer with `JEPA_SCORE_MODE=specialized`.
+The product benchmark also links cuBLAS or hipBLAS.
 Use `--mode specialized` with the profile runner. The default remains ggml.
 
 The specialization accepts pooled FP32 GELU predictors with two layers, four
@@ -193,14 +194,21 @@ independent stream, graph, activation workspace and pinned input/output buffers.
 One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
 
-The action and modulation layers use vendor FP32 BLAS. The predictor uses
-a shared CUDA/HIP 32 × 32 output tile. Each 64-thread block loads eight
-input coordinates at a time through 16-byte vector loads and accumulates
-16 FP32 results per thread. The MLP expansion applies bias and GELU before
-storing. The 256- and 2048-channel contractions use eight and sixteen
-independent K partitions respectively. The next residual or history update
-sums the partial outputs in a fixed order. The largest partial buffer holds
-16 × 192 × 64 floats. See the [tiled results](results.md#tiled-cuda-and-hip-projections).
+The input kernel broadcasts history and computes the two-channel action
+projection, bias and SiLU. Remaining action, modulation and predictor
+products use a 32 × 32 FP32 output tile. Each 64-thread block uses 16-byte
+loads and accumulates 16 outputs per thread. The MLP expansion applies
+bias and GELU before storing. The first MLP residual also normalizes the
+next attention input, saving one dispatch per step.
+
+| Backend | Coordinates per load stage | 256-channel splits | 2048-channel splits | Partial buffer |
+| --- | ---: | ---: | ---: | ---: |
+| CUDA | 16 | 16 | 32 | 1.5 MiB |
+| HIP | 8 | 8 | 16 | 0.75 MiB |
+
+The next residual or history update sums partitions in a fixed order.
+The largest partial buffer holds one 192 × 64 FP32 matrix per split.
+See the [matched scores and products](results.md#fused-gpu-scoring).
 
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
@@ -370,8 +378,8 @@ Input changes, buffer poisoning and readback are outside product timing.
 Full score timing includes the transfers required by the API.
 
 ```sh
-python bench/compute_gap.py bench/results/cuda-products-548b64e.json \
-    bench/results/4090-laptop-548b64e.json
-python bench/compute_gap.py bench/results/hip-products-548b64e.json \
-    bench/results/z1-extreme-548b64e.json
+python bench/compute_gap.py bench/results/cuda-products-5a16026.json \
+    bench/results/4090-laptop-5a16026.json
+python bench/compute_gap.py bench/results/hip-products-5a16026.json \
+    bench/results/z1-extreme-5a16026.json
 ```

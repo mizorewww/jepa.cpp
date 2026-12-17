@@ -739,3 +739,38 @@ Select `ROCm0` for the HIP build. The independent `test-gpu-projection`
 executable also passed on both devices. Every partial dot, including
 the fused bias and GELU where applicable, matched its FP64 reference
 within 0.00000216 for two sets of inputs at 64 and 192 rows.
+
+## Fused GPU scoring
+
+At `5a16026`, the specialized path uses fused action preparation and
+normalization, with backend-specific FP32 projection tiles. Both devices
+ran the frozen 30-epoch LeWM workload in this order on the same build
+and model, with 120 timed calls per run and all 64 costs checked.
+
+1. Single-step ggml, default ggml, specialized.
+2. Specialized, default ggml, single-step ggml.
+
+| Device | Single-step median (ms) | Default median (ms) | Specialized median (ms) | Specialized p95 (ms) | Median target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [CUDA ggml](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-ggml-5a16026.json) and [specialized](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-5a16026.json) | 1.785 / 1.777 | 1.327 / 1.327 | 0.411 / 0.412 | 0.412 / 0.424 | 0/2 |
+| [ROCm ggml](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-ggml-5a16026.json) and [specialized](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-5a16026.json) | 8.301 / 8.447 | 7.777 / 7.623 | 2.323 / 2.328 | 3.771 / 3.751 | 2/2 |
+
+The ratio of mean run medians against default ggml was 3.22× on CUDA
+and 3.31× on ROCm. CUDA still needs about a 15% latency reduction to
+reach 0.35 ms. ROCm passed the 2.70 ms median target with a longer tail.
+Specialized first calls took 2.96–3.05 ms on CUDA and 16.21–16.33 ms on ROCm.
+The largest absolute cost errors were 0.0000840 and 0.0000611 respectively.
+Both chose candidate 26. The FP64 projection checks now include 640-row
+action and modulation matrices. Both devices passed the three-iteration
+CEM and MPPI update and replay tests.
+
+Two rounds of each [independent product](performance.md#check-compute-gap-evidence)
+give the following necessary conditions for the compute-only goal.
+
+| Device | Highest observed GFLOP/s | Minimum ratio | Necessary median for 1.5× (ms) |
+| --- | ---: | ---: | ---: |
+| [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-5a16026.json) | 20,749 | 4.780 / 4.782 | ≤ 0.1291 |
+| [ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-5a16026.json) | 1,042 | 1.356 / 1.359 | ≤ 2.5702 |
+
+CUDA misses this necessary condition. ROCm remains inconclusive because
+the hardware ceiling can be higher than the fastest observed product.

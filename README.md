@@ -98,14 +98,14 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Median latency (ms) | Challenge (ms) | Passing runs |
 | --- | ---: | ---: | ---: |
-| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#gpu-compute-gap-checks) | 0.514 / 0.514 | 0.35 | 0/2 |
-| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#gpu-compute-gap-checks) | 2.355 / 2.365 | 2.70 | 2/2 |
+| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#fused-gpu-scoring) | 0.411 / 0.412 | 0.35 | 0/2 |
+| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#fused-gpu-scoring) | 2.323 / 2.328 | 2.70 | 2/2 |
 | [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#persistent-metal-rollout) | 1.066 / 1.048 | 1.50 | 2/2 |
 | [M3 Max CPU, 4 workers](https://mizorewww.github.io/jepa.cpp/results/#four-worker-normalization) | 2.988 / 2.582 / 2.043 / 2.138 | 2.70 | 3/4 |
 | [Z1 Extreme CPU, 8 workers](https://mizorewww.github.io/jepa.cpp/results/#compact-zen-4-queries) | 3.055 / 3.058 / 2.588 / 2.584 | 2.60 | 2/4 |
 
 The Zen 4 series used one hardware thread per physical core. CPU results
-varied across sessions. ROCm p95 exceeded 3.9 ms in both runs. The separate
+varied across sessions. ROCm p95 was 3.771 and 3.751 ms. The separate
 [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unverified for all five configurations.
 
