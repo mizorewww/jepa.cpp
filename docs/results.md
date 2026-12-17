@@ -5,6 +5,35 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Compact CUDA queries
+
+On the RTX 4090 Laptop, `c196d26` projects three queries across the two
+blocks. Each block still uses every key and value. The first frame
+copies its own value. CUDA launches 512 and 448 threads respectively
+instead of 576 in each block. This change only affects CUDA.
+
+| FP32 score process series | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| [Six queries](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-queries-e323592.json) | 0.312989 | 0.313293 |
+| [Three queries](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-queries-c196d26.json) | 0.305894 | 0.306498 |
+| [Three queries after idle](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-idle-c196d26.json) | 0.379209 | 0.380992 |
+
+All four paired medians improved in AB BA BA AB order. The median of
+the four process medians fell 2.27%. Each pair followed the independent
+[product probes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-queries-c196d26.json).
+The idle series paused three seconds before each process and omitted
+the probes. All four idle runs exceeded 0.35 ms. The table reports
+medians of process statistics over 120 warm calls. The winner remained
+26 with maximum absolute error 0.00008392334.
+
+[Attention event medians](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-queries-c196d26.json)
+were 3.424 µs for 192 outputs and 3.259 µs for 64. Against a full CPU
+graph, the GPU passed `tests/gpu_history.py` on both trained and
+fixture weights, including candidate edits at tile boundaries. The
+[updated work count](performance.md#native-scorer-work-counts) and
+20,799.09 GFLOP/s product result require at most 0.117906 ms for
+the 1.5× criterion. Even the warm series exceeds that threshold.
+
 ## CUDA and HIP history reuse
 
 Revision `e323592` packs the shared rows of the first block's MLP

@@ -499,7 +499,8 @@ four-worker Apple silicon path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.
-Use `--specialized gpu-prefix` for CUDA and HIP from `e323592`.
+Use `--specialized gpu-prefix` for HIP from `e323592` and CUDA at that revision.
+Use `--specialized cuda-compact` for CUDA from `c196d26`.
 Use `--specialized metal`
 for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
 `13f5093`). Use `--specialized metal-prefix` for specialized FP32 Metal from `7531558`. Use `--specialized metal-persistent` for persistent scores
@@ -540,6 +541,13 @@ conditioning remain per candidate. This saves 3 × 63 copies of two
 step uses one 32-row tile for its shared frames. The 61 padding rows
 add 31,981,568 FLOPs for 1,718,779,904 executed dense FLOPs. Exclude
 the padding from the lower bound.
+
+Compact CUDA keeps the same shared MLP schedule. The first block copies
+the first value and computes the two remaining queries. The second block
+projects only the final query. Both retain all keys and values. With
+`cuda qkv_queries=3`, Q = 6 + 3 because the middle row still evaluates
+one masked key. Subtract 64 × 8 × (3 × 2 × 64 × 256 + 3 × 4 × 256)
+from 1,686,798,336 to get 1,634,893,824 useful FLOPs.
 
 Four-query Metal still evaluates those 12 pairs. Dropping two Q rows per
 candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.
