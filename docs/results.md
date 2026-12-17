@@ -267,6 +267,33 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Shared history on Apple CPU
+
+On M3 Max with four workers, reusing causal history reduced the warm
+median by 2.59% and the median p95 by 2.09%. Both measures improved in
+all eight pairs. A is `6d73e1e`, B is `b2ffec8`. Each process measured
+120 synchronous FP32 scores after warmup on the trained LeWM profile.
+The cells report medians of process statistics in ms.
+
+| Order | A median | B median | A p95 | B p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AB BA BA AB | [1.774750](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-prefix-6d73e1e.json) | [1.724625](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-prefix-b2ffec8.json) | 1.863562 | 1.808021 |
+| BA AB AB BA | [1.779313](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-prefixrev-6d73e1e.json) | [1.741865](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-prefixrev-b2ffec8.json) | 1.869001 | 1.832896 |
+| Combined | 1.778927 | 1.732906 | 1.863562 | 1.824646 |
+
+The median first score fell from 2.6076 to 2.5136 ms. All processes
+selected candidate 26 with maximum absolute error 0.00006104 across
+64 costs. A separate comparison on the trained and generated models
+matched all 57,344 scores bit for bit across 896 calls, including candidate
+permutations and edits at worker boundaries.
+
+The [reduced work count](performance.md#native-scorer-work-counts)
+excludes SIMD padding. The [paired product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-prefix-b2ffec8.json)
+requires a median of at most 1.512294 ms for 1.5×. The
+[faster earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) tightens this
+to 1.381015 ms. Both exclude a 1.5× result. The
+[Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-prefix-b2ffec8.json) used the same binary.
+
 ## Final row attention on Apple CPU
 
 On M3 Max with four workers, the second predictor block now computes only

@@ -261,8 +261,28 @@ in place. It keeps the portable FP32 polynomial of degree eight, its
 evaluation order and three squarings. With four workers, the expansion
 writes `[2048, rows]` directly and the reduction reads it as a transposed
 operand. This [channel-major layout](results.md#apple-mlp-layout) lets
-each worker broadcast one bias across 16 or 48 rows. Other worker counts
-use `[rows, 2048]`. Other Apple CPUs use the portable activation loop.
+each worker broadcast one bias across 16, 20, 36 or 48 rows. Other worker
+counts use `[rows, 2048]`. Other Apple CPUs use the portable activation loop.
+
+**Shared causal history on Apple CPU**
+
+At four workers on Apple silicon, each worker owns 16 candidates. The
+first two actions come from the same observation history. Causal attention
+prevents future actions from affecting those earlier frames. At step zero
+the first two rows are identical across candidates. At step one only the
+first row remains shared. The scorer reuses their conditioned inputs in
+both blocks and their output projection and MLP in the first block.
+QKV and the attention calculation itself still run for all candidates.
+
+After attention, the worker keeps one copy of the common rows and moves
+the candidate-specific suffixes left in its existing scratch buffer.
+The residual path maps each compact row back to its original position.
+It restores the common outputs before the next block. There is no shared
+mutable storage between workers. From step two the usual layout applies.
+
+With `JEPA_TRACE_DISPATCH=1`, look for `apple prefix_rows=18,33 padded=20,36`.
+These [measurements](results.md#shared-history-on-apple-cpu) use the
+same synchronous score as the earlier runs.
 
 On Linux x86-64, build with `JEPA_AVX512=ON` and select the specialized CPU
 scorer on a processor with AVX-512F and FMA. Use 1, 2, 4 or 8 workers. Each
@@ -464,8 +484,9 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized apple` for Accelerate from
-`6d73e1e`, `--specialized cpu` for historical Accelerate scores,
+Use `bench/bound.py MODEL 64 8 --specialized apple-prefix` for the
+four-worker Apple silicon path from `b2ffec8`. Use `--specialized apple`
+for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
 for CUDA, HIP and older full-QKV Metal scores. Use `--specialized metal`
 for four-query Metal scores (specialized from `5486c2d`, persistent at
@@ -486,6 +507,14 @@ Earlier Accelerate builds copied the first causal row and computed five
 pairs per block, giving Q = 10 and F = 1,784,840,192. From `6d73e1e`
 the second block evaluates only the three pairs needed by the last row.
 Q = 5 + 3 and F = 1,783,791,616. Both counts include all QKV projections.
+
+The four-worker prefix schedule saves 15 copies of three rows per
+worker. Each row costs 2 × (256 × 64 + 2 × 64 × 2048) FLOPs for the
+first block's output projection and MLP. Deducting 180 rows gives
+1,683,521,536 useful FLOPs. The 18 and 33 logical rows round up to
+20 and 36 for NEON. These extra 20 rows across four workers add
+11,141,120 FLOPs, bringing the executed dense count to 1,694,662,656.
+Only useful rows enter the bound.
 
 The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
