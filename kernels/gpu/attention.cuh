@@ -61,19 +61,15 @@ __global__ void fused_attention(const float *__restrict__ x, const float *__rest
                                 float *__restrict__ out) {
     constexpr int group = 4, rows = 3 * group;
     const int tid = threadIdx.x, first = blockIdx.x * group, head = blockIdx.y;
-    __shared__ __align__(16) float input[64][rows];
     __shared__ float qkv[3][rows * 64];
+    __shared__ float4 input[rows][16];
 
-    // The first six warps transpose the input so the four candidates for
-    // each channel are adjacent. All warps participate in both barriers.
-    if (tid < 192) {
-        const int row = tid / 16, col = tid % 16 * 4;
+    // Copy four adjacent channels per lane. Each projection warp reads
+    // the same four candidate vectors for its frame from shared memory.
+    if (tid < rows * 16) {
+        const int row = tid / 16, col = tid % 16;
         const int src = row / group * 64 + first + row % group;
-        const float4 v = *reinterpret_cast<const float4 *>(x + src * 64 + col);
-        input[col][row] = v.x;
-        input[col + 1][row] = v.y;
-        input[col + 2][row] = v.z;
-        input[col + 3][row] = v.w;
+        input[row][col] = reinterpret_cast<const float4 *>(x)[src * 16 + col];
     }
     __syncthreads();
 
@@ -84,16 +80,18 @@ __global__ void fused_attention(const float *__restrict__ x, const float *__rest
     const int projected = tid + (last && tid >= 128 ? 128 : 64);
     const int channel = projected % 192, base = projected / 192 * group;
     float acc[group] = {};
-#pragma unroll 8
+#pragma unroll 16
     for (int k = 0; k < 64; k += 4) {
         const auto v =
             *reinterpret_cast<const float4 *>(packed + (head * 64 + k) * 192 + channel * 4);
-        const float weights[] = {v.x, v.y, v.z, v.w};
 #pragma unroll
-        for (int j = 0; j < 4; ++j)
-#pragma unroll
-            for (int i = 0; i < group; ++i)
-                acc[i] += input[k + j][base + i] * weights[j];
+        for (int i = 0; i < group; ++i) {
+            const float4 z = input[base + i][k / 4];
+            acc[i] += z.x * v.x;
+            acc[i] += z.y * v.y;
+            acc[i] += z.z * v.z;
+            acc[i] += z.w * v.w;
+        }
     }
 #pragma unroll
     for (int i = 0; i < group; ++i)
