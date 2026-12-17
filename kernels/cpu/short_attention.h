@@ -79,23 +79,30 @@ inline void short_attention(const float *qkv, float *out, size_t groups, size_t 
 // at row G + 2g + f - 1 >= 3g + f for frame f in {1,2}. Last-only rows
 // coincide with their queries. Process rows in order and finish reading
 // each head before writing it. No other overlap is supported.
+// With Shared=1 or 2, store Shared leading frames once, followed by
+// 3-Shared frames per group. KV and full output use this order. The only
+// omitted full-output query is row zero, so Q can alias out + 256.
+// Last-only Q and output still coincide. All strides are in FP32 elements.
+template <int Shared = 0>
 inline void compact_attention(const float *queries, const float *keys_values, float *out,
                               int groups, bool last) {
-    for (int i = 0; i < (last ? groups : groups * 3); ++i) {
-        const int frame = last ? 2 : i % 3;
-        const int group = last ? i : i / 3;
-        const auto *kv = keys_values + group * 3 * 512;
+    static_assert(0 <= Shared && Shared < 3);
+    constexpr int suffix = 3 - Shared;
+    for (int i = 0; i < (last ? groups : Shared + groups * suffix); ++i) {
+        const int frame = last ? 2 : i < Shared ? i : Shared + (i - Shared) % suffix;
+        const int group = last ? i : i < Shared ? 0 : (i - Shared) / suffix;
+        auto kv = [&](int j) { return keys_values + (j < Shared ? j : group * suffix + j) * 512; };
         auto *dst = out + i * 256;
         if (!frame) {
-            std::copy_n(kv + 256, 256, dst);
+            std::copy_n(kv(0) + 256, 256, dst);
             continue;
         }
         for (int h = 0; h < 4; ++h) {
-            auto *q = queries + (last ? i : group * 2 + frame - 1) * 256 + h * 64;
+            auto *q = queries + (last ? i : Shared ? i - 1 : group * 2 + frame - 1) * 256 + h * 64;
             double scores[3];
             float prob[3], total = 0;
             for (int j = 0; j <= frame; ++j)
-                scores[j] = attention_dot(q, kv + j * 512 + h * 64, 64) * .125;
+                scores[j] = attention_dot(q, kv(j) + h * 64, 64) * .125;
             auto peak = *std::max_element(scores, scores + frame + 1);
             for (int j = 0; j <= frame; ++j) {
                 prob[j] = std::exp(float(scores[j] - peak));
@@ -105,10 +112,10 @@ inline void compact_attention(const float *queries, const float *keys_values, fl
             for (int j = 0; j <= frame; ++j)
                 prob[j] *= inv;
             for (int j = 0; j < 64; ++j) {
-                auto *v0 = kv + 256 + h * 64 + j;
-                float x = prob[0] * v0[0] + prob[1] * v0[512];
+                const int idx = 256 + h * 64 + j;
+                float x = prob[0] * kv(0)[idx] + prob[1] * kv(1)[idx];
                 if (frame == 2)
-                    x += prob[2] * v0[1024];
+                    x += prob[2] * kv(2)[idx];
                 dst[h * 64 + j] = x;
             }
         }

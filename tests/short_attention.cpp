@@ -251,7 +251,7 @@ bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
 template <size_t Shared> bool check_shared(rng &gen) {
     constexpr size_t length = 3, inner = 4 * 64, stride = 3 * inner;
     constexpr float poison = std::numeric_limits<float>::quiet_NaN();
-    for (size_t groups : {1, 2, 16, 17}) {
+    for (size_t groups : {1, 2, 8, 16, 17}) {
         const size_t rows = Shared + groups * (length - Shared);
         std::vector<float> packed(rows * stride), dense(groups * length * stride);
         for (float scale : {0.f, 1.f, 40.f}) {
@@ -278,12 +278,33 @@ template <size_t Shared> bool check_shared(rng &gen) {
                 }
                 if (!std::isnan(out.front()) || !std::isnan(out.back()))
                     return false;
+                // Split Q and KV exactly as the packed CPU scorer does.
+                // The query tail overlaps the output at float alignment.
+                std::vector<float> kv(rows * 2 * inner);
+                std::vector<float> split(out.size(), poison);
+                float *dst = split.data() + 1;
+                float *q = dst + (last ? 0 : inner);
+                for (size_t r = 0; r < rows; ++r) {
+                    const float *src = packed.data() + r * stride;
+                    std::copy_n(src + inner, 2 * inner, kv.data() + r * 2 * inner);
+                    if (!last && r)
+                        std::copy_n(src, inner, dst + r * inner);
+                }
+                if (last)
+                    for (size_t g = 0; g < groups; ++g)
+                        std::copy_n(dense.data() + (g * length + 2) * stride, inner, q + g * inner);
+                jepa::compact_attention<Shared>(q, kv.data(), dst, int(groups), last);
+                if (!std::isnan(split.front()) || !std::isnan(split.back()))
+                    return false;
                 size_t pos = 1;
                 for (size_t r = 0; r < groups * length; ++r) {
                     if (last ? r % length != length - 1 : r >= length && r % length < Shared)
                         continue;
                     for (size_t j = 0; j < inner; ++j) {
-                        const double x = out[pos++], want = ref[r * inner + j];
+                        const double y = split[pos], x = out[pos], want = ref[r * inner + j];
+                        ++pos;
+                        if (!std::isfinite(y) || std::abs(y - want) > 1e-5 * (1 + std::abs(want)))
+                            return false;
                         if (!std::isfinite(x) || std::abs(x - want) > 1e-5 * (1 + std::abs(want)))
                             return false;
                     }
