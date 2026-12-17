@@ -156,7 +156,20 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 // Causality preserves two common rows at t=0 and one at t=1.
                 const int common =
                     SharePrefix && n == Projection::prefix_candidates && t < 2 ? 2 - t : 0;
-                for (int i = 0; i < n * H; ++i) {
+                int start = 0;
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+                if (!common && SharePrefix && n == 16) {
+                    for (; start < n * H; start += 4) {
+                        const float *xs[4], *ms[4];
+                        for (int k = 0; k < 4; ++k) {
+                            xs[k] = v.x.data() + (start + k) * D;
+                            ms[k] = mod(start + k);
+                        }
+                        arm::condition4(xs, v.h.data() + start * D, ms, b.attention_norm);
+                    }
+                }
+#endif
+                for (int i = start; i < n * H; ++i) {
                     if (common && i >= H && i % H < common)
                         std::copy_n(v.h.data() + i % H * D, D, v.h.data() + i * D);
                     else
@@ -167,12 +180,32 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 // Map each projected row back to its candidate and history position.
                 auto finish = [&](int count, int projected, int expanded, auto row) {
                     Projection::mm(projected, D, 256, v.mixed.data(), b.projection, v.proj.data());
-                    for (int i = 0; i < count; ++i) {
-                        const int r = row(i);
+                    auto residual = [&](int i, int r, const float *m) {
                         auto *x = v.x.data() + r * D;
                         for (int j = 0; j < D; ++j)
-                            x[j] += v.proj[i * D + j] * mod(r)[2 * D + j];
-                        condition(x, v.h.data() + i * D, mod(r) + 3 * D, b.mlp_norm);
+                            x[j] += v.proj[i * D + j] * m[2 * D + j];
+                        return x;
+                    };
+                    int first = 0;
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+                    if (SharePrefix && n == 16) {
+                        // Projected rows are packed, but the residuals can be strided.
+                        for (; first + 4 <= count; first += 4) {
+                            const float *xs[4], *ms[4];
+                            for (int k = 0; k < 4; ++k) {
+                                const int r = row(first + k);
+                                const auto *m = mod(r);
+                                xs[k] = residual(first + k, r, m);
+                                ms[k] = m + 3 * D;
+                            }
+                            arm::condition4(xs, v.h.data() + first * D, ms, b.mlp_norm);
+                        }
+                    }
+#endif
+                    for (int i = first; i < count; ++i) {
+                        const int r = row(i);
+                        const auto *m = mod(r);
+                        condition(residual(i, r, m), v.h.data() + i * D, m + 3 * D, b.mlp_norm);
                     }
                     mlp(v, expanded, b.up, b.down);
                     for (int i = 0; i < count; ++i) {

@@ -97,6 +97,10 @@ def audit(record):
             rows = run["apple_action_rows"]
             if "apple_prefix_rows" not in run or type(rows) is not int or rows != 130:
                 raise ValueError("unexpected Apple action schedule")
+        if "apple_condition_rows" in run:
+            rows = run["apple_condition_rows"]
+            if "apple_action_rows" not in run or type(rows) is not int or rows != 4:
+                raise ValueError("unexpected Apple conditioning schedule")
         for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
             key = f"{backend}_qkv_queries"
             if key in run and (

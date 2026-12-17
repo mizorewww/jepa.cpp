@@ -176,6 +176,11 @@ def main():
         if actions != ["jepa: apple action_rows=130"]:
             raise SystemExit("unexpected Apple action schedule")
         record["apple_action_rows"] = 130
+    groups = [line for line in result.stderr.splitlines() if line.startswith("jepa: apple condition_rows=")]
+    if groups:
+        if groups != ["jepa: apple condition_rows=4"]:
+            raise SystemExit("unexpected Apple conditioning schedule")
+        record["apple_condition_rows"] = 4
     for backend in ("cuda", "hip"):
         prefix = f"jepa: {backend} qkv_queries="
         queries = [line for line in result.stderr.splitlines() if line.startswith(prefix)]

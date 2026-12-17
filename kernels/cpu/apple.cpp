@@ -102,6 +102,9 @@ std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int worker
             if (std::getenv("JEPA_TRACE_DISPATCH")) {
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
                 if (share_prefix && workers == 4) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+                    std::fprintf(stderr, "jepa: apple condition_rows=4\n");
+#endif
                     std::fprintf(stderr, "jepa: apple prefix_rows=18,33 padded=20,36\n");
                     std::fprintf(stderr, "jepa: apple action_rows=%d\n",
                                  apple_score::action_rows(64 / workers));
