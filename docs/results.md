@@ -39,6 +39,40 @@ python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
     bench/results/m3-max-metal-act16-b7cf673.json
 ```
 
+## Zen 4 worker cycles
+
+The [cycle archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-team-db75d9e.json)
+at `db75d9e` uses the same library digest as the [shared KV scorer](#shared-kv-on-zen-4).
+Eight workers ran on CPUs 0–7, one logical CPU per core. We used the
+FP32 LeWM 30-epoch S64 H3 K8 D64 profile and checked all 64 costs and
+winner 26. Maximum absolute error was 0.00006104.
+
+For each phase we ran ordinary (A) and [instrumented](performance.md#linux-cpu-team-cycles)
+(B) processes in order AB BA BA AB followed by BA AB AB BA.
+Each cell aggregates 960 warm calls across eight processes. A separate
+4,800-call run of the same workload separated the phases.
+
+| Phase | Mode | Median ms | p95 ms | Median total cycles | Median busiest worker cycles |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Before | Ordinary | 2.326860 | 2.352427 | — | — |
+| Before | Counters | 2.328247 | 2.396799 | 58,421,353 | 7,326,873.5 |
+| After | Ordinary | 2.716537 | 2.761966 | — | — |
+| After | Counters | 2.715661 | 2.824362 | 58,432,673 | 7,327,370 |
+
+The [dense schedule](performance.md#native-scorer-work-counts) uses
+1,603,948,544 FLOPs. At [32 FP32 FLOPs per core cycle](#a-conditional-ceiling-for-zen-4),
+the minimum aggregate work is 50,123,392 core cycles, or 6,265,424
+per equal shard. After sustained load the observed ratios were **1.166×**
+for total user cycles and **1.169×** for the busiest worker. Aggregate
+cycles rose 0.02% while ordinary median wall time rose 16.75%.
+This pattern is consistent with the earlier [clock observation](#zen-4-frequency-during-continuous-scoring).
+The experiment did not track instantaneous frequencies or power limits.
+
+At the measured 7,327,370 cycles, a worker would need about 2.82 GHz
+to finish in 2.60 ms even without descheduling. The ordinary sustained
+median missed both 2.60 ms and the conditional 1.830211 ms wall-time
+threshold. The cycle ratios do not establish either latency target.
+
 ## Five-device recheck with shared KV
 
 At `7bb4c7c` all five targets repeated the [same protocol](#five-device-recheck-with-shared-history).

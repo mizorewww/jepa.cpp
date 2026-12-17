@@ -145,6 +145,44 @@ the median user cycles divided by this bound alongside the wall-time ratio.
 Dynamic clock frequency, scheduling and system calls affect elapsed time. A good
 cycle ratio alone cannot establish the wall-time target.
 
+### Linux CPU team cycles
+
+For the [Zen 4 diagnostic](results.md#zen-4-worker-cycles), select one
+logical CPU per physical core. The following command assumes that CPUs
+0–7 are on different cores. Use the specialized eight-worker build and
+the frozen model and reference.
+
+```sh
+taskset -c 0-7 python bench/latency.py zen4-cpu build model.gguf reference64.bin \
+    --revision "$(git rev-parse --short HEAD)" --mode specialized --team-cycles > cycles.json
+python bench/report.py cycles.json
+```
+
+The harness sets `JEPA_BENCH_TEAM_CYCLES=1` for the child process.
+Leave that variable and `JEPA_BENCH_CYCLES` unset in the parent.
+Neither the latency gate nor the initial process control accepts a
+team cycle trace. Each row in `team_user_cycles` matches one warm
+`samples_ms` value. The caller is first, then the remaining threads
+in increasing Linux task ID order. Column order only applies within a
+process. No task IDs are published.
+
+After warmup, the benchmark checks that the process has exactly the
+requested number of tasks and opens one pinned user-cycle counter per
+task. It reads the caller last before the clock starts and first after
+the clock stops. It fails on counter errors, inactive workers or a change
+in the final task list. This mode requires a fixed worker pool and access
+to Linux user perf events. The counters include user-space scheduling
+and synchronization inside the interval. They exclude time spent in
+the kernel, blocked or descheduled. Reads can perturb subsequent calls,
+so measure ordinary wall time in separate processes.
+
+For each call, sum the counts for aggregate work and take the maximum
+for the busiest worker. For equal shards on distinct Zen 4 physical cores,
+compare those statistics against dense FLOPs divided by 32 and by
+8 × 32 respectively. Take medians **after** aggregating each call.
+The busiest worker can change from call to call. Neither ratio replaces
+the synchronous wall-time gate.
+
 ## Score dispatch
 
 Set `JEPA_TRACE_DISPATCH=1` before creating a context to log each new predictor

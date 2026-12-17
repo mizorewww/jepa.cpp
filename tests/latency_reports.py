@@ -173,7 +173,10 @@ for path in sorted((bench / "results").glob("*.json")):
             check_rejection(record, gpu_modulation_grids=1)
         if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
             # Schema controls only. Do not write synthetic timings to the archive.
-            prefix = {k: v for k, v in record.items() if not k.startswith("avx512_")} | {
+            prefix = {
+                k: v for k, v in record.items()
+                if not k.startswith("avx512_") and k != "team_user_cycles"
+            } | {
                 "avx512_action_rows": [66, 72],
                 "avx512_prefix_rows": [[10, 16, 12], [17, 24, 18]],
             }
@@ -1149,6 +1152,43 @@ def check_modulation(backend, target):
 
 check_modulation("cuda", "4090-laptop")
 check_modulation("hip", "z1-extreme")
+
+
+def check_worker_cycles():
+    results = bench / "results"
+    data = json.loads((results / "zen4-cpu-team-db75d9e.json").read_text())
+    base = json.loads((results / "zen4-cpu-kvshare-883c6c0.json").read_text())
+    for key in ("target", "compiler", "platform", "affinity", "build", "libjepa_sha256"):
+        if data[key] != base[key]:
+            raise AssertionError(f"changed worker cycle configuration {key}")
+    runs = audit(data)
+    order = (ORDER + tuple(1 - i for i in ORDER)) * 2
+    if (data["revision"] != "db75d9e" or data["conditioning_calls"] != 4800
+            or data["core_ids"] != list(range(8)) or len(runs) != len(order)):
+        raise AssertionError("inconsistent Zen 4 counter experiment")
+    if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
+        raise AssertionError("repeated worker timing samples")
+    unique = set()
+    for i, (run, timed) in enumerate(zip(runs, order, strict=True), 1):
+        if (run["order"] != i or run.get("avx512_kv_rows") != [10, 17]
+                or ("team_user_cycles" in run) != bool(timed)):
+            raise AssertionError("incorrect worker cycle order or dispatch")
+        if timed:
+            rows = run["team_user_cycles"]
+            unique.add(tuple(map(tuple, rows)))
+            if any(sum(row) < 1603948544 // 32 for row in rows):
+                raise AssertionError("cycle samples below the Zen 4 dense bound")
+    if len(unique) != sum(order):
+        raise AssertionError("duplicate worker cycle traces")
+    record = {k: v for k, v in data.items() if k != "series"} | runs[1]
+    rows = record["team_user_cycles"]
+    for bad in (None, rows[:-1], [rows[0][:-1]], 0):
+        check_rejection(record, team_user_cycles=bad)
+    for row in (rows[0][:-1], [0] * 8, [1.0] * 8, [True] * 8, [2**64] * 8):
+        check_rejection(record, team_user_cycles=[row] + rows[1:])
+
+
+check_worker_cycles()
 
 
 def check_clock_windows(label, source):
