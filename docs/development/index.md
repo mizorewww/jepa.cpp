@@ -46,3 +46,29 @@ Run `build/jepa-kernel-bench` in a Release build with tools enabled. It reports
 single-threaded GELU and short-attention times in microseconds, after 20 warmups
 and 201 samples. The checksum catches nonfinite output. Use the independent
 `gelu` and `short_attention` CTest cases to verify numerical accuracy.
+
+## Time GPU kernels
+
+Build with `JEPA_TESTS=ON`, `JEPA_GPU_SCORE=ON` and one of `GGML_CUDA=ON`
+or `GGML_HIP=ON`. On the matching GPU, run
+
+```sh
+cmake --build build --target test-gpu-projection
+build/test-gpu-projection --profile > kernels.jsonl
+```
+
+The test runs the first random input directly and captures 32 launches
+on the second input. After four warmup replays, each of 120 samples
+uses device events to time one replay on a private stream. The JSON
+lines report microseconds per launch, including the median, p95 and
+raw samples. The test publishes timings only after checking output
+guards and comparing results with FP64 calculations.
+
+CUDA includes both fused kernels and the individual projection tiles.
+HIP measures the projection tiles. Rows indicate output rows, so the
+64-row fused attention case still reads all 192 inputs. The 64-row
+standalone QKV projection is a diagnostic shape. Both layers of the
+actual scorer project 192 rows. These repeated launches reuse the
+same buffers and omit transfers, packing, normalization, residuals and
+host synchronization. Measure [full API latency](../performance.md#check-the-five-device-challenge)
+separately. Record device clocks and warmup conditions when comparing runs.

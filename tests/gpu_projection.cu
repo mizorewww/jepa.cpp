@@ -1,3 +1,4 @@
+#include "../bench/kernels/gpu_profile.cuh"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -8,13 +9,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#ifdef __HIPCC__
-#include <hip/hip_runtime.h>
-#define GPU(name) hip##name
-#else
-#include <cuda_runtime.h>
-#define GPU(name) cuda##name
-#endif
 
 #ifndef __HIPCC__
 #include "../kernels/gpu/attention.cuh"
@@ -23,6 +17,7 @@
 #include "../kernels/gpu/projection.cuh"
 
 namespace {
+jepa::bench::gpu_profile profile;
 constexpr int B = 64, D = 64, H = 3, W = 2048;
 using jepa::kernels::gpu::proj_parts;
 using jepa::kernels::gpu::splits;
@@ -95,15 +90,16 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
             d_bias.upload(bias);
         }
 
-        if constexpr (Gelu) {
-            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, true>
-                <<<grid, 64>>>(d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows, d_bias.ptr);
-        } else {
-            jepa::kernels::gpu::tiled_projection<N, Inner, Parts>
-                <<<grid, 64>>>(d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows);
-        }
-        check(GPU(GetLastError)(), "tiled_projection launch");
-        check(GPU(DeviceSynchronize)(), "tiled_projection sync");
+        constexpr auto name = Gelu           ? "expand_gelu"
+                              : Inner == W   ? "contract"
+                              : Inner == 256 ? "output"
+                              : N == 768     ? "qkv"
+                              : N == 384     ? "modulation"
+                                             : "action";
+        profile.run(pass, name, rows, [&](GPU(Stream_t) stream) {
+            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu><<<grid, 64, 0, stream>>>(
+                d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows, d_bias.ptr);
+        });
         d_out.download(got);
 
         for (std::size_t i = 0; i < kGuard; ++i) {
@@ -185,8 +181,10 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
     for (int pass = 0; pass < 2; ++pass) {
         const auto input = fill(rows * D, pass ? .8 : .25, state);
         dx.upload(input);
-        gpu::fused_attention<last><<<dim3(16, 4), 192>>>(dx.ptr, packed.ptr, dy.ptr + kGuard);
-        check(cudaGetLastError(), "fused_attention");
+        profile.run(pass, "fused_attention", outputs / 256, [&](cudaStream_t stream) {
+            gpu::fused_attention<last>
+                <<<dim3(16, 4), 192, 0, stream>>>(dx.ptr, packed.ptr, dy.ptr + kGuard);
+        });
         dy.download(got);
         for (std::size_t i = 0; i < kGuard; ++i)
             if (!std::isnan(got[i]) || !std::isnan(got[kGuard + outputs + i]))
@@ -259,9 +257,10 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     for (int pass = 0; pass < 2; ++pass) {
         const auto x = fill(rows * D, pass ? .5 : .25, state);
         dx.upload(x);
-        gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads>>>(
-            dx.ptr, packed.ptr, db.ptr, packed.ptr + D * W, dy.ptr + kGuard, rows);
-        check(cudaGetLastError(), "fused_ffn");
+        profile.run(pass, "fused_ffn", rows, [&](cudaStream_t stream) {
+            gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
+                dx.ptr, packed.ptr, db.ptr, packed.ptr + D * W, dy.ptr + kGuard, rows);
+        });
         dy.download(output);
         for (std::size_t j = 0; j < kGuard; ++j)
             if (!std::isnan(output[j]) || !std::isnan(output[kGuard + count + j]))
@@ -299,8 +298,11 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
 #endif
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     try {
+        profile.enabled = argc == 2 && std::string(argv[1]) == "--profile";
+        if (argc != 1 && !profile.enabled)
+            throw std::invalid_argument("usage: test-gpu-projection [--profile]");
         int devices = 0;
         check(GPU(GetDeviceCount)(&devices), "GetDeviceCount");
         if (devices <= 0) {
@@ -332,7 +334,8 @@ int main() {
         if (!check_case<D, D, 1>(action_rows, state, worst) ||
             !check_case<384, D, 1>(action_rows, state, worst))
             return 1;
-        std::printf("max_abs=%.9g\n", worst);
+        profile.report();
+        std::fprintf(profile.enabled ? stderr : stdout, "max_abs=%.9g\n", worst);
         return 0;
     } catch (const std::exception &e) {
         std::fprintf(stderr, "%s\n", e.what());
