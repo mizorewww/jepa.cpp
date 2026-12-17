@@ -465,6 +465,15 @@ Each uses the same FP32 inputs, 1024 × 1024 shape, four warmup calls,
 Input changes, buffer poisoning and readback are outside product timing.
 Full score timing includes the transfers required by the API.
 
+For a stronger throughput check, run `jepa-gpu-product --wide` twice
+after the score measurements. The 1024 × 1024 inputs, checks and timing
+boundary stay the same. Each 256-thread block computes a 128 × 128 FP32
+tile using 8 × 8 accumulators per thread and a reduction depth of 16.
+This tile is for the independent product. The predictor uses smaller
+tiles to expose enough parallelism on its 64-row and 192-row matrices.
+The [wide product comparison](results.md#wide-gpu-product) includes
+all four product variants. The earlier series below used three.
+
 ```sh
 python bench/compute_gap.py bench/results/cuda-products-beadd36.json \
     bench/results/4090-laptop-beadd36.json

@@ -48,7 +48,8 @@ architectural peak of 1,314.56 GFLOP/s.
 These thresholds use the product rounds from this run. The separate
 [Metal replay comparison](#metal-command-replay) measured a higher product
 rate and gives a tighter necessary threshold of 0.658184 ms. Neither
-measurement supports a 1.5× result on Metal.
+measurement supports a 1.5× result on Metal. A later
+[wide GPU product](#wide-gpu-product) rules out the 1.5× goal on ROCm too.
 
 For the earlier `f9e32bd` measurements, see the
 [previous five-device report](https://github.com/mizorewww/jepa.cpp/blob/beadd36/docs/results.md#five-device-latency-challenge).
@@ -79,6 +80,42 @@ effect of the MLP changes.
 | [Metal products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 0.707221 | Excluded |
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
+
+## Wide GPU product
+
+At `ecd0e95`, we repeated the Linux GPU scoring protocol and then ran
+two additional [FP32 product measurements](performance.md#check-compute-gap-evidence)
+on each GPU. The new 128 × 128 tile reuses each block's inputs across more
+outputs. The scoring kernels retained their original tile sizes. Each GPU
+ran two rounds of ordinary BLAS, packed BLAS, the predictor tile and two
+independent score processes before the additional products.
+
+| Backend and samples | Best of three original probes (GFLOP/s) | Two wide runs (GFLOP/s) | Four score medians (ms) | p95 range (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [ROCm products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-ecd0e95.json) and [scores](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-ecd0e95.json) | 1,037.83 | 1,693.95 / 1,688.49 | 1.9490 / 1.9527 / 1.9486 / 1.9464 | 3.445–3.469 |
+| [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-ecd0e95.json) and [scores](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-ecd0e95.json) | 20,705.09 | 16,031.03 / 16,040.68 | 0.3241 / 0.3240 / 0.3241 / 0.3242 | 0.325–0.346 |
+
+On ROCm, the original probes gave a necessary median of at most
+2.581181 ms. With 1,785,888,768 dense FLOPs and the faster product, the
+threshold drops to 1.581410 ms. All four measured score medians exceed
+the dense compute floor by **at least 1.846×**. The median of medians
+was 1.948824 ms, so latency must fall by at least 18.9% to reach 1.5×.
+The true peak may be higher, which would tighten this requirement.
+
+On CUDA the fastest product remained packed BLAS. The necessary median
+was 0.129380 ms in this series. All eight score processes passed the
+absolute latency budgets, selected candidate 26 and kept maximum absolute
+error below 0.000084. CUDA post-run clocks were 2340 MHz. Separate
+FP64 tests of the wider tile on both devices checked every output on
+two 256-row inputs. Maximum absolute error was below 0.000016.
+
+```sh
+python tests/latency_reports.py
+python bench/compute_gap.py bench/results/hip-products-ecd0e95.json \
+    bench/results/z1-extreme-ecd0e95.json
+python bench/compute_gap.py bench/results/cuda-products-ecd0e95.json \
+    bench/results/4090-laptop-ecd0e95.json
+```
 
 ## Metal command replay
 

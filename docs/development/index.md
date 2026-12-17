@@ -65,6 +65,9 @@ raw samples. The test publishes timings only after checking output
 guards and comparing results with FP64 calculations.
 
 Both backends include the fused MLP and the individual projection tiles.
+The `wide_product` case checks all outputs of a 256 × 1024 by 1024 × 256
+product with guard regions and two independent inputs. This tests the
+128 × 128 tile used by the larger [throughput probe](../results.md#wide-gpu-product).
 CUDA also measures fused attention. Rows indicate output rows, so the
 64-row fused attention case still reads all 192 inputs. The 64-row
 standalone QKV projection is a diagnostic shape. Both layers of the
