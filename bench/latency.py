@@ -257,6 +257,11 @@ def main():
         if output != ["jepa: hip output_depth=16 unroll=4"]:
             raise SystemExit("unexpected HIP output projection schedule")
         record["hip_output_tile"] = [16, 4]
+    direct = [s for s in result.stderr.splitlines() if s.startswith("jepa: hip mlp_direct_depth=")]
+    if direct:
+        if direct != ["jepa: hip mlp_direct_depth=32"]:
+            raise SystemExit("unexpected HIP direct MLP depth")
+        record["hip_mlp_direct_depth"] = 32
     for kind in ("cpu", "gpu", "metal"):
         prefix = f"jepa: {kind} workspace_bytes="
         workspace = [s for s in result.stderr.splitlines() if s.startswith(prefix)]

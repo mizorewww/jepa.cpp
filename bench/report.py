@@ -165,6 +165,10 @@ def audit(record, *, sustained=False):
             tile = run["hip_output_tile"]
             if "hip_qkv_queries" not in run or tile != [16, 4] or any(type(v) is not int for v in tile):
                 raise ValueError("unexpected HIP output projection schedule")
+        if "hip_mlp_direct_depth" in run:
+            depth = run["hip_mlp_direct_depth"]
+            if type(depth) is not int or depth != 32 or "hip_output_tile" not in run:
+                raise ValueError("invalid HIP direct MLP schedule")
         if "cpu_workspace_bytes" in run:
             size = run["cpu_workspace_bytes"]
             if (target["device"] != "CPU" or mode != "specialized"
