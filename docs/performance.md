@@ -207,15 +207,24 @@ projection, bias and SiLU. Each subsequent step replaces the oldest frame
 while preparing the next attention input. The first MLP residual also
 normalizes the next attention input. Each row owns a unique history slot.
 
-Action, modulation and attention products use a 32 × 32 FP32 output tile.
+Action, modulation and attention output projections use a 32 × 32 FP32 tile.
 Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
-thread. HIP also uses these tiles for MLP expansion and contraction,
+thread. HIP also uses these tiles for QKV and both MLP projections,
 applying bias and GELU before storing the intermediate activation.
+
+CUDA packs both QKV matrices once in 384 KiB per context. This replaces
+the 576 KiB QKV intermediate and saves 16 launches per eight-step score.
+Each 192-thread block computes one attention head for four candidates.
+Six warps share the three input frames and QKV products within the block.
+The second predictor block reduces only the newest query. Both layers
+still project all three frames. The dense work count is unchanged.
 
 CUDA packs three pairs of MLP weight matrices once per context into the
 1.5 MiB previously used for intermediate activations. Each 128-thread
 block computes a 32 × 64 FP32 expansion tile, applies bias and GELU in
 shared memory and contracts that tile into one partial sum per output.
+The shared tile interleaves channels for four-row vector stores and
+restores the original channel order on read.
 This saves 24 kernel launches over the eight steps. The rolling history
 update saves another seven on both backends.
 
@@ -226,7 +235,8 @@ update saves another seven on both backends.
 
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
-See the [matched scores and products](results.md#rolling-history-and-fused-mlp).
+See the [CUDA timing comparison](results.md#fused-cuda-attention) and
+[matched CUDA and HIP products](results.md#rolling-history-and-fused-mlp).
 
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must

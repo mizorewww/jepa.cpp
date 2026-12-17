@@ -42,6 +42,53 @@ architectural peak of 1,314.56 GFLOP/s.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Fused CUDA attention
+
+On the RTX 4090 Laptop, we compared the five-device baseline (A),
+fused QKV and attention (B), and the same fusion with interleaved
+MLP activations (C). All 24 processes used the same executable, model,
+input and CUDA settings. Only the loaded library changed. Each process
+timed 120 synchronous FP32 scores after the standard warmup. All chose
+candidate 26 with a maximum absolute error of 0.00008393.
+
+We ran A B C C B A and C B A A B C twice. In the first comparison each
+six-process session began with one round of [independent products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-pair-84ecada.json).
+Four medians exceeded 0.35 ms. The SM clock sampled immediately after
+each of those processes was 1815 MHz, compared with 2340 MHz after the
+other eight. These snapshots cannot establish the clocks during each call.
+
+| Library | Four medians (ms) | Four p95 values (ms) | Passed |
+| --- | ---: | ---: | ---: |
+| [A · 08890c9](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-pair-08890c9.json) | 0.3456 / 0.4276 / 0.3457 / 0.3457 | 0.346 / 0.428 / 0.346 / 0.346 | 3/4 |
+| [B · ea668b3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-pair-ea668b3.json) | 0.3375 / 0.4149 / 0.3375 / 0.4148 | 0.338 / 0.419 / 0.338 / 0.415 | 2/4 |
+| [C · 84ecada](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-pair-84ecada.json) | 0.3292 / 0.3294 / 0.3292 / 0.4112 | 0.331 / 0.338 / 0.330 / 0.412 | 3/4 |
+
+The second comparison ran a [product round before every process](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-warm-84ecada.json).
+Each round used `jepa-gpu-product` with no arguments, then `--packed`
+and `--tiled`. All 12 post-run clock samples were 2340 MHz. We did not
+change clock or power settings. The median of process medians fell
+from 0.346395 to 0.329555 ms, a 4.86% reduction.
+
+| Library | Four medians (ms) | Four p95 values (ms) | Passed |
+| --- | ---: | ---: | ---: |
+| [A · 08890c9](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-warm-08890c9.json) | 0.3458 / 0.3459 / 0.3472 / 0.3469 | 0.377 / 0.365 / 0.366 / 0.347 | 4/4 |
+| [B · ea668b3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-warm-ea668b3.json) | 0.3375 / 0.3376 / 0.3391 / 0.3385 | 0.350 / 0.354 / 0.339 / 0.354 | 4/4 |
+| [C · 84ecada](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-warm-84ecada.json) | 0.3295 / 0.3294 / 0.3296 / 0.3303 | 0.347 / 0.330 / 0.330 / 0.349 | 4/4 |
+
+The [compute audit](performance.md#check-compute-gap-evidence) still rules
+out the 1.5× goal. The second schedule requires at most 0.128980 ms.
+Use these commands to check both schedules, including the misses.
+
+```sh
+python tests/latency_reports.py
+for series in pair warm
+do
+    python bench/report.py bench/results/4090-laptop-"$series"-*.json
+    python bench/compute_gap.py bench/results/cuda-products-"$series"-84ecada.json \
+        bench/results/4090-laptop-"$series"-84ecada.json
+done
+```
+
 ## Candidate scoring
 
 The workload is a trained FP32 LeWM with a three-frame history, 64 candidates, eight future
