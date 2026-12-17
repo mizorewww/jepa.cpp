@@ -57,12 +57,10 @@ inline void activate4(__m512 *values) {
 
 // The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint
 // output tiles and retains its partial sums across contiguous K panels.
-template <bool activate, size_t K, size_t PanelK = K>
+template <bool activate, size_t K>
 inline void project_impl(const float *x, const float *panels, const float *bias, float *y, size_t m,
-                         size_t n, size_t inner, int tid, int threads, bool accumulate = false) {
-    static_assert(PanelK >= K);
+                         size_t n, size_t inner, int tid, int threads) {
     const size_t k = K ? K : inner;
-    const size_t panel_k = PanelK ? PanelK : inner;
     const size_t tiles = m / 8, total = tiles * (n / 32), end = total * (tid + 1) / threads;
     for (size_t tile = total * tid / threads; tile < end;) {
         const size_t col = (tile / tiles) * 32, first = tile % tiles;
@@ -73,15 +71,15 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
                 auto *dst = y + b * 8 * n + col;
                 __m512 lo[8], hi[8];
                 for (int r = 0; r < 8; ++r) {
-                    lo[r] = start || accumulate ? _mm512_loadu_ps(dst + r * n)
-                            : bias              ? _mm512_loadu_ps(bias + col)
-                                                : _mm512_setzero_ps();
-                    hi[r] = start || accumulate ? _mm512_loadu_ps(dst + r * n + 16)
-                            : bias              ? _mm512_loadu_ps(bias + col + 16)
-                                                : _mm512_setzero_ps();
+                    lo[r] = start  ? _mm512_loadu_ps(dst + r * n)
+                            : bias ? _mm512_loadu_ps(bias + col)
+                                   : _mm512_setzero_ps();
+                    hi[r] = start  ? _mm512_loadu_ps(dst + r * n + 16)
+                            : bias ? _mm512_loadu_ps(bias + col + 16)
+                                   : _mm512_setzero_ps();
                 }
                 for (size_t i = start; i < stop; ++i) {
-                    const float *w = panels + col * panel_k + i * 32;
+                    const float *w = panels + col * k + i * 32;
                     const auto w0 = _mm512_loadu_ps(w), w1 = _mm512_loadu_ps(w + 16);
 #pragma GCC unroll 8
                     for (int r = 0; r < 8; ++r) {
