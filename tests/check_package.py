@@ -45,6 +45,14 @@ def check_symlinks(root: Path) -> None:
 
 
 def check_layout(root: Path, lib_name: str) -> None:
+    # Match the package layout produced by CPack, including both notices.
+    notices = list((root / "share/doc").glob("*/ggml-LICENSE"))
+    if len(notices) != 1 or not notices[0].is_file() or not notices[0].read_bytes().strip():
+        raise SystemExit("missing, empty or ambiguous ggml-LICENSE in package")
+    license_file = notices[0].with_name("LICENSE")
+    source = Path(__file__).resolve().parents[1] / "LICENSE"
+    if not license_file.is_file() or license_file.read_bytes() != source.read_bytes():
+        raise SystemExit("package LICENSE does not match the project LICENSE")
     libdirs = list(
         dict.fromkeys(
             p.resolve()
