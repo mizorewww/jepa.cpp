@@ -260,22 +260,40 @@ struct gpu_score final : scorer {
     float *buffer = nullptr, *host = nullptr;
     struct workspace {
         float input[input_size], costs[B], mod[2][actions * 384];
-        float history[H * B * D], state[H * B * D], h[H * B * D], mixed[H * B * 256];
+        float history[H * B * D], state[H * B * D];
+#ifndef __HIPCC__
+        float h[H * B * D];
+#endif
+        float mixed[H * B * 256];
         float proj[splits * H * B * D];
         float stats[32], noise[noise_size];
+
+        float *conditioned() {
+#ifdef __HIPCC__
+            // QKV consumes the conditioned rows before attention writes mixed.
+            // Output projection consumes mixed before the next conditioning.
+            static_assert(sizeof(mixed) >= H * B * D * sizeof(float));
+            return mixed;
+#else
+            // CUDA reads the conditioned rows and writes mixed in one kernel.
+            return h;
+#endif
+        }
     };
-    static_assert(offsetof(workspace, mod) % 16 == 0 && offsetof(workspace, h) % 16 == 0 &&
-                  offsetof(workspace, mixed) % 16 == 0 && offsetof(workspace, proj) % 16 == 0);
+    static_assert(offsetof(workspace, mod) % 16 == 0 && offsetof(workspace, mixed) % 16 == 0 &&
+                  offsetof(workspace, proj) % 16 == 0);
     static_assert(sizeof(workspace::mixed) >= actions * D * sizeof(float) &&
                   sizeof(workspace::proj) >= actions * D * sizeof(float));
 #ifdef __HIPCC__
     static_assert(sizeof(workspace::proj) >= H * B * 768 * sizeof(float));
+#else
+    static_assert(offsetof(workspace, h) % 16 == 0);
 #endif
     void mlp(int rows, affine up, affine down, workspace &v) {
         static_assert(D == gpu::mlp::width && W == splits * D * gpu::mlp::panels &&
                       B % gpu::mlp::rows == 0);
         gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
-            v.h, up.weight, up.bias, down.weight, v.proj, rows);
+            v.conditioned(), up.weight, up.bias, down.weight, v.proj, rows);
     }
     template <bool last> void block(int t, workspace &v) {
         const block64 &b = w.block[last];
@@ -283,20 +301,21 @@ struct gpu_score final : scorer {
         constexpr int rows = last ? B : H * B;
         float *state = v.state + (H * B - rows) * D;
         if constexpr (!last)
-            condition<0><<<H * B, 32, 0, stream>>>(v.state, v.h, v.proj, w.down.bias, v.mod[0],
-                                                   b.modulation.bias, b.attention_norm, w.position,
-                                                   v.history, nullptr, nullptr, t);
+            condition<0><<<H * B, 32, 0, stream>>>(v.state, v.conditioned(), v.proj, w.down.bias,
+                                                   v.mod[0], b.modulation.bias, b.attention_norm,
+                                                   w.position, v.history, nullptr, nullptr, t);
 #ifdef __HIPCC__
         // Conditioning has consumed the previous split projection. The
         // attention kernel reads [H*B,768] before projection reuses it.
         float *qkv = v.proj;
         static_assert(B == gpu::qkv_tile);
         gpu::tiled_projection<768, D, 1, false, false, last ? 2 : 1>
-            <<<dim3(768 / gpu::qkv_tile, H), 64, 0, stream>>>(v.h, b.qkv.weight, qkv, H * B);
+            <<<dim3(768 / gpu::qkv_tile, H), 64, 0, stream>>>(v.conditioned(), b.qkv.weight, qkv,
+                                                              H * B);
         attention<last><<<rows, 128, 0, stream>>>(qkv, v.mixed);
 #else
         gpu::fused_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(
-            v.h, b.qkv.weight, v.mixed);
+            v.conditioned(), b.qkv.weight, v.mixed);
 #endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
@@ -314,16 +333,17 @@ struct gpu_score final : scorer {
     void finish_block(int t, workspace &v, float *state, const float *mod) {
         const block64 &b = w.block[last];
         constexpr int rows = last ? B : H * B;
-        condition<1, last, common><<<rows, 32, 0, stream>>>(
-            state, v.h, v.proj, b.projection.bias, mod, b.modulation.bias, b.mlp_norm, nullptr);
+        condition<1, last, common><<<rows, 32, 0, stream>>>(state, v.conditioned(), v.proj,
+                                                            b.projection.bias, mod,
+                                                            b.modulation.bias, b.mlp_norm, nullptr);
         if constexpr (common)
             mlp(prefix_tile<common>::rows, b.up, b.down, v);
         else
             mlp(rows, b.up, b.down, v);
-        condition<2, last, common>
-            <<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
-                                      last ? w.norm : w.block[1].attention_norm, nullptr, nullptr,
-                                      v.mod[1] + window_start(t) * 384, w.block[1].modulation.bias);
+        condition<2, last, common><<<rows, 32, 0, stream>>>(
+            state, v.conditioned(), v.proj, b.down.bias, mod, b.modulation.bias,
+            last ? w.norm : w.block[1].attention_norm, nullptr, nullptr,
+            v.mod[1] + window_start(t) * 384, w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
         // Two disjoint [actions,D] tiles live only through modulation.
