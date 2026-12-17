@@ -1,7 +1,7 @@
 {
   "revision": "d7a2347",
   "platform": "macOS-27.2.1-arm64-64bit",
-  "compiler": "Homebrew clang 23.1.7",
+  "compiler": "Apple clang 21.0.0 (clang-2100.5.3.3)",
   "device": "Apple M3 Max",
   "executable_sha256": "e54ee50e12e6d534d615f7fe3485c3414ec44dacb450403019d014a736abfc12",
   "series": [
