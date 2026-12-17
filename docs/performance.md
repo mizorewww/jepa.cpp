@@ -489,8 +489,8 @@ four-worker Apple silicon path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
 for CUDA, HIP and older full-QKV Metal scores. Use `--specialized metal`
-for four-query Metal scores (specialized from `5486c2d`, persistent at
-`13f5093`). Use `--specialized metal-persistent` for persistent scores
+for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
+`13f5093`). Use `--specialized metal-prefix` for specialized FP32 Metal from `7531558`. Use `--specialized metal-persistent` for persistent scores
 from `5ae508a`. Supply the
 `--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
@@ -525,6 +525,17 @@ candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.
 Replace `6 × 64 × 768` in P by `(6 × 2 + 4) × 64 × 256` for
 F = 1,752,334,336. The trace records the number of Q rows per candidate
 per step. Keep full and compact schedules separate for `compute_gap.py`.
+
+From `7531558`, the specialized FP32 Metal scorer keeps the four-query
+schedule and shares the first block's MLP for the two common history
+frames at step zero and one remaining frame at step one. The first
+candidate action already differs at frame two of step zero. The first
+two steps need 66 and 129 distinct rows. Deduct
+3 × 63 × 2 × (2 × 64 × 2048) = 99,090,432 FLOPs from the four-query
+count. This gives 1,653,243,904 useful FLOPs. Each shared frame occupies
+one eight-row tile, so 80 and 136 rows execute. The 21 extra rows
+add 11,010,048 FLOPs to the executed count only. Packed MLPs and
+persistent rollouts retain their own schedules.
 
 Persistent Metal at `5ae508a` projects three Q rows and six K/V pairs.
 The first causal row copies V and each remaining query evaluates all three

@@ -121,6 +121,33 @@ a complete score at or below 0.668617 ms for 1.5×. The
 [faster earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-sums-fb58013.json) tightens
 this to 0.607600 ms. Both exclude a 1.5× result.
 
+## Shared history in the Metal MLP
+
+On M3 Max, `7531558` reduces first-block MLP work on the first two
+steps of the trained LeWM FP32 profile. Both versions use 118 recorded
+commands, return all 64 costs and select candidate 26. The largest
+absolute error against the reference was 0.00008392334 in both versions.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `7f966cd` | [0.810406](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefix-7f966cd.json) | [0.834448](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefixrev-7f966cd.json) | 0.818083 | 1.368896 |
+| `7531558` | [0.813094](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefix-7531558.json) | [0.804052](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefixrev-7531558.json) | 0.810490 | 1.366292 |
+
+Each column reports the median of the corresponding per-process statistic
+over four or eight processes with 120 warm scores each. Four of eight
+pairs improved. The 0.93% aggregate reduction is too small to establish
+a consistent wall-time gain. The first candidate process took 65.20 ms
+on its first call. All other uninstrumented candidate first calls took
+less than 6 ms. Separate command-buffer measurements put GPU time at
+[0.606302 ms before](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefixtimed-7f966cd.json)
+and [0.601250 ms after](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-mtlprefixtimed-7531558.json).
+
+The [useful count](performance.md#native-scorer-work-counts) falls by
+5.65%. The [independent product runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-mtlprefixtimed-7531558.json)
+reached 3849.53 GFLOP/s on this revision. That observed rate gives a
+necessary threshold of 0.644199 ms for 1.5×. All eight warm medians
+miss it. A higher hardware ceiling would tighten the threshold further.
+
 ## Compact Metal queries and fused MLP
 
 On M3 Max, compare `09710a3` with `d9d97f9` on the same trained LeWM
