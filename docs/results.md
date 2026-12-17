@@ -530,3 +530,23 @@ budget under shared load. Metal met the median budget with a large p95
 variation. Faster products tighten the necessary thresholds to at most
 1.5582 ms for CPU and 0.6857 ms for Metal under the same dense schedule.
 These limits supersede the earlier, weaker ones for the same hardware.
+
+### Same code at lower system load
+
+At `31ea969`, the runtime and benchmark binaries were built from the same
+sources as `811ca50`. The one-minute load average was 8.32 at both ends
+of the run. With the same measurement order and
+[product checks](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-31ea969.json),
+all four medians passed their device targets. All series selected candidate
+26 and matched the FP32 oracle. These results show variation across runs.
+They do not establish that system load alone caused the difference.
+
+| Path | Product GFLOP/s | Score median (ms) | p95 (ms) | Minimum ratio to dense compute bound |
+| --- | ---: | ---: | ---: | ---: |
+| [4 CPU workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-31ea969.json) | 1671.79 / 1671.71 | 2.261 / 2.262 | 2.335 / 2.366 | 2.11× / 2.11× |
+| [Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-31ea969.json) | 2464.75 / 4082.29 | 1.236 / 1.268 | 1.379 / 1.424 | 2.82× / 2.89× |
+
+These ratios use only the products from this repeat. Across both revisions,
+the strongest necessary thresholds are at most 1.5582 ms on four CPU workers
+and 0.6563 ms on Metal. The [gap checker](performance.md#check-compute-gap-evidence)
+recomputes each revision separately.
