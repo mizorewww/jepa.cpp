@@ -199,18 +199,19 @@ def check_pairs(target, experiment, before, after):
     return records[1]
 
 
-def check_gpu_events(backend, target):
+def check_gpu_events(backend, label, score, wide=False):
     results = bench / "results"
-    candidate = check_pairs(target, "mlp", "84ecada", "f9e32bd")
-    events = json.loads((results / f"{backend}-kernels-mlp-f9e32bd.json").read_text())
+    events = json.loads((results / f"{backend}-kernels-{label}.json").read_text())
     for field in ("revision", "compiler", "driver", "platform"):
-        if events.get(field) != candidate.get(field):
+        if events.get(field) != score.get(field):
             raise AssertionError(f"mismatched GPU event configuration {field}")
     names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
     if backend == "cuda":
         names.add("fused_attention")
     expected = {(name, rows) for name in names for rows in (64, 192)}
     expected.update({("action", 640), ("modulation", 640)})
+    if wide:
+        expected.add(("wide_product", 256))
     for row in events["series"]:
         expected.remove((row["kernel"], row["rows"]))
         values = row["samples_us"]
@@ -226,8 +227,22 @@ def check_gpu_events(backend, target):
         raise AssertionError(f"missing GPU event timings {expected}")
 
 
-check_gpu_events("hip", "z1-extreme")
-check_gpu_events("cuda", "4090-laptop")
+for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
+    candidate = check_pairs(target, "mlp", "84ecada", "f9e32bd")
+    check_gpu_events(backend, "mlp-f9e32bd", candidate)
+    candidate = check_pairs(target, "rows", "ecd0e95", "6c1f09e")
+    results = bench / "results"
+    base = json.loads((results / f"{target}-rows-ecd0e95.json").read_text())
+    original = json.loads((results / f"{target}-ecd0e95.json").read_text())
+    if base["libjepa_sha256"] != original["libjepa_sha256"]:
+        raise AssertionError("incorrect baseline library for the MLP tile comparison")
+    check_gpu_events(backend, "rows-ecd0e95", base, wide=True)
+    check_gpu_events(backend, "rows-6c1f09e", candidate, wide=True)
+    products = json.loads((results / f"{backend}-products-rows-6c1f09e.json").read_text())
+    order = [backend, backend + "-packed", backend + "-tiled"] * 4 + [backend + "-wide"] * 2
+    if [r["target"] for r in products["series"]] != order:
+        raise AssertionError("incorrect product order for the MLP tile comparison")
+
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")
 check_pairs("m3-max-metal", "split", "14b9bab", "9ee6603")
