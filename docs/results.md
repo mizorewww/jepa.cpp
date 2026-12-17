@@ -570,3 +570,27 @@ candidates for all eight steps. That limits the prediction loop to eight
 independent threadgroups. The existing specialized scorer launches more
 groups per matrix product and was faster in both comparisons. Both paths
 remain opt-in. Neither reached the earlier 0.6563 ms necessary threshold.
+
+### Four-worker normalization
+
+Apple Clang emitted scalar loads and stores for a loop that indexed
+accumulators with a remainder. At `d7173be` eight lanes are explicit and
+the outer loop stays rolled. The M3 Max now uses vector FP32 adds while
+retaining the original summation order. The work count is unchanged.
+
+Both sessions used the same executable and alternated the shared libraries
+in the order baseline, candidate, candidate, baseline. The archives include
+the library hashes. Each entry is one process with 120 warm calls. The
+second session followed a break for local training.
+
+| Revision | Session | Medians (ms) | p95 (ms) | Medians ≤ 2.70 ms |
+| --- | --- | ---: | ---: | ---: |
+| [Baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-5b6f392.json) | 1 | 2.962 / 2.829 | 5.127 / 5.575 | 0/2 |
+| [Vectorized](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-d7173be.json) | 1 | 2.988 / 2.582 | 4.938 / 4.621 | 1/2 |
+| Baseline | 2 | 2.267 / 2.252 | 3.109 / 2.379 | 2/2 |
+| Vectorized | 2 | 2.043 / 2.138 | 3.291 / 2.262 | 2/2 |
+
+All eight runs returned candidate 26 with maximum absolute error 0.0000611
+or less. The improvement in the second session did not hold across every
+comparison in the first. Even the shortest median exceeded the earlier
+1.5582 ms necessary threshold.
