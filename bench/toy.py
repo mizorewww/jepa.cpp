@@ -10,18 +10,22 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-import torch
-import torch.nn.functional as F
-from cleanjepa.worlds import toy
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "bindings" / "python"))
 import jepa
 
-IMAGENET_MEAN = torch.tensor((0.485, 0.456, 0.406), dtype=torch.float32).view(1, 3, 1, 1)
-IMAGENET_STD = torch.tensor((0.229, 0.224, 0.225), dtype=torch.float32).view(1, 3, 1, 1)
+IMAGENET_MEAN = np.array((0.485, 0.456, 0.406), dtype=np.float32).reshape(1, 3, 1, 1)
+IMAGENET_STD = np.array((0.229, 0.224, 0.225), dtype=np.float32).reshape(1, 3, 1, 1)
 METHODS = {"cem": 0, "mppi": 1}
-F32_PARAMS = ("init_std", "min_std", "momentum", "temperature", "action_min", "action_max")
+F32_PARAMS = (
+    "init_std",
+    "min_std",
+    "momentum",
+    "temperature",
+    "action_min",
+    "action_max",
+)
 
 
 def _load_action_stats(bundle: Path, cfg: jepa.Config) -> tuple[np.ndarray, np.ndarray]:
@@ -31,7 +35,11 @@ def _load_action_stats(bundle: Path, cfg: jepa.Config) -> tuple[np.ndarray, np.n
     fs = (
         bcfg["frameskip"]
         if bcfg.get("frameskip") is not None
-        else (bcfg["data"].get("frameskip") if isinstance(bcfg.get("data"), dict) else None)
+        else (
+            bcfg["data"].get("frameskip")
+            if isinstance(bcfg.get("data"), dict)
+            else None
+        )
     )
     if (
         data.get("format") != "cleanjepa/v2"
@@ -56,14 +64,66 @@ def _load_action_stats(bundle: Path, cfg: jepa.Config) -> tuple[np.ndarray, np.n
     return mean, std
 
 
-def _prep_frame(pos: torch.Tensor, render_size: int, img_size: int) -> np.ndarray:
-    px = toy.render(pos, size=render_size, dtype=torch.uint8).float().mul_(1.0 / 255.0)
-    if render_size != img_size:
-        px = F.interpolate(px, size=(img_size, img_size), mode="bilinear", align_corners=False)
-    return np.ascontiguousarray(((px - IMAGENET_MEAN) / IMAGENET_STD).numpy(), dtype=np.float32)
+def _prep_frame(pos: np.ndarray, render_size: int, img_size: int) -> np.ndarray:
+    if render_size == img_size:
+        # Toy Square has a four-pixel white square and rounds ties up.
+        x, y = np.floor(pos[0] * (render_size - 4) + 0.5).astype(int)
+        px = np.zeros((1, 3, img_size, img_size), dtype=np.float32)
+        px[:, :, y : y + 4, x : x + 4] = 1.0
+    else:
+        import torch
+        import torch.nn.functional as F
+        from cleanjepa.worlds import toy
+
+        px = (
+            toy.render(torch.from_numpy(pos), size=render_size, dtype=torch.uint8)
+            .float()
+            .mul_(1.0 / 255.0)
+        )
+        px = F.interpolate(
+            px, size=(img_size, img_size), mode="bilinear", align_corners=False
+        ).numpy()
+    return np.ascontiguousarray((px - IMAGENET_MEAN) / IMAGENET_STD, dtype=np.float32)
 
 
-@torch.no_grad()
+def tasks(args):
+    params = {
+        key: getattr(args, key)
+        for key in ("seed", "tasks", "reach_steps", "step_size", "threshold")
+    }
+    if args.cases:
+        data = json.loads(args.cases.read_text())
+        if data["params"] != params:
+            raise ValueError("Toy Square task parameters differ from saved cases")
+        positions = np.asarray(data["positions"], dtype=np.float32)
+        if (
+            positions.shape != (2, args.tasks, 2)
+            or not ((positions >= 0) & (positions <= 1)).all()
+        ):
+            raise ValueError("invalid Toy Square positions")
+        return positions
+    import torch
+    from cleanjepa.worlds import toy
+
+    positions = np.stack(
+        [
+            x.numpy()
+            for x in toy.sample_tasks(
+                args.tasks,
+                args.reach_steps,
+                args.step_size,
+                args.threshold,
+                torch.Generator().manual_seed(args.seed),
+            )
+        ]
+    )
+    if args.save_cases:
+        args.save_cases.write_text(
+            json.dumps({"params": params, "positions": positions.tolist()}) + "\n"
+        )
+    return positions
+
+
 def run(args: argparse.Namespace) -> dict:
     horizon, budget = (
         (args.reach_steps if args.horizon is None else args.horizon),
@@ -72,7 +132,7 @@ def run(args: argparse.Namespace) -> dict:
     if (
         min(args.tasks, args.threads, args.reach_steps, horizon, budget) < 1
         or args.seed < 0
-        or args.size < toy.SQUARE
+        or args.size < 4
         or args.step_size <= 0
         or not 0 < args.threshold < 0.5
         or any(
@@ -89,13 +149,7 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError(f"Toy Square requires action_dim=2 world model, got {cfg}")
         act_mean, act_std = _load_action_stats(args.bundle, cfg)
         rest_norm = (-act_mean / act_std).astype(np.float32)
-        starts, goals = toy.sample_tasks(
-            args.tasks,
-            args.reach_steps,
-            args.step_size,
-            args.threshold,
-            torch.Generator().manual_seed(args.seed),
-        )
+        starts, goals = tasks(args)
         with model.context(device=args.device, threads=args.threads) as ctx:
             options = {
                 k: getattr(args, k)
@@ -108,10 +162,10 @@ def run(args: argparse.Namespace) -> dict:
             h = cfg.history
             episodes, lat_ms = [], []
             for i in range(args.tasks):
-                pos, goal_pos = starts[i : i + 1].clone(), goals[i : i + 1]
+                pos, goal_pos = starts[i : i + 1].copy(), goals[i : i + 1]
                 goal_z = ctx.encode(_prep_frame(goal_pos, args.size, cfg.image_size))[0]
                 states, past = None, np.repeat(rest_norm[None], h - 1, axis=0)
-                dist, taken = float((pos - goal_pos).norm().item()), 0
+                dist, taken = float(np.linalg.norm(pos - goal_pos)), 0
                 while dist >= args.threshold and taken < budget:
                     obs_px = _prep_frame(pos, args.size, cfg.image_size)
                     t0 = time.perf_counter()
@@ -127,20 +181,24 @@ def run(args: argparse.Namespace) -> dict:
                     plan_buf = ctx.plan(states, past, goal_z, current)
                     t1 = time.perf_counter()
                     lat_ms.append(((t1 - t0) * 1000.0, (t1 - tp0) * 1000.0))
-                    exec_raw = np.clip(plan_buf[0] * act_std + act_mean, -1.0, 1.0).astype(
-                        np.float32
-                    )
-                    pos = toy.step(pos, torch.from_numpy(exec_raw)[None], args.step_size)
+                    exec_raw = np.clip(
+                        plan_buf[0] * act_std + act_mean, -1.0, 1.0
+                    ).astype(np.float32)
+                    pos = np.clip(pos + args.step_size * exec_raw[None], 0.0, 1.0)
                     taken += 1
                     if h > 1:
                         past = np.concatenate(
                             [past[1:], ((exec_raw - act_mean) / act_std)[None]], axis=0
                         )
-                    dist = float((pos - goal_pos).norm().item())
+                    dist = float(np.linalg.norm(pos - goal_pos))
                 episodes.append((dist < args.threshold, taken, dist))
 
     def _pct(vals: list[float]) -> tuple[float, float]:
-        return (float(np.median(vals)), float(np.percentile(vals, 95))) if vals else (0.0, 0.0)
+        return (
+            (float(np.median(vals)), float(np.percentile(vals, 95)))
+            if vals
+            else (0.0, 0.0)
+        )
 
     dec_med, dec_p95 = _pct([x[0] for x in lat_ms])
     plan_med, plan_p95 = _pct([x[1] for x in lat_ms])
@@ -169,7 +227,10 @@ def run(args: argparse.Namespace) -> dict:
             "history": cfg.history,
             "dim": cfg.dim,
             "action_dim": cfg.action_dim,
-            **{k: int(getattr(params, k)) for k in ("horizon", "samples", "iterations", "elites")},
+            **{
+                k: int(getattr(params, k))
+                for k in ("horizon", "samples", "iterations", "elites")
+            },
             **{k: float(f"{getattr(params, k):.7g}") for k in F32_PARAMS},
         },
         "successes": len(succ),
@@ -199,6 +260,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     for a in ("bundle", "model", "--lib", "--out"):
         p.add_argument(a, type=Path)
+    cases = p.add_mutually_exclusive_group()
+    cases.add_argument(
+        "--cases", type=Path, help="Load exact Toy Square task positions from JSON"
+    )
+    cases.add_argument(
+        "--save-cases", type=Path, help="Save CleanJepa task positions to JSON"
+    )
     p.add_argument("--device", default="CPU")
     p.add_argument("--planner", choices=tuple(METHODS), default="cem")
     for k, d in (
@@ -214,7 +282,11 @@ def main(argv: list[str] | None = None) -> None:
         ("elites", None),
     ):
         p.add_argument(f"--{k.replace('_', '-')}", type=int, default=d)
-    for k, d in (("threshold", 0.1), ("step_size", 0.15), *((n, None) for n in F32_PARAMS)):
+    for k, d in (
+        ("threshold", 0.1),
+        ("step_size", 0.15),
+        *((n, None) for n in F32_PARAMS),
+    ):
         p.add_argument(f"--{k.replace('_', '-')}", type=float, default=d)
     args = p.parse_args(argv)
     text = json.dumps(run(args), indent=2)

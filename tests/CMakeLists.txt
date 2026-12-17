@@ -63,6 +63,8 @@ if(JEPA_PARITY)
     set_tests_properties(reference64 PROPERTIES FIXTURES_SETUP reference64)
     add_test(NAME lewm64 COMMAND jepa-parity ${sample}/lewm64)
     set_tests_properties(lewm64 PROPERTIES FIXTURES_REQUIRED reference64)
+    add_test(NAME toy_cases COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/toy_cases.py)
     add_test(NAME work_count COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tests/bound.py ${sample}/model.gguf)
     set_tests_properties(work_count PROPERTIES FIXTURES_REQUIRED reference)
