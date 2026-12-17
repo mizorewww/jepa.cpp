@@ -78,6 +78,11 @@ def limits(product_record, score_record):
     runs = audit(score_record)
     if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
+    # Earlier Accelerate builds evaluated five causal pairs in both blocks.
+    counts = {r.get("apple_attention_pairs", pairs) for r in runs}
+    if len(counts) != 1:
+        raise ValueError("mixed attention schedules require separate bounds")
+    pairs = counts.pop()
     # Older specialized and persistent Metal scores project all six Q rows.
     queries = {r.get("metal_qkv_queries", 6) for r in runs}
     if len(queries) != 1:

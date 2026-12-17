@@ -155,6 +155,11 @@ def main():
         "met_latency_target": passed,
         "samples_ms": samples,
     }
+    pairs = re.findall(r"^jepa: apple attention_pairs=(\d+)$", result.stderr, re.MULTILINE)
+    if pairs:
+        if len(pairs) != 1:
+            raise SystemExit("expected one Apple CPU attention schedule")
+        record["apple_attention_pairs"] = int(pairs[0])
     queries = re.findall(r"^jepa: metal qkv_queries=(\d+)$", result.stderr, re.MULTILINE)
     if queries:
         if len(queries) != 1:

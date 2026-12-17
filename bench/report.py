@@ -67,6 +67,15 @@ def audit(record):
                 wall = run["first_ms"] if i == 0 else samples[i - 5] if i >= 5 else None
                 if wall is not None and encode + wait > wall + 1e-5:
                     raise ValueError("Metal intervals exceed synchronous score")
+        if "apple_attention_pairs" in run:
+            pairs = run["apple_attention_pairs"]
+            if (
+                record["target"] != "m3-max-cpu"
+                or mode != "specialized"
+                or type(pairs) is not int
+                or pairs != 8
+            ):
+                raise ValueError("unexpected Apple CPU attention schedule")
         if "metal_qkv_queries" in run:
             queries = run["metal_qkv_queries"]
             if (

@@ -54,6 +54,7 @@ if __name__ == "__main__":
             ("metal", 9 + 3),
             ("metal-persistent", 6 + 3),
             ("cpu", 5 + 5),
+            ("apple", 5 + 3),
             ("avx512", 5 + 3),
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
