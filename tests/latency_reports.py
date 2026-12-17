@@ -755,6 +755,41 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
+def check_zen_conditioning():
+    results = bench / "results"
+    label = "zen4-cpu-cond4"
+    records = [
+        json.loads((results / f"{label}-{rev}.json").read_text())
+        for rev in ("390cb5b", "968e1e8")
+    ]
+    sustained = json.loads((results / "sustained" / f"{label}.json").read_text())
+    order = ORDER + tuple(1 - i for i in ORDER)
+    for i, record in enumerate(records):
+        if (
+            record["target"] != "zen4-cpu" or record["affinity"] != "0-7"
+            or record["revision"] != ("390cb5b", "968e1e8")[i]
+            or records[0]["libjepa_sha256"] == records[1]["libjepa_sha256"]
+        ):
+            raise AssertionError("invalid Zen conditioning build")
+        for key in record.keys() - {"revision", "libjepa_sha256", "target_ms", "series"}:
+            if record[key] != sustained[key]:
+                raise AssertionError(f"inconsistent Zen conditioning metadata {key}")
+        runs = audit(record)
+        if [r["order"] for r in runs] != [j for j, b in enumerate(order, 1) if i == b]:
+            raise AssertionError("incorrect Zen conditioning order")
+        if any("avx512_prefix_rows" not in r or r["max_abs"] > 1e-4 for r in runs):
+            raise AssertionError("missing Zen prefix or inaccurate scores")
+    audit_sustained_runs(label, sustained, [records[b] for b in order])
+    for runs in (sorted(records[0]["series"] + records[1]["series"], key=lambda r: r["order"]),
+                 sustained["series"]):
+        for run, build in zip(runs, order):
+            if run.get("avx512_condition_rows") != (4 if build else None):
+                raise AssertionError("incorrect Zen conditioning dispatch")
+
+
+check_zen_conditioning()
+
+
 def check_gpu_duration(revision):
     results = bench / "results"
     for target, backend in (("4090-laptop", "cuda"), ("z1-extreme", "hip")):

@@ -1243,6 +1243,50 @@ python bench/compute_gap.py bench/results/apple-products-ring-f0a92e3.json \
     bench/results/m3-max-metal-ring-f0a92e3.json
 ```
 
+## Zen 4 four-row conditioning
+
+At `968e1e8` each AVX-512 worker processes four rows of 64 channels
+together for normalization and modulation. Transposing the eight partial
+sums keeps the original addition order within each row. The first two
+windows retain shared prefix reuse. A tail of one or two rows uses the
+single-row implementation. The full scorer matched all 56 FP32 arrays
+from `390cb5b` across two models, four worker counts, scores and plans.
+
+On the Z1 Extreme, one native GCC 16.2.1 run of
+`taskset -c 0 build/jepa-kernel-bench` gave these single-thread times in
+microseconds after 20 warmups and 201 samples per case.
+
+| Rows | Single median | Single p95 | Four-row median | Four-row p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 0.41 | 0.42 | 0.20 | 0.20 |
+| 10 | 0.50 | 0.51 | 0.30 | 0.31 |
+| 17 | 0.84 | 0.84 | 0.42 | 0.43 |
+| 24 | 1.16 | 1.17 | 0.53 | 0.54 |
+
+### Full scores on eight workers
+
+We pinned the frozen FP32 workload to CPUs 0–7. The same executable
+loaded [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cond4-390cb5b.json)
+and [B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cond4-968e1e8.json)
+in AB BA BA AB order for 120 calls per process, then in the same order
+for 1,920 calls per process. We reversed the build order for a second
+long series, then repeated the short tests in that reversed order.
+Each process timed its first call separately and warmed up three times.
+
+| Phase | A median (ms) | B median (ms) | A p95 (ms) | B p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Short before sustained | 2.396247 | 2.389793 | 2.442271 | 2.428636 |
+| [Sustained, pooled](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-cond4.json) | 2.857367 | 2.848476 | 3.034504 | 2.892535 |
+| Short after sustained | 2.875059 | 2.864056 | 2.906481 | 2.900775 |
+
+Short rows report medians of four process statistics. B won six of
+eight short pairs and five of eight sustained pairs. Over 15,360
+sustained calls per build the median fell 0.31%. Two A processes
+had p95 above 4 ms. The results do not establish a repeatable tail
+improvement. Both builds exceeded 2.60 ms under sustained load.
+All runs selected candidate 26 with maximum absolute error 0.00006104.
+The dense work bound is unchanged.
+
 ## Zen 4 panel pairs
 
 At `d44d971` the AVX-512 MLP reuses a broadcast across two packed
