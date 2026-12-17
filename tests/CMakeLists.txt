@@ -226,6 +226,9 @@ if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LI
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf MTL0)
     add_test(NAME persistent_inputs COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/persistent_score.py ${special}/model.gguf)
+    add_test(NAME metal_contexts COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/metal_contexts.py ${special}/model.gguf)
+    set_tests_properties(metal_contexts PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120)
     set_tests_properties(metal_planning metal_packed_score persistent_planning persistent_inputs
         PROPERTIES FIXTURES_REQUIRED score_model)
 endif()
