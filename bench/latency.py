@@ -257,7 +257,7 @@ def main():
         if output != ["jepa: hip output_depth=16 unroll=4"]:
             raise SystemExit("unexpected HIP output projection schedule")
         record["hip_output_tile"] = [16, 4]
-    for kind in ("cpu", "gpu"):
+    for kind in ("cpu", "gpu", "metal"):
         prefix = f"jepa: {kind} workspace_bytes="
         workspace = [s for s in result.stderr.splitlines() if s.startswith(prefix)]
         if workspace:

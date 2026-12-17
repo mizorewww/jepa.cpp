@@ -194,6 +194,10 @@ def audit(record, *, sustained=False):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")
+        if "metal_workspace_bytes" in run:
+            size = run["metal_workspace_bytes"]
+            if "metal_action_rows" not in run or type(size) is not int or size <= 0 or size % 4:
+                raise ValueError("invalid Metal workspace size")
         if "metal_action_rows" in run:
             rows = run["metal_action_rows"]
             if (record["target"] != "m3-max-metal" or mode not in ("specialized", "persistent")

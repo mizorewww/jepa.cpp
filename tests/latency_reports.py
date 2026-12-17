@@ -183,6 +183,12 @@ for path in sorted((bench / "results").glob("*.json")):
                 check_rejection(record, cpu_workspace_bytes=bad)
         else:
             check_rejection(record, cpu_workspace_bytes=1024)
+        if "metal_action_rows" in record:
+            audit(record | {"metal_workspace_bytes": 1024})
+            for bad in (True, 0, -4, 7, 4.0, None):
+                check_rejection(record, metal_workspace_bytes=bad)
+        else:
+            check_rejection(record, metal_workspace_bytes=1024)
         if "hip_qkv_queries" in record:
             audit(record | {"hip_output_tile": [16, 4]})
             for bad in ([8, 4], [16.0, 4], [16, 16], None):

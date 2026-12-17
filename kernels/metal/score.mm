@@ -298,12 +298,15 @@ struct metal_score final : scorer {
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
+    size_t private_bytes = 0;
     buffer alloc(size_t count, bool shared = false) {
         buffer b = [device newBufferWithLength:count * sizeof(float)
                                        options:shared ? MTLResourceStorageModeShared
                                                       : MTLResourceStorageModePrivate];
         if (!b)
             throw std::runtime_error("Metal score buffer allocation failed");
+        if (!shared)
+            private_bytes += count * sizeof(float);
         return b;
     }
     void upload(const float *ptr, size_t count) {
@@ -661,6 +664,9 @@ struct metal_score final : scorer {
 };
 } // namespace
 std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights, bool persistent) {
-    return std::make_unique<metal_score>(weights, persistent);
+    auto result = std::make_unique<metal_score>(weights, persistent);
+    if (std::getenv("JEPA_TRACE_DISPATCH"))
+        std::fprintf(stderr, "jepa: metal workspace_bytes=%zu\n", result->private_bytes);
+    return result;
 }
 } // namespace jepa::kernels
