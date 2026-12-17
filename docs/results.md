@@ -839,3 +839,37 @@ These rates establish necessary conditions for the separate compute goal.
 The CUDA result rules out 1.5× the compute bound. ROCm satisfies this
 necessary condition. Its theoretical peak may exceed the observed rate,
 so the ratio to the theoretical bound remains unverified.
+
+## Tiled Zen 4 MLP
+
+The AVX-512 scorer at `2a41668` processes 128 hidden channels at a time.
+The scratch allocation shared with attention shrank from 1.5 MiB to
+384 KiB across all eight workers. The dense work count is unchanged.
+The [conditional compute target](#compact-zen-4-queries) remains 1.977993 ms.
+
+Both versions used `taskset -c 0-7` and the same frozen profile. We ran
+A B B A B A A B with a four-second pause before each process. Each process
+returned all 64 costs and selected candidate 26 with a maximum absolute
+error of 0.00006104. Median latency across processes fell by 1.1%.
+
+| Version | Median (ms) | p95 (ms) | Median ≤ 2.60 ms |
+| --- | ---: | ---: | ---: |
+| [A · original MLP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-paired-c6e8aac.json) | 2.579 / 2.578 / 2.592 / 2.597 | 2.602 / 2.611 / 2.640 / 2.629 | 4/4 |
+| [B · tiled MLP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-paired-2a41668.json) | 2.563 / 2.554 / 2.558 / 2.558 | 2.581 / 2.599 / 2.591 / 2.588 | 4/4 |
+
+After four seconds we repeated B in [eight fresh processes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-sustained-2a41668.json)
+with no deliberate pauses. All eight medians passed, ranging from 2.558 to
+2.563 ms. Three p95 values exceeded 2.60 ms. In preliminary tuning after
+repeated builds, some variants and the baseline exceeded 3 ms.
+
+We also timed [1,920 consecutive calls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-steady-2a41668.txt)
+in a single process with the same executable, shared library and inputs.
+Median latency was 2.561 ms and p95 was 2.584 ms. Of those calls, 68 took
+more than 2.60 ms and the slowest took 4.979 ms. This separate stress
+test is excluded from the 120-call profile counts.
+
+```sh
+JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1 JEPA_BENCH_SAMPLES=1 \
+  JEPA_BENCH_EXPECT_LIBRARY="$PWD/build/libjepa.so" \
+  taskset -c 0-7 build/jepa-bench model.gguf CPU 8 64 8 1920 reference64.bin
+```
