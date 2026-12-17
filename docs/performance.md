@@ -530,8 +530,11 @@ for four-query Metal scores before MLP sharing (specialized from `5486c2d`, pers
 `13f5093`). Use `--specialized metal-fused` for recorded FP32 Metal with
 `metal fused_attention=16` from `2bc3961`. Use `--specialized metal-prefix`
 for the four-query schedule from `7531558`. Use `--specialized metal-persistent` for persistent scores
-from `5ae508a`. Supply the
-`--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
+from `5ae508a`. When the trace includes `metal action_rows=514 padded=528`,
+use `metal-actions` for fused attention, `metal-split-actions` for separate
+QKV and attention, or `metal-persistent-actions` for persistent scores.
+Supply the
+`--peak-gflops` and `--median-ms` arguments above. Before sharing, each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
 pairs across both layers per evaluation. The first block produces three
 frames and the second one. The full projection schedule uses QKV on all three frames.
@@ -623,6 +626,14 @@ The 21 padding rows bring the executed dense count to 1,645,903,872.
 The 16 fused attention dispatches replace 16 QKV products and 16 attention
 dispatches. The command count drops from 118 to 102. Direct encoding has
 no command list and uses the same arithmetic when fusion is enabled.
+
+From `b7cf673`, Metal uses one 16-row tile for the two past actions,
+followed by 512 planned rows. The action encoder and both modulation
+projections cost 106,752 FLOPs per row. Sharing removes 126 duplicate
+rows from useful work and 112 rows from execution. Fused Metal therefore
+needs **1,621,443,072 useful FLOPs**. The 14 redundant action rows and
+21 MLP padding rows add 12,504,576 FLOPs for **1,633,947,648 executed**.
+The persistent path shares the same action tile but keeps all MLP rows.
 
 From `97d7d8c` the AVX-512 scorer projects K and V for all six frame rows
 but only three Q rows. The first frame always copies V. Only the newest

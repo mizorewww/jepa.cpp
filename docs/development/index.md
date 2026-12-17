@@ -171,8 +171,9 @@ resident, with compilation, CPU encoding and host waits outside the interval.
 The program emits one JSON line per shape after checking both inputs
 against FP64, including the last stored output after timing. Output guards,
 unused query slots and reduction order are checked separately. The `prepare` case
-covers 640 action rows and checks the accompanying 192-row state
-broadcast. Its reference walks the original candidate-major plan
+covers 528 action rows (640 before `b7cf673`) and checks the accompanying
+192-row state broadcast. The conditioning test fills all but the two
+selected history rows in the first tile with NaNs to detect stray reads. Its reference walks the original candidate-major plan
 input while checking the time-major output. For `fused_ffn`, rows count executed rows including padding. For `attention`,
 rows count outputs, with three input frames in both cases. For
 `qkv_last`, 192 includes the two frames that contribute only K and V.

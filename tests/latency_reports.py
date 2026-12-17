@@ -180,6 +180,7 @@ for path in sorted((bench / "results").glob("*.json")):
         if record["target"] == "m3-max-metal":
             direct = record.copy()
             direct.pop("metal_indirect_commands", None)
+            direct.pop("metal_action_rows", None)
             direct.pop("metal_qkv_queries", None)
             direct.pop("metal_mlp_rows", None)
             direct.pop("metal_residency", None)
@@ -190,6 +191,9 @@ for path in sorted((bench / "results").glob("*.json")):
             audit(persistent)
             audit(persistent | {"metal_qkv_queries": 4})
             audit(persistent | {"metal_qkv_queries": 3})
+            check_rejection(persistent, metal_action_rows=[514, 528])
+            for bad in (None, 514, [514, 544], [514.0, 528], [528, 528]):
+                check_rejection(persistent, metal_qkv_queries=3, metal_action_rows=bad)
             check_rejection(persistent, metal_qkv_queries=2)
             check_rejection(persistent, metal_qkv_queries=4, metal_indirect_commands=0)
             if record["mode"] == "specialized":

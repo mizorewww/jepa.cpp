@@ -109,9 +109,9 @@ def limits(product_record, score_record, *, additional=()):
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     # Four Apple workers each encode two past actions and 16 full plans.
-    # CUDA and HIP share one tile across all candidates. Ignore padded lanes.
+    # CUDA, HIP and Metal share one tile across all candidates. Ignore padded lanes.
     action_rows = {
-        r["gpu_action_rows"][0] if "gpu_action_rows" in r else 4 * r.get("apple_action_rows", 160)
+        (r.get("metal_action_rows") or r.get("gpu_action_rows") or [4 * r.get("apple_action_rows", 160)])[0]
         for r in runs
     }
     if len(action_rows) != 1:

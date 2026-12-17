@@ -61,6 +61,9 @@ if __name__ == "__main__":
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
             ("metal-fused", 6 + 3),
+            ("metal-actions", 6 + 3),
+            ("metal-split-actions", 9 + 3),
+            ("metal-persistent-actions", 6 + 3),
             ("cpu", 5 + 5),
             ("apple", 5 + 3),
             ("apple-prefix", 5 + 3),
@@ -75,20 +78,20 @@ if __name__ == "__main__":
             actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             # The AVX-512 schedule projects three Q rows and six K/V pairs.
             qkv = (3 + 2 * 6) * 64 * 256 if mode.startswith("avx512") else 6 * 64 * 768
-            if mode in ("metal", "metal-prefix"):
+            if mode in ("metal", "metal-prefix", "metal-split-actions"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
-            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent", "metal-fused"):
+            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent", "metal-fused", "metal-actions", "metal-persistent-actions"):
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix", "metal-fused"):
+            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
             if mode in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
-            if mode == "gpu-actions":
+            if mode in ("gpu-actions", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
                 expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "apple-actions":
                 expected -= 2 * (640 - 4 * 130) * (2 * 64 + 64 * 64 + 2 * 64 * 384)

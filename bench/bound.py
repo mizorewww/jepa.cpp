@@ -19,6 +19,13 @@ def prefix_row_flops(reader, *, mlp_only=False):
     return 2 * sum(n * k for n, k in expected.values())
 
 
+METAL_ACTION_MODES = {
+    "metal-actions": "metal-fused",
+    "metal-split-actions": "metal-prefix",
+    "metal-persistent-actions": "metal-persistent",
+}
+
+
 def avx512_padding(reader, *, exact_mlp):
     """Scheduled extra work for eight workers, each serving eight candidates."""
     mlp = prefix_row_flops(reader, mlp_only=True)
@@ -56,6 +63,8 @@ def dense_flops(
     gpu_prefix = compact_gpu or specialized == "gpu-prefix"
     if gpu_prefix:
         specialized = "gpu"
+    metal_actions = specialized in METAL_ACTION_MODES
+    specialized = METAL_ACTION_MODES.get(specialized, specialized)
     fused_attention = specialized == "metal-fused"
     metal_prefix = fused_attention or specialized == "metal-prefix"
     if metal_prefix:
@@ -153,13 +162,13 @@ def dense_flops(
         return samples * work - duplicates * (
             3 * prefix_row_flops(reader) + (history - 1) * action_row_flops(reader)
         )
+    total = samples * work
     if metal_prefix or gpu_prefix:
         removed = (2 + 1) * (samples - 1)
-        total = samples * work - removed * prefix_row_flops(reader, mlp_only=True)
-        if gpu_actions:
-            total -= (samples - 1) * (history - 1) * action_row_flops(reader)
-        return total
-    return samples * work
+        total -= removed * prefix_row_flops(reader, mlp_only=True)
+    if gpu_actions or metal_actions:
+        total -= (samples - 1) * (history - 1) * action_row_flops(reader)
+    return total
 
 
 def action_row_flops(reader):
@@ -219,7 +228,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent", *METAL_ACTION_MODES),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -260,10 +269,16 @@ def main():
         if args.specialized != "avx512-exact":
             padding = avx512_padding(reader, exact_mlp=args.specialized == "avx512-exact-mlp")
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
-    if args.specialized in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix"):
-        first, second = (80, 136) if args.specialized == "metal-prefix" else (96, 160)
-        padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
-        if args.specialized == "gpu-actions":
+    schedule = METAL_ACTION_MODES.get(args.specialized, args.specialized)
+    if schedule in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions",
+                    "metal-prefix", "metal-fused") or args.specialized in METAL_ACTION_MODES:
+        padding = 0
+        if schedule != "metal-persistent":
+            first, second = (80, 136) if schedule.startswith("metal") else (96, 160)
+            padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
+        if args.specialized in METAL_ACTION_MODES:
+            padding += (16 - 2) * action_row_flops(reader)
+        if schedule == "gpu-actions":
             padding += (32 - 2) * action_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized in ("apple-prefix", "apple-actions"):

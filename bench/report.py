@@ -134,6 +134,12 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")
+        if "metal_action_rows" in run:
+            rows = run["metal_action_rows"]
+            if (record["target"] != "m3-max-metal" or mode not in ("specialized", "persistent")
+                    or "metal_qkv_queries" not in run or rows != [514, 528]
+                    or any(type(n) is not int for n in rows)):
+                raise ValueError("unexpected Metal action schedule")
         fused = "metal_fused_attention" in run
         commands = 102 if fused else 118
         queries_per_step = 3 if fused else 4
