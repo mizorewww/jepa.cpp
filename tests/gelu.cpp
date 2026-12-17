@@ -10,17 +10,30 @@
 #include <vector>
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
-// Compare a whole channel with independent four-lane evaluations. Exercise
+// Small rounding changes can alter a 32-iteration host plan even when
+// error against FP64 improves. Check the deployed FP32 evaluation order
+// independently of NEON grouping, in addition to the erfc accuracy check.
+static float replay_gelu(float x) {
+    const float a = std::abs(x) < 6.f ? std::abs(x) : 0.f;
+    float p = jepa::gelu_coeff[8];
+    for (int k = 7; k >= 0; --k)
+        p = std::fma(p, a - 3.f, jepa::gelu_coeff[k]);
+    for (int k = 0; k < 3; ++k)
+        p *= p;
+    return std::fma(-.5f * a, p, std::max(x, 0.f));
+}
+
+// Compare a whole channel with independent scalar evaluations. Exercise
 // nonzero bias, values around the cutoff and a float-aligned row with guards.
 template <int Rows> static bool check_broadcast() {
     float row[Rows + 2], expected[Rows];
     for (int step = -1024; step <= 1024; ++step) {
         const float bias = (step % 11) * .125f;
         row[0] = row[Rows + 1] = -123456.f;
-        for (int i = 0; i < Rows; ++i)
-            row[i + 1] = expected[i] = (step + float(i) / Rows) / 128.f;
-        for (int i = 0; i < Rows; i += 4)
-            jepa::neon::gelu_bias<4, true>(expected + i, &bias);
+        for (int i = 0; i < Rows; ++i) {
+            row[i + 1] = (step + float(i) / Rows) / 128.f;
+            expected[i] = replay_gelu(row[i + 1] + bias);
+        }
         jepa::neon::gelu_bias<Rows, true>(row + 1, &bias);
         if (row[0] != -123456.f || row[Rows + 1] != -123456.f)
             return false;
@@ -84,7 +97,7 @@ int main() {
         for (size_t i = 0; i < width; ++i) {
             const float z = x[(offset + i) % x.size()] + bias[i + 1];
             double error = std::abs(row[i + 1] - .5 * z * std::erfc(-z / std::sqrt(2.)));
-            if (!std::isfinite(error) || error > 1e-6)
+            if (!std::isfinite(error) || error > 1e-6 || row[i + 1] != replay_gelu(z))
                 return 1;
             neon_error = std::max(neon_error, error);
             if (std::abs(z) < 6.f) {
