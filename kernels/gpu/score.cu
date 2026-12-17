@@ -88,11 +88,13 @@ __device__ void normalize(float &a, float &b, float eps) {
 // then conditions the MLP input, branch 2 applies the MLP residual.
 template <int branch, bool first = false, bool final = false>
 __global__ void condition(float *state, float *out, const float *proj, const float *proj_bias,
-                          const float *mod, const float *mod_bias, affine norm, const float *pos) {
+                          const float *mod, const float *mod_bias, affine norm, const float *pos,
+                          const float *history = nullptr) {
     int row = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
     int lane = threadIdx.x % 32;
     const int i = row * D + lane;
-    float a = state[i], b = state[i + 32];
+    const auto *in = first ? history : state;
+    float a = in[i], b = in[i + 32];
     mod += row * 6 * D + lane;
     mod_bias += lane;
     if (first) {
@@ -217,8 +219,9 @@ struct gpu_score final : scorer {
         const float *mod = v.mod[last] + t * B * 384;
         constexpr int rows = last ? B : H * B;
         float *state = v.state + (H * B - rows) * D;
-        condition<0, !last><<<H * B / 4, 128, 0, stream>>>(
-            v.state, v.h, nullptr, nullptr, mod, b.modulation.bias, b.attention_norm, w.position);
+        condition<0, !last><<<H * B / 4, 128, 0, stream>>>(v.state, v.h, nullptr, nullptr, mod,
+                                                           b.modulation.bias, b.attention_norm,
+                                                           w.position, v.history);
         mm(H * B, 768, D, v.h, b.qkv, v.qkv);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
         mm(rows, D, 256, v.mixed, b.projection, v.proj);
@@ -238,8 +241,6 @@ struct gpu_score final : scorer {
         for (int i = 0; i < 2; ++i)
             mm(T * B, 384, D, v.act[1], w.block[i].modulation, v.mod[i]);
         for (int t = 0; t < K; ++t) {
-            check(GPU(MemcpyAsync)(v.state, v.history, sizeof(v.state), GPU(MemcpyDeviceToDevice),
-                                   stream));
             block<false>(t, v);
             block<true>(t, v);
             mlp(B, w.up, w.down, v);
