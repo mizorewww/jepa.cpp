@@ -1243,6 +1243,51 @@ python bench/compute_gap.py bench/results/apple-products-ring-f0a92e3.json \
     bench/results/m3-max-metal-ring-f0a92e3.json
 ```
 
+## Zen 4 projections without padding
+
+The eight-worker scorer now processes exactly 66 action rows per worker
+and 10 and 17 output rows for the two shared prefixes. This removes
+the [remaining 8,531,968 padding FLOPs](performance.md#eight-worker-avx-512-prefix-reuse).
+All 56 arrays in the two-model score and planner replay matched bit
+for bit. The useful FP32 work and conditional time bound are unchanged.
+
+The table reports medians of four process statistics in microseconds
+from `taskset -c 0 build/test-projection --profile` on the Z1 Extreme.
+Each pair uses the same inputs, bias and packed weights. All cases
+passed the FP64 comparison and matched the padded controls.
+
+| Projection | Rows | Padded median | Exact median | Padded p95 | Exact p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Action input | 72 → 66 | 0.411 | 0.226 | 0.416 | 0.231 |
+| Action output | 72 → 66 | 3.757 | 3.477 | 3.778 | 3.487 |
+| Modulation | 72 → 66 | 22.552 | 20.764 | 22.613 | 20.804 |
+| Attention output, step 0 | 16 → 10 | 3.356 | 2.104 | 3.362 | 2.114 |
+| Attention output, step 1 | 24 → 17 | 5.015 | 3.587 | 5.025 | 3.602 |
+
+We compared [A at f36300e](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-exact-f36300e.json)
+with [B at 2af37d0](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-exact-2af37d0.json)
+using one executable pinned to CPUs 0–7. The first campaign followed
+the [two-order protocol](#full-scores-on-eight-workers). High tail
+latency prompted a repeat with the opposite starting build. Each
+campaign contains eight 120-call and eight 1,920-call processes per
+build. All samples are included in the pooled statistics below.
+
+| Phase | A median (ms) | B median (ms) | A p95 (ms) | B p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 2.799936 | 2.794185 | 2.875184 | 2.865296 |
+| Short repeat | 3.024442 | 2.921412 | 5.742196 | 5.614831 |
+| Sustained | 2.817477 | 2.814928 | 4.472515 | 4.542136 |
+| Sustained repeat | 2.824554 | 2.810193 | 5.470692 | 5.402367 |
+| [Sustained combined](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-exact.json) | 2.821440 | 2.811957 | 5.346843 | 5.287407 |
+
+B won 14 of 16 short pairs and 10 of 16 sustained pairs. It won only
+three of the first eight sustained pairs. The combined sustained median
+fell 0.34%. Both builds reached process medians above 5 ms during the
+repeat. Other CPU activity was visible immediately afterwards. The
+size of any end-to-end improvement remains uncertain. The pooled
+median missed 2.60 ms. Each process verified 64 costs, with candidate
+26 best and maximum absolute error 0.00006104.
+
 ## Zen 4 exact MLP rows
 
 On the Z1 Extreme, [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-mlp5-968e1e8.json)
@@ -1275,7 +1320,7 @@ pooled synchronous timings for the frozen 64-candidate workload.
 
 B won all eight pairs at each duration. Its sustained median fell
 1.13% and its pooled p95 rose 4.11%. One B process had a p95 of
-4.317 ms. Neither build reached 2.60 ms in this campaign. All calls
+4.317 ms. Neither build reached 2.60 ms in this campaign. All processes
 verified 64 costs with best candidate 26 and maximum absolute error
 0.00006104.
 

@@ -760,7 +760,7 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
-def check_zen_schedule(label, revisions, condition_rows, prefix_rows):
+def check_zen_schedule(label, revisions, condition_rows, prefix_rows, *, repeat=False):
     results = bench / "results"
     records = [
         json.loads((results / f"{label}-{rev}.json").read_text())
@@ -768,6 +768,8 @@ def check_zen_schedule(label, revisions, condition_rows, prefix_rows):
     ]
     sustained = json.loads((results / "sustained" / f"{label}.json").read_text())
     order = ORDER + tuple(1 - i for i in ORDER)
+    if repeat:
+        order += tuple(1 - i for i in order)
     for i, record in enumerate(records):
         if (
             record["target"] != "zen4-cpu" or record["affinity"] != "0-7"
@@ -790,7 +792,9 @@ def check_zen_schedule(label, revisions, condition_rows, prefix_rows):
             if run.get("avx512_condition_rows") != condition_rows[build]:
                 raise AssertionError("incorrect Zen conditioning dispatch")
             if "mode" in run or label != "zen4-cpu-cond4":
-                if run["avx512_prefix_rows"] != prefix_rows[build] or run["avx512_action_rows"] != [66, 72]:
+                schedule = prefix_rows[build]
+                actions = [66, 66] if schedule[0][1] == 10 else [66, 72]
+                if run["avx512_prefix_rows"] != schedule or run["avx512_action_rows"] != actions:
                     raise AssertionError("incorrect Zen panel sizes")
 
 
@@ -798,6 +802,10 @@ padded = [[10, 16, 12], [17, 24, 18]]
 exact = [[10, 16, 10], [17, 24, 17]]
 check_zen_schedule("zen4-cpu-cond4", ("390cb5b", "968e1e8"), (None, 4), (padded, padded))
 check_zen_schedule("zen4-cpu-mlp5", ("968e1e8", "f36300e"), (4, 4), (padded, exact))
+check_zen_schedule(
+    "zen4-cpu-exact", ("f36300e", "2af37d0"), (4, 4),
+    (exact, [[10, 10, 10], [17, 17, 17]]), repeat=True,
+)
 
 
 def check_gpu_duration(revision):
