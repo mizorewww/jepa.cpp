@@ -482,6 +482,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
 #ifndef __HIPCC__
         std::fprintf(stderr, "jepa: gpu modulation_grids=1\n");
 #endif
+        std::fprintf(stderr, "jepa: gpu workspace_bytes=%zu\n", sizeof(gpu_score::workspace));
         std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__

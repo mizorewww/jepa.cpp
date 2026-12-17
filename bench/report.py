@@ -151,6 +151,10 @@ def audit(record):
                 or run[key] != 3
             ):
                 raise ValueError(f"unexpected {backend} query schedule")
+        if "gpu_workspace_bytes" in run:
+            size = run["gpu_workspace_bytes"]
+            if "gpu_action_rows" not in run or type(size) is not int or size <= 0 or size % 16:
+                raise ValueError("invalid GPU workspace size")
         if "gpu_modulation_grids" in run:
             grids = run["gpu_modulation_grids"]
             if type(grids) is not int or grids != 1 or "gpu_action_rows" not in run:

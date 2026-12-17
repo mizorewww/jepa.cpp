@@ -167,10 +167,13 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, trace=["jepa: executor=unknown"])
         if "gpu_action_rows" in run:
             audit(record | {"gpu_modulation_grids": 1})
+            for size in (True, 0, -16, 8, 16.0, None):
+                check_rejection(record, gpu_workspace_bytes=size)
             for bad in (True, 1.0, 0, 2, None):
                 check_rejection(record, gpu_modulation_grids=bad)
         else:
             check_rejection(record, gpu_modulation_grids=1)
+            check_rejection(record, gpu_workspace_bytes=1024)
         if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
             # Schema controls only. Do not write synthetic timings to the archive.
             prefix = {

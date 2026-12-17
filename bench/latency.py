@@ -243,6 +243,11 @@ def main():
             if queries != [prefix + "3"]:
                 raise SystemExit(f"unexpected {backend} query schedule")
             record[f"{backend}_qkv_queries"] = 3
+    workspace = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu workspace_bytes=")]
+    if workspace:
+        if len(workspace) != 1 or not re.fullmatch(r"jepa: gpu workspace_bytes=[1-9][0-9]*", workspace[0]):
+            raise SystemExit("unexpected GPU workspace trace")
+        record["gpu_workspace_bytes"] = int(workspace[0].split("=")[1])
     grids = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu modulation_grids=")]
     if grids:
         if grids != ["jepa: gpu modulation_grids=1"]:
