@@ -180,7 +180,8 @@ int plan_impl(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input 
                                           p.momentum,
                                           p.temperature,
                                           p.action_min,
-                                          p.action_max};
+                                          p.action_max,
+                                          uint32_t(ctx->replay_noise)};
         float result[16];
         auto &scorer = jepa::runtime::specialized(*ctx, history, p.samples, p.horizon);
         if (!scorer.plan(states.data, past.data, goal.data, config, p.iterations, result))

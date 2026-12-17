@@ -139,6 +139,7 @@ kernel void advance(device float2 *history, device const float2 *proj, device co
 struct plan_config {
     uint iteration, elites, seed_lo, seed_hi;
     float mean, sigma, floor_std, momentum, temperature, lo, hi;
+    uint replay;
 };
 
 inline uint scramble(uint x) {
@@ -151,10 +152,11 @@ inline float uniform01(uint counter, constant plan_config &p) {
     return (float(bits >> 9) + 0.5f) * (1.f / 8388608.f);
 }
 
-kernel void draw_plans(device float *input, device const float *stats, constant plan_config &p,
-                       uint i [[thread_position_in_grid]]) {
+kernel void draw_plans(device float *input, device const float *stats, device const float *noise,
+                       constant plan_config &p, uint i [[thread_position_in_grid]]) {
     float u = uniform01(2 * i, p), v = uniform01(2 * i + 1, p);
-    float z = sqrt(-2.f * log(u)) * cos(6.28318530718f * v);
+    float z =
+        p.replay ? noise[1024 * p.iteration + i] : sqrt(-2.f * log(u)) * cos(6.28318530718f * v);
     float mu = p.iteration ? stats[i % 16] : p.mean;
     float sigma = p.iteration ? stats[i % 16 + 16] : p.sigma;
     float x = mu + sigma * z;

@@ -25,7 +25,8 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
     if (const auto *mode = std::getenv("JEPA_SCORE_MODE"))
         score_mode = jepa::runtime::parse_policy(mode);
     if (const auto *plan = std::getenv("JEPA_PLAN_MODE")) {
-        device_plan = std::string_view(plan) == "resident";
+        replay_noise = std::string_view(plan) == "replay";
+        device_plan = replay_noise || std::string_view(plan) == "resident";
         require(device_plan || std::string_view(plan) == "host", "invalid JEPA_PLAN_MODE");
 #ifdef JEPA_METAL_SCORE
         require(!device_plan || (device == jepa::runtime::device::metal &&

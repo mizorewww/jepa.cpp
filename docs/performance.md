@@ -245,3 +245,10 @@ that elides redundant projections needs a new count. A defensible ceiling
 for the active execution units is still necessary to convert work into a
 latency bound. In particular, a CPU scalar peak alone cannot bound a run
 that also uses matrix accelerators.
+
+For a matched-sampling control, use `JEPA_PLAN_MODE=replay` with the same
+specialized Metal scorer. This mode draws the host planner's standard normals
+once per decision, converts them to FP32 and supplies all iterations in one
+shared buffer. The device clamps the candidates, scores them and updates
+the distribution. Unlike `resident`, this timing includes host random generation.
+The host and replay modes may still differ due to floating-point reduction order.

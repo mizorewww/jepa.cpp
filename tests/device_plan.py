@@ -1,5 +1,6 @@
 """Independent NumPy CEM and MPPI updates driven by the public scorer."""
 
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -86,3 +87,17 @@ with jepa.Model(sys.argv[1], device="MTL0", threads=1) as model:
         pass
     else:
         raise AssertionError("accepted more than 32 device iterations")
+
+# Compare both updates with the host normal distribution and identical score kernels.
+os.environ["JEPA_PLAN_MODE"] = "host"
+with (
+    jepa.Model(sys.argv[1], device="MTL0", threads=1) as weights,
+    weights.context() as host,
+):
+    os.environ["JEPA_PLAN_MODE"] = "replay"
+    with weights.context() as replay:
+        for params in [base, replace(base, method="mppi")]:
+            expected = host.plan(states, past, goal, params)
+            actual = replay.plan(states, past, goal, params)
+            print("replay", params.method, "max_abs", np.max(np.abs(actual - expected)))
+            np.testing.assert_allclose(actual, expected, rtol=1e-4, atol=1e-4)

@@ -2,6 +2,7 @@
 #include "jepa-metal-source.h"
 #import <Metal/Metal.h>
 #include <cstring>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -23,7 +24,8 @@ struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     pipeline prepare, product, activate, condition, attention, advance, draw, update;
-    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats;
+    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
+        noise;
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
@@ -85,6 +87,7 @@ struct metal_score final : scorer {
             draw = compile(@"draw_plans");
             update = compile(@"update_plans");
             stats = alloc(32, true);
+            noise = alloc(32 * 64 * 16, true);
             input = alloc(H * D + 4 + B * 8 * 2 + D, true);
             cost = alloc(B, true);
             history = alloc(H * B * D);
@@ -182,6 +185,14 @@ struct metal_score final : scorer {
     bool plan(const float *states, const float *past, const float *goal, plan_config p,
               uint32_t iterations, float *result) override {
         @autoreleasepool {
+            if (p.replay) {
+                // Match the host planner's Gaussian stream before device-side FP32 updates.
+                std::mt19937_64 rng((uint64_t(p.seed_hi) << 32) | p.seed_lo);
+                std::normal_distribution<double> normal;
+                auto *z = static_cast<float *>(noise.contents);
+                for (size_t i = 0; i < iterations * 64 * 16; ++i)
+                    z[i] = float(normal(rng));
+            }
             auto *data = static_cast<float *>(input.contents);
             std::memcpy(data, states, H * D * sizeof(float));
             std::memcpy(data + H * D, past, 4 * sizeof(float));
@@ -191,8 +202,8 @@ struct metal_score final : scorer {
             if (!enc)
                 fail(nil);
             for (p.iteration = 0; p.iteration < iterations; ++p.iteration) {
-                bind(enc, draw, {input, stats});
-                [enc setBytes:&p length:sizeof(p) atIndex:2];
+                bind(enc, draw, {input, stats, noise});
+                [enc setBytes:&p length:sizeof(p) atIndex:3];
                 run(enc, 64 * 16);
                 encode_score(enc);
                 bind(enc, update, {input, cost, stats});

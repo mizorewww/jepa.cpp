@@ -21,8 +21,9 @@ struct predictor64 {
 struct plan_config {
     uint32_t iteration, elites, seed_lo, seed_hi;
     float mean, sigma, floor_std, momentum, temperature, lo, hi;
+    uint32_t replay;
 };
-static_assert(sizeof(plan_config) == 44);
+static_assert(sizeof(plan_config) == 48);
 
 struct scorer {
     virtual ~scorer() = default;
