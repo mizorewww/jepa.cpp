@@ -159,6 +159,16 @@ def check_metal_timings():
 check_metal_timings()
 
 
+def check_context_samples(run):
+    for key, n in (("first", 16), ("warm", PROFILE["iterations"])):
+        samples = sorted(run[f"{key}_ms"])
+        if len(samples) != n or not all(math.isfinite(x) and x > 0 for x in samples):
+            raise AssertionError("invalid context samples")
+        if (statistics.median(samples) != run[f"{key}_median_ms"]
+                or samples[math.ceil(.95 * n) - 1] != run[f"{key}_p95_ms"]):
+            raise AssertionError("incorrect context summary")
+
+
 def check_metal_contexts():
     results = bench / "results"
     data = json.loads((results / "apple-contexts-09710a3.json").read_text())
@@ -183,18 +193,50 @@ def check_metal_contexts():
             expected = ["created"] + ["shared"] * 17 if rev == new else []
             if run["pipeline_trace"] != expected:
                 raise AssertionError("missing pipeline reuse")
-            for key, n in (("first", 16), ("warm", PROFILE["iterations"])):
-                samples = sorted(run[f"{key}_ms"])
-                if len(samples) != n or not all(math.isfinite(x) and x > 0 for x in samples):
-                    raise AssertionError("invalid context samples")
-                if (statistics.median(samples) != run[f"{key}_median_ms"]
-                        or samples[math.ceil(.95 * n) - 1] != run[f"{key}_p95_ms"]):
-                    raise AssertionError("incorrect context summary")
+            check_context_samples(run)
     if identities[old] == identities[new]:
         raise AssertionError("identical context binaries")
 
 
+
+def check_cpu_contexts(label, target, source):
+    results = bench / "results"
+    base = json.loads((results / source).read_text())
+    revisions = ("56abf1e", "fad7768")
+    libraries = {0: base["libjepa_sha256"]}
+    seen = set()
+    for suffix in ("", "-repeat"):
+        path = results / f"{label}-contexts{suffix}-fad7768.json"
+        data = json.loads(path.read_text())
+        if data["compiler"] != base["compiler"] or data["build"] != base["build"]:
+            raise AssertionError("changed CPU context build")
+        if data["affinity"] != ("0-7" if target == "zen4-cpu" else None):
+            raise AssertionError("wrong CPU context affinity")
+        for i, (run, index) in enumerate(zip(data["series"], ORDER, strict=True), 1):
+            if run["order"] != i or run["revision"] != revisions[index]:
+                raise AssertionError("wrong CPU context process order")
+            if any(run[k] != base[k] for k in ("profile", "model_sha256", "reference_sha256", "platform")):
+                raise AssertionError("changed CPU context workload")
+            if (run["target"] != target or run["threads"] != PROFILE["targets"][target]["threads"]
+                    or run["mode"] != "specialized" or run["same_model"] is not True):
+                raise AssertionError("unexpected CPU context configuration")
+            sha = run["libjepa_sha256"]
+            if libraries.setdefault(index, sha) != sha or not 0 <= run["max_abs"] <= 1e-4:
+                raise AssertionError("inconsistent CPU context binary or scores")
+            if run["panel_trace"] != (["created"] + ["shared"] * 17 if index else []):
+                raise AssertionError("unexpected CPU context sharing")
+            for key in ("anchor_first_ms", "warm_context_first_ms"):
+                if not math.isfinite(run[key]) or run[key] <= 0:
+                    raise AssertionError("invalid first score")
+            check_context_samples(run)
+            seen.add(tuple(run["first_ms"]))
+    if len(seen) != 2 * len(ORDER) or libraries[0] == libraries[1]:
+        raise AssertionError("duplicate CPU context samples or binaries")
+
+
 check_metal_contexts()
+check_cpu_contexts("apple-cpu", "m3-max-cpu", "continuous/m3-max-cpu-20609f2.json")
+check_cpu_contexts("x86", "zen4-cpu", "zen4-cpu-coordinate-4fee84b.json")
 
 
 def check_metal_comparisons():

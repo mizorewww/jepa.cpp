@@ -5,6 +5,38 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CPU weight reuse
+
+At `fad7768`, a second active context for the same loaded model can
+[reuse packed CPU matrices](performance.md#cpu-weight-reuse). The control
+at `56abf1e` packed each context independently. Every run used the same
+trained LeWM 30-epoch Toy Square FP32 S64 H3 K8 D64 workload. On the new
+build each process logged one creation and 17 reuses. All eight pairs
+per device improved the median first score of an additional context.
+
+Each comparison used AB BA BA AB in separate processes. Each row pools
+64 first scores and 480 warm scores per build. Numbers are median / p95
+in milliseconds, measured at the Python API. The warm column includes
+binding overhead and is separate from the native challenge.
+
+| Device and archive | First score before | First score after | Warm before | Warm after |
+| --- | ---: | ---: | ---: | ---: |
+| [M3 Max, 4 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-cpu-contexts-fad7768.json) | 1.945 / 2.473 | 1.538 / 1.742 | 1.571 / 1.679 | 1.580 / 1.667 |
+| [M3 Max repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-cpu-contexts-repeat-fad7768.json) | 1.911 / 2.302 | 1.512 / 1.798 | 1.555 / 1.689 | 1.575 / 1.672 |
+| [Zen 4, 8 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/x86-contexts-fad7768.json) | 7.245 / 8.080 | 3.298 / 4.832 | 2.301 / 2.348 | 2.312 / 2.339 |
+| [Zen 4 repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/x86-contexts-repeat-fad7768.json) | 7.112 / 8.352 | 3.541 / 4.866 | 2.310 / 2.352 | 2.319 / 2.363 |
+
+The first context still pays the packing cost. Its median changed from
+2.647 to 3.031 ms on Apple and 13.239 to 13.787 ms on Zen 4. In the
+repeat these changed from 2.307 to 2.293 ms and 14.619 to 14.049 ms.
+Warm medians rose 0.38–1.23% across the four comparisons. The main
+benefits are reduced startup time for additional contexts and one
+3,883,520-byte matrix payload per loaded model with active CPU scorers.
+
+Maximum absolute error was 6.866456 × 10⁻⁵ on Apple and 6.103516 × 10⁻⁵
+on Zen 4. A separate two-model replay matched the previous scores and
+iterative plans bit for bit across 98 FP32 arrays on Apple and 56 on Zen 4.
+
 ## Zen 4 GELU coordinates
 
 At `4fee84b`, the [AVX-512 GELU lookup](performance.md#audit-the-avx-512-activation-cost-separately)

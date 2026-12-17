@@ -629,6 +629,45 @@ Persistent threadgroups progress independently, so persistent QKV
 keeps separate storage. See the [paired results](results.md#metal-private-workspace)
 for measured sizes and the specialized p95 regression.
 
+### CPU weight reuse
+
+On Apple CPU and AVX-512 the first specialized score packs 14 predictor
+matrices. Live contexts for the **same loaded model** share this read-only
+copy across worker counts. Contexts retain private activation buffers and
+execution state. Independently loaded models have independent packs, even
+when the files have the same path. The model holds a weak reference and
+serializes first use. The last scorer releases the packed matrix buffers.
+The next score on an existing scorer needs no cache lookup or lock.
+
+The packed payload in FP32 elements is
+`2×64 + 64×64 + 2×(384×64 + 768×64 + 64×256 + 2×2048×64) + 2×2048×64`.
+Each additional active scorer avoids 3,883,520 bytes of matrix data and
+840 bytes of alignment padding. This calculation excludes allocator
+overhead. `cpu workspace_bytes` continues to report private activations.
+With `JEPA_TRACE_DISPATCH=1`, the first scorer reports `cpu panels=created`
+and subsequent scorers report `cpu panels=shared`.
+
+To reproduce the [CPU context comparison](results.md#cpu-weight-reuse),
+use two shared builds with matching options. The harness rotates the
+candidate order and checks all 64 costs and the winner. It times the
+synchronous Python score call after context creation. Keep one scorer
+alive while measuring the first call of 16 new contexts. Then warm a
+separate context and measure 120 calls. Run each command twice for
+independent repeats.
+
+```sh
+python bench/context_pair.py m3-max-cpu "$MODEL" "$REFERENCE" \
+  --before 56abf1e build-before --after fad7768 build-after \
+  --compiler "$(clang++ --version | head -1)" > apple-contexts.json
+taskset -c 0-7 python bench/context_pair.py zen4-cpu "$MODEL" "$REFERENCE" \
+  --before 56abf1e build-before --after fad7768 build-after \
+  --compiler "GCC $(g++ -dumpfullversion)" > zen-contexts.json
+```
+
+With parity tests enabled, `ctest --test-dir build -R cpu_contexts`
+exercises racing first calls on two different models, mixed worker
+counts, replacement, and release after the last active context.
+
 ### Metal pipeline reuse
 
 Active contexts on the same Metal device can share immutable compute
