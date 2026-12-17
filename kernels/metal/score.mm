@@ -409,6 +409,7 @@ struct metal_score final : scorer {
         if (up.format == encoding::f32 && down.format == encoding::f32) {
             enc.bind(programs->fused_mlp,
                      {h, get(up.weight), get(up.bias), get(down.weight), proj});
+            static_assert(splits == 16, "fused_mlp specializes the reduction width");
             unsigned cfg[] = {rows, splits};
             enc.constant(5, cfg);
             enc.groups(MTLSizeMake(rows / 8, splits, 1), 32);

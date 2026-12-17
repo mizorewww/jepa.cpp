@@ -129,6 +129,9 @@ inline void fused_mlp_tile(device const float *x, device const float *up, device
         simdgroup_load(input[j], x + row * D + 8 * j, D);
         acc[j] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     }
+    // Four consecutive tiles expose independent expansion loads without
+    // changing the order of the FP32 contraction.
+#pragma clang loop unroll_count(4)
     for (uint t = start; t < start + W / shape.y; t += 8) {
         simdgroup_float8x8 hidden = make_filled_simdgroup_matrix<float, 8, 8>(0.f), weights, offset;
         for (uint j = 0; j < 8; ++j) {
@@ -152,7 +155,7 @@ inline void fused_mlp_tile(device const float *x, device const float *up, device
 kernel void fused_mlp(device const float *x, device const float *up, device const float *bias,
                       device const float *down, device float *out, constant uint2 &shape,
                       uint2 group [[threadgroup_position_in_grid]]) {
-    fused_mlp_tile(x, up, bias, down, out, shape, group);
+    fused_mlp_tile(x, up, bias, down, out, uint2(shape.x, 16), group);
 }
 
 inline float2 norm64(float2 x, float eps) {
