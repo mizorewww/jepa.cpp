@@ -5,6 +5,46 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA and HIP history reuse
+
+Revision `e323592` packs the shared rows of the first block's MLP
+into one 32-row tile. Both GPUs improved in four of four paired
+process medians with independent product probes before each pair.
+The table shows the median of process medians and the median of
+process p95 values, in milliseconds. Each process used the frozen
+120-call FP32 profile. The order was AB BA BA AB with A at `e3682f6`.
+
+| Device | A median / p95 | B median / p95 | B after idle, median / p95 |
+| --- | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.314522 / 0.337700](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-history-e3682f6.json) | [0.313055 / 0.313383](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-history-e323592.json) | [0.386911 / 0.387234](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-idle-e323592.json) |
+| Z1 Extreme ROCm | [1.835315 / 3.370905](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-history-e3682f6.json) | [1.798668 / 3.329462](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-history-e323592.json) | [1.727522 / 3.368508](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-idle-e323592.json) |
+
+The paired median improvement was 0.47% on CUDA and 2.00% on ROCm.
+The last column uses the same candidate libraries with a three-second
+pause before each of four processes and no product probes. **CUDA
+missed 0.35 ms in all four idle runs.** ROCm cleared the median budget
+throughout, with p95 above 3 ms. Every call selected candidate 26.
+Maximum absolute score errors against the reference remained 0.00008392334
+on CUDA and 0.000061035156 on ROCm.
+
+A separate C API comparison used eight random input sets, perturbing
+one candidate at a time at ten positions including tile boundaries.
+All scores matched the previous build bit for bit on each device.
+Host and resident CEM and MPPI actions also matched their respective
+baselines at 1, 3 and 32 iterations.
+
+| Device events, median µs | 96 rows | 160 rows | 192 rows |
+| --- | ---: | ---: | ---: |
+| [CUDA fused MLP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-history-e323592.json) | 7.136 | 9.582 | 9.823 |
+| [HIP fused MLP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-history-e323592.json) | 37.933 | 60.113 | 76.424 |
+
+The event harness at `c0ee562` checks each split against an independent
+reference. The [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-history-e323592.json)
+and [HIP products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-history-e323592.json) imply necessary
+latencies of at most 0.122000 and 1.495090 ms, respectively, for the
+1.5× criterion using the [useful work count](performance.md#native-scorer-work-counts).
+Neither device met that criterion.
+
 ## Linux after idle and sustained work
 
 Revision `e3682f6` passed the 64-cost check and selected candidate 26 in

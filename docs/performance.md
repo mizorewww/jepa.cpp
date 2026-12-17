@@ -498,7 +498,9 @@ Use `bench/bound.py MODEL 64 8 --specialized apple-prefix` for the
 four-worker Apple silicon path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
-for CUDA, HIP and older full-QKV Metal scores. Use `--specialized metal`
+for CUDA and HIP before `e323592` and older full-QKV Metal scores.
+Use `--specialized gpu-prefix` for CUDA and HIP from `e323592`.
+Use `--specialized metal`
 for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
 `13f5093`). Use `--specialized metal-prefix` for specialized FP32 Metal from `7531558`. Use `--specialized metal-persistent` for persistent scores
 from `5ae508a`. Supply the
@@ -529,6 +531,15 @@ Only useful rows enter the bound.
 The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
 F = 1,785,888,768 for full QKV.
+
+CUDA and HIP keep full QKV but share the first block's MLP results for
+two history frames at step zero and one at step one. The state and
+conditioning remain per candidate. This saves 3 × 63 copies of two
+64 × 2048 projections, leaving 1,686,798,336 useful FLOPs. The trace
+`gpu mlp_rows=66,129 padded=96,160` identifies this schedule. Each
+step uses one 32-row tile for its shared frames. The 61 padding rows
+add 31,981,568 FLOPs for 1,718,779,904 executed dense FLOPs. Exclude
+the padding from the lower bound.
 
 Four-query Metal still evaluates those 12 pairs. Dropping two Q rows per
 candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.
