@@ -80,6 +80,9 @@ for path in sorted((bench / "results").glob("*-4904593.json")):
         {"harness_sha256": "0" * 64},
         {"series": candidate["series"][1:]},
         {"build": candidate["build"] | {"GGML_NATIVE": "mismatch"}},
+        {"build": candidate["build"] | {"GGML_CUDA_GRAPHS": "mismatch"}},
+        {"build": candidate["build"] | {"CMAKE_CUDA_ARCHITECTURES": "mismatch"}},
+        {"build": candidate["build"] | {"CMAKE_HIP_FLAGS_RELEASE": "-ffast-math"}},
     ):
         try:
             compare(baseline, candidate | change)

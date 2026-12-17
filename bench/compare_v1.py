@@ -29,7 +29,16 @@ def compare(base, candidate):
         return {
             key: value
             for key, value in record["build"].items()
-            if key.startswith(("GGML_", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"))
+            if key.startswith(
+                (
+                    "GGML_",
+                    "CMAKE_C_FLAGS",
+                    "CMAKE_CXX_FLAGS",
+                    "CMAKE_CUDA_FLAGS",
+                    "CMAKE_HIP_FLAGS",
+                )
+            )
+            or key.endswith("_ARCHITECTURES")
             or key in {"CMAKE_BUILD_TYPE", "JEPA_AVX512"}
         }
 
