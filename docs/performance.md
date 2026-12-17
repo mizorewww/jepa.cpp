@@ -383,3 +383,40 @@ python bench/compute_gap.py bench/results/cuda-products-5a16026.json \
 python bench/compute_gap.py bench/results/hip-products-5a16026.json \
     bench/results/z1-extreme-5a16026.json
 ```
+
+## Compare with v1.0.0
+
+Run both versions against the same frozen profile. The original CLI lacks
+the raw sample output and changed-input check. From a checkout at `fb1604b`,
+prepare a separate baseline tree with the same benchmark source and one
+diagnostic at graph construction. The staging script checks the original
+rollout file's digest before editing the export.
+
+```sh
+baseline=$(mktemp -d)
+git archive 4904593 | tar -xf - -C "$baseline"
+python bench/stage_v1.py "$baseline"
+cmake -S "$baseline" -B "$baseline/build" -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_NATIVE=ON -DJEPA_TESTS=OFF -DGGML_METAL=ON
+cmake --build "$baseline/build" --target jepa-bench
+python bench/latency.py m3-max-metal "$baseline/build" model.gguf reference64.bin \
+  --mode auto --revision 4904593
+```
+
+Build the current source with matching ggml options and the specialized
+scorer enabled. Use a fresh process for every run. Compare the v1 default
+(A), the current default (B) and the opt-in specialized path (C). The two
+sessions use A B C C B A and C B A A B C. Each process contributes the
+median of all 120 warm calls. The comparison divides the median of the
+four baseline medians by the corresponding median for each current path.
+
+Each archived series entry has a unique process order within the device
+comparison. The records also include the common harness digest, compiler
+and library digests. Audit the [published runs](results.md#direct-comparison-with-v100)
+with
+
+```sh
+python bench/compare_v1.py bench/results/m3-max-metal-4904593.json \
+  bench/results/m3-max-metal-fb1604b.json
+python tests/latency_reports.py
+```

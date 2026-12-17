@@ -774,3 +774,23 @@ give the following necessary conditions for the compute-only goal.
 
 CUDA misses this necessary condition. ROCm remains inconclusive because
 the hardware ceiling can be higher than the fastest observed product.
+
+## Direct comparison with v1.0.0
+
+The [paired protocol](performance.md#compare-with-v100) uses the same
+score harness, FP32 inputs, model and 64 reference costs on both versions
+of the runtime. The candidate is a development build at `fb1604b`.
+All calls chose candidate 26. The table shows the median of four process
+medians for each mode and speedup relative to v1.0.0.
+
+| Device | v1.0.0 (ms) | Default (ms) | Specialized (ms) | Default speedup | Specialized speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| M3 Max CPU, 4 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fb1604b.json) | 4.847 | 4.467 | 2.163 | 1.09× | 2.24× |
+| M3 Max Metal [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fb1604b.json) | 4.442 | 4.443 | 1.047 | 1.00× | 4.24× |
+
+The first CPU session had high variance. Its first v1 process recorded
+15.064 ms median and 212.278 ms p95. That process remains in the summary.
+In the second session alone the two v1 medians were 4.536 and 4.370 ms,
+compared with 2.159 and 2.164 ms specialized. Specialized p95 ranged
+from 2.278 to 4.617 ms on CPU and 1.195 to 1.613 ms on Metal. Both
+devices passed their median targets in all four specialized processes.
