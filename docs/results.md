@@ -5,6 +5,63 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Rejected NEON GELU fit
+
+The [direct tail experiment](https://github.com/mizorewww/jepa.cpp/commit/b78fa04)
+saved two FP32 operations per activation by evaluating a degree-eight
+polynomial in the input magnitude and folding the half factor into its
+coefficients. It changed the first planned action after repeated updates.
+Commit `02e6d0a` restored the original kernel. **These timings do not
+describe the current implementation.**
+
+The active interval test against FP64 erfc improved from 2.439 × 10⁻⁷ to
+2.433 × 10⁻⁷ peak error and from 6.360 × 10⁻⁸ to 6.103 × 10⁻⁸ RMS.
+Across four processes per build in AB BA AB BA order, the median of
+the broadcast GELU kernel medians fell from 11.73 to 10.73 µs for 16
+rows and 35.13 to 31.90 µs for 48. The corresponding medians of p95
+fell from 14.67 to 13.52 µs and 41.84 to 37.06 µs.
+
+The [CPU protocol](performance.md#paired-cpu-measurements) used Apple
+M3 Max, four workers and the trained LeWM 30-epoch Toy Square model,
+synchronous FP32 S64 H3 K8 D64. Pooled median / p95 in ms follow.
+
+| Build | 8 × 120 calls | [8 × 1,920 calls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-tail.json) |
+| --- | ---: | ---: |
+| [Baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-tail-e584d11.json) | 1.568709 / 1.666250 | 1.560334 / 1.644959 |
+| [Rejected fit](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-tail-b78fa04.json) | 1.516438 / 1.609334 | 1.515667 / 1.595875 |
+
+Both builds selected candidate 26 with maximum absolute error
+6.8664551 × 10⁻⁵ across the 64 reference costs. All eight short
+candidate runs missed the [necessary product threshold](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-tail-b78fa04.json)
+of 1.451929 ms for 1.5×. The [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-tail-b78fa04.json)
+used the same candidate library.
+
+Replay used the trained and generated score models, all seven Apple
+worker counts and seed 12. The winner was stable for all 140 score
+inputs across these configurations. The maximum absolute cost difference
+between builds was 9.918213 × 10⁻⁵. **50 of 98 arrays differed.**
+The table shows the maximum absolute difference in the first action
+over both models and all worker counts.
+
+| Iterations | CEM | MPPI |
+| ---: | ---: | ---: |
+| 1 | 0 | 0.00006360 |
+| 3 | 0 | 0.00006193 |
+| 32 | 0.010819 | 5.442801 |
+
+The largest MPPI difference occurred on the trained model. The CEM
+difference occurred on the fixture. This comparison measures replay
+stability. It does not establish which plan has better control quality.
+To reproduce, build `e584d11` and `b78fa04` with Apple scoring enabled
+and run the following from `0d56b7c` or later. Expect a nonzero exit.
+Replacing the second library with the restored build gives 98 bitwise
+matches.
+
+```sh
+python tests/cpu_replay.py before/libjepa.dylib candidate/libjepa.dylib \
+    trained.gguf build/sample/score64/model.gguf
+```
+
 ## CPU projection storage
 
 The [native CPU allocation](performance.md#cpu-projection-storage)

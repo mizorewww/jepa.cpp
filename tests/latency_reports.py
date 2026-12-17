@@ -898,7 +898,7 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
-            if experiment == "scratch":
+            if experiment in ("scratch", "tail"):
                 continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
@@ -915,6 +915,13 @@ def check_cpu_workspace(target, experiment, revisions):
     if experiment == "scratch":
         check_cpu_storage(target, records)
         check_paired_duration(label, *records)
+    elif experiment == "tail":
+        reference = schedule(records[0]["series"][0])
+        if any(schedule(row) != reference for record in records for row in audit(record)):
+            raise AssertionError("GELU experiment changed the CPU schedule")
+        check_paired_duration(label, *records)
+        probe = results / f"apple-products-tail-{revisions[1]}.json"
+        limits(json.loads(probe.read_text()), records[1])
     else:
         check_sustained(label, *records, reverse_repeat=True)
     return records[1]
@@ -1240,6 +1247,9 @@ check_cuda_stages()
 
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "scratch", ("58be583", "5ab3f21"))
+
+
+check_cpu_workspace("m3-max-cpu", "tail", ("e584d11", "b78fa04"))
 
 
 def check_gpu_scratch(backend, target):
