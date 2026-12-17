@@ -454,3 +454,20 @@ buffer. Each SIMD group computes an 8 × 64 partial result for 128 hidden
 channels, including GELU. The two adjacent pairs show a 13–14% decrease
 in median time. Both fused runs passed the latency target. No claim about
 the 1.5× theoretical bound follows from these measurements.
+
+## CPU bias and activation pass
+
+On M3 Max, separate Release builds of the four-worker specialized scorer
+ran in the following order. Each series used the strict 120-call profile,
+returned candidate 26 and had a maximum absolute error of 0.0000611 or less.
+
+| Order | Revision | Median (ms) | p95 (ms) |
+| ---: | --- | ---: | ---: |
+| 1 | [322a19c](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-322a19c.json) | 2.332 | 2.519 |
+| 2 | [c60b526](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-c60b526.json) | 2.298 | 2.435 |
+| 3 | c60b526 | 2.290 | 2.411 |
+| 4 | 322a19c | 2.293 | 2.451 |
+
+Fusing the bias addition into GELU removed a pass over the hidden layer.
+The median differences between adjacent pairs were only 0.034 and 0.003 ms.
+All four runs met the 2.70 ms gate. The data do not establish a large speedup.
