@@ -61,4 +61,43 @@ inline void short_attention(const float *qkv, float *out, size_t groups, size_t 
         }
     }
 }
+
+// Three causal frames, four heads of 64 channels. Q contains only the
+// last one or two queries per candidate. KV holds all [group,3,2,256]
+// rows. Output is [group,1 or 3,256]. Buffers are contiguous and disjoint.
+inline void compact_attention(const float *queries, const float *keys_values, float *out,
+                              int groups, bool last) {
+    for (int i = 0; i < (last ? groups : groups * 3); ++i) {
+        const int frame = last ? 2 : i % 3;
+        const int group = last ? i : i / 3;
+        const auto *kv = keys_values + group * 3 * 512;
+        auto *dst = out + i * 256;
+        if (!frame) {
+            std::copy_n(kv + 256, 256, dst);
+            continue;
+        }
+        for (int h = 0; h < 4; ++h) {
+            auto *q = queries + (last ? i : group * 2 + frame - 1) * 256 + h * 64;
+            double scores[3];
+            float prob[3], total = 0;
+            for (int j = 0; j <= frame; ++j)
+                scores[j] = attention_dot(q, kv + j * 512 + h * 64, 64) * .125;
+            auto peak = *std::max_element(scores, scores + frame + 1);
+            for (int j = 0; j <= frame; ++j) {
+                prob[j] = std::exp(float(scores[j] - peak));
+                total += prob[j];
+            }
+            float inv = 1.f / total;
+            for (int j = 0; j <= frame; ++j)
+                prob[j] *= inv;
+            for (int j = 0; j < 64; ++j) {
+                auto *v0 = kv + 256 + h * 64 + j;
+                float x = prob[0] * v0[0] + prob[1] * v0[512];
+                if (frame == 2)
+                    x += prob[2] * v0[1024];
+                dst[h * 64 + j] = x;
+            }
+        }
+    }
+}
 } // namespace jepa

@@ -14,6 +14,18 @@ struct packed_projection {
     static void mm(int rows, int n, int k, const float *x, affine w, float *out) {
         avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
     }
+    template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
+        // Only rows 1 and 2 have nontrivial attention. Block 1 consumes
+        // just row 2. Reuse mixed for the gathered inputs and hidden for KV.
+        const int count = 2 - layer;
+        for (int i = 0; i < n; ++i)
+            std::copy_n(v.h.data() + (i * H + H - count) * D, count * D,
+                        v.mixed.data() + i * count * D);
+        mm(n * count, 256, D, v.mixed.data(), qkv, v.qkv.data());
+        // The panel boundary at channel 256 separates Q from K and V.
+        mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
+        compact_attention(v.qkv.data(), v.hidden.data(), v.mixed.data(), n, layer != 0);
+    }
     static void expand(int rows, const float *x, affine up, float *hidden) {
         avx512::project<true>(x, up.weight, up.bias, hidden, rows, W, D, 0, 1);
     }

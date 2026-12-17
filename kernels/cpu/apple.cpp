@@ -20,6 +20,14 @@ struct accelerate {
                     out[i * n + j] += w.bias[j];
     }
 
+    template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
+        mm(n * H, 768, D, v.h.data(), qkv, v.qkv.data());
+        short_attention(v.qkv.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+        if (layer) {
+            for (int i = 0; i < n; ++i)
+                std::copy_n(v.mixed.data() + (i * H + H - 1) * 256, 256, v.mixed.data() + i * 256);
+        }
+    }
     static void expand(int n, const float *x, affine up, float *hidden) {
         mm(n, W, D, x, {up.weight, nullptr}, hidden);
         for (int r = 0; r < n; ++r) {

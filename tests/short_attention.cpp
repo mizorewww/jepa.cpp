@@ -228,6 +228,36 @@ bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
     return true;
 }
 
+bool check_compact(rng &gen) {
+    for (int groups : {1, 8, 24, 64}) {
+        for (float scale : {0.f, 1.f, 40.f}) {
+            std::vector<float> qkv(groups * 3 * 768);
+            for (auto &x : qkv)
+                x = gen.uniform(scale);
+            std::vector<double> ref(groups * 3 * 256);
+            ref_short_attention(qkv.data(), ref.data(), groups, 3, 4, 64);
+            for (bool last : {false, true}) {
+                std::vector<float> q, kv;
+                for (int row = 0; row < groups * 3; ++row) {
+                    const auto *p = qkv.data() + row * 768;
+                    if (row % 3 >= (last ? 2 : 1))
+                        q.insert(q.end(), p, p + 256);
+                    kv.insert(kv.end(), p + 256, p + 768);
+                }
+                std::vector<float> out(groups * (last ? 1 : 3) * 256,
+                                       std::numeric_limits<float>::quiet_NaN());
+                jepa::compact_attention(q.data(), kv.data(), out.data(), groups, last);
+                for (size_t i = 0; i < out.size(); ++i) {
+                    double expected = ref[last ? (3 * (i / 256) + 2) * 256 + i % 256 : i];
+                    if (!std::isfinite(out[i]) ||
+                        std::abs(out[i] - expected) > 1e-5 * (1 + std::abs(expected)))
+                        return false;
+                }
+            }
+        }
+    }
+    return true;
+}
 } // namespace
 
 int main() {
@@ -263,6 +293,8 @@ int main() {
             return 1;
     }
 
+    if (!check_compact(gen))
+        return 1;
     if (!check_causality(gen))
         return 1;
     if (!check_argmax_and_ties(worst_abs, worst_rel))

@@ -127,14 +127,8 @@ template <class Projection> struct cpu_score : scorer {
                 };
                 for (int i = 0; i < n * H; ++i)
                     condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
-                Projection::mm(n * H, 768, D, v.h.data(), b.qkv, v.qkv.data());
-                short_attention(v.qkv.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
                 const int rows = layer ? n : n * H;
-                if (layer) {
-                    for (int i = 0; i < n; ++i)
-                        std::copy_n(v.mixed.data() + (i * H + H - 1) * 256, 256,
-                                    v.mixed.data() + i * 256);
-                }
+                Projection::attention(v,n,layer,b.qkv);
                 Projection::mm(rows, D, 256, v.mixed.data(), b.projection, v.proj.data());
                 for (int i = 0; i < rows; ++i) {
                     int r = layer ? i * H + H - 1 : i;
