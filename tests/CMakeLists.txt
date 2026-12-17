@@ -188,6 +188,13 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
     endfunction()
     if(APPLE AND JEPA_APPLE_SCORE)
         check_scorer(CPU 4)
+        if(BUILD_SHARED_LIBS)
+            add_test(NAME apple_workers COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+                JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1
+                ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/apple_workers.py
+                ${special}/model.gguf ${special}/bundle)
+            set_tests_properties(apple_workers PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120)
+        endif()
     elseif(jepa_x86_kernels)
         check_scorer(CPU 8)
         set_tests_properties(score_CPU PROPERTIES SKIP_REGULAR_EXPRESSION
