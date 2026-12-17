@@ -267,6 +267,37 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Final row attention on Apple CPU
+
+On M3 Max with four workers, the second predictor block now computes only
+the last attention output and stores it in place for projection. Both
+versions use the same full QKV matrices, keys, values and dot-product order.
+The [work count](performance.md#native-scorer-work-counts) falls by two
+attention pairs per step and candidate.
+
+Each process ran 120 warm synchronous scores on the trained LeWM FP32
+profile. A is `5ae508a` and B is `6d73e1e`. Each column summarizes the
+corresponding process statistics by their median, in ms.
+
+| Order | A median | B median | A p95 | B p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AB BA BA AB | [1.794000](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastrow-5ae508a.json) | [1.774344](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastrow-6d73e1e.json) | 1.878980 | 1.862813 |
+| BA AB AB BA | [1.797396](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastrowrev-5ae508a.json) | [1.780667](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastrowrev-6d73e1e.json) | 1.876688 | 1.860000 |
+| Combined | 1.794000 | 1.774344 | 1.878980 | 1.862709 |
+
+Six of eight pairs improved. The combined median fell 1.10% and the
+median p95 fell 0.87%. The median first call rose from 2.5514 to 2.5918 ms.
+All processes selected candidate 26 with maximum absolute error 0.00006104
+across the 64 costs. Separate tests with the trained and generated models
+matched the previous library bit for bit for ten scoring cases and both
+CEM and MPPI at 1, 3 and 32 iterations for each worker count dividing 64.
+
+The [paired products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-lastrow-6d73e1e.json) give
+a necessary threshold of 1.600781 ms for 1.5×. The
+[faster earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) tightens this
+to 1.463268 ms. Both exclude a 1.5× result. The
+[Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-lastrow-6d73e1e.json) used the same library.
+
 ## Apple MLP layout
 
 The four-worker CPU scorer writes each of the 2,048 hidden channels

@@ -251,7 +251,11 @@ For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
 divide 64. Each worker scores an independent group of candidates with
 single-threaded Accelerate projections and its own scratch space. The scorer
-transposes weights once at initialization. This is separate from Metal.
+transposes weights once at initialization. Both blocks project full QKV.
+The [second block](results.md#final-row-attention-on-apple-cpu) computes
+only the newest attention row and writes it directly to the output,
+retaining all three keys and values. With `JEPA_TRACE_DISPATCH=1`,
+`apple attention_pairs=8` identifies this schedule.
 On Apple silicon the scorer uses NEON to add the bias and apply GELU
 in place. It keeps the portable FP32 polynomial of degree eight, its
 evaluation order and three squarings. With four workers, the expansion
@@ -460,7 +464,8 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized cpu` for Accelerate,
+Use `bench/bound.py MODEL 64 8 --specialized apple` for Accelerate from
+`6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
 for CUDA, HIP and older full-QKV Metal scores. Use `--specialized metal`
 for four-query Metal scores (specialized from `5486c2d`, persistent at
@@ -477,8 +482,12 @@ P = 6 × 64 × 768 + 4 × 256 × 64 + 5 × 2 × 64 × 2048
 F = 2 × 64 × (A + 8 × (P + 2 × Q × 256))
 ```
 
-Accelerate skips the first causal row and computes five pairs per
-block, giving Q = 10 and F = 1,784,840,192. The native GPU computes nine
+Earlier Accelerate builds copied the first causal row and computed five
+pairs per block, giving Q = 10 and F = 1,784,840,192. From `6d73e1e`
+the second block evaluates only the three pairs needed by the last row.
+Q = 5 + 3 and F = 1,783,791,616. Both counts include all QKV projections.
+
+The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
 F = 1,785,888,768 for full QKV.
 
