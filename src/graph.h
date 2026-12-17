@@ -1,4 +1,5 @@
 #pragma once
+#include "../kernels/common/score.h"
 #include "model.h"
 #include "runtime/dispatch.h"
 #include <ggml-cpu.h>
@@ -52,6 +53,11 @@ struct jepa_context {
     bool trace = false;
     std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;
+    std::unique_ptr<jepa::kernels::scorer> scorer;
 
     jepa_context(const jepa_model &m, const char *name, int threads);
 };
+
+namespace jepa::runtime {
+kernels::scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k);
+}

@@ -28,7 +28,9 @@ def main():
     parser.add_argument(
         "--revision", required=True, help="commit used to build the executable"
     )
-    parser.add_argument("--mode", choices=["auto", "step", "resident"], default="auto")
+    parser.add_argument(
+        "--mode", choices=["auto", "step", "resident", "specialized"], default="auto"
+    )
     parser.add_argument("--require-target", action="store_true")
     args = parser.parse_args()
     for key in ("model", "reference"):

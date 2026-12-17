@@ -9,7 +9,7 @@ option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 
 include(cmake/ggml.cmake)
 
-add_library(jepa src/model.cpp src/graph.cpp src/encoder.cpp src/hierarchy.cpp src/rollout.cpp src/plan.cpp)
+add_library(jepa src/model.cpp src/runtime/specialized.cpp src/graph.cpp src/encoder.cpp src/hierarchy.cpp src/rollout.cpp src/plan.cpp)
 target_compile_features(jepa PRIVATE cxx_std_17)
 add_library(jepa::jepa ALIAS jepa)
 target_include_directories(jepa PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
