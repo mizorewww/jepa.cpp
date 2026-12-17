@@ -5,6 +5,49 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Grouped HIP MLP blocks
+
+Revision `005e8b1` changes the [block mapping](performance.md#experimental-gpu-scorer)
+on the Z1 Extreme. Eight consecutive block indices now access the same
+32-row tile and different weight partitions. The scheduler determines
+physical execution order. No cross-block synchronization is required.
+
+The [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-grouped-fb44f73.json) matches the
+[five-device HIP recheck](#five-device-hip-recheck) by library and executable
+digest. The [grouped build](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-grouped-005e8b1.json) adds
+`hip_mlp_split_group=8` to the trace and retains 6,083,984 private bytes.
+Both builds scored the trained LeWM FP32 S64 H3 K8 D64 workload.
+Each row pools synchronous calls per build. Wins count adjacent pairs
+with a lower process median.
+
+| Calls per build | Baseline median / p95 (ms) | Grouped median / p95 (ms) | Median reduction | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 120 | 1.526385 / 3.197432 | 1.521260 / 3.068369 | 0.34% | 3/4 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-grouped.json) | 1.700506 / 1.748205 | 1.661193 / 1.682773 | 2.31% | 8/8 |
+
+Sustained p95 fell 3.74%. The short-run p95 still exceeded 2.70 ms.
+Every process checked 64 costs and selected candidate 26 with maximum
+absolute error 6.1035156 × 10⁻⁵. Two-model FP32 replays of scores, CEM
+and MPPI matched all 14 arrays per backend on HIP and CUDA.
+
+Isolated MLP events show a different pattern. Median time rose at
+three of four shapes. Each of 120 samples averages 32 launches.
+The timing data alone cannot establish the cause of the sustained gain.
+
+| Rows | [Baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-grouped-fb44f73.json) median / p95 (µs) | [Grouped](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-grouped-005e8b1.json) median / p95 (µs) |
+| ---: | ---: | ---: |
+| 64 | 30.0709 / 73.8974 | 30.1017 / 73.3476 |
+| 96 | 33.3896 / 87.1088 | 33.2262 / 86.2809 |
+| 160 | 53.1336 / 101.4132 | 53.3672 / 102.5415 |
+| 192 | 60.4499 / 118.5767 | 61.0748 / 115.7702 |
+
+All four grouped short medians missed the necessary 1.448411 ms
+limit from the [matched probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-grouped-005e8b1.json).
+An [earlier measurement](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-short4-390cb5b.json)
+with the same product executable tightens this to 1.401178 ms.
+Reproduce the [paired run](performance.md#pair-two-linux-gpu-builds)
+with `--name grouped --before fb44f73 build-before --after 005e8b1 build-after --sustained`.
+
 ## Direct NEON GELU cutoff
 
 At `cf34818` the M3 Max CPU compares the absolute value of the biased

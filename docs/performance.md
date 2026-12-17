@@ -392,6 +392,16 @@ of the next panel retires the previous hidden reads before the next
 GELU writes. No weight exchange or inter-block barrier is needed.
 The trace records `hip_mlp_direct_depth=32` for the direct path.
 
+The [grouped HIP grid](results.md#grouped-hip-mlp-blocks) gives
+eight consecutive block indices to different weight partitions of
+the same 32-row input tile. For a grid of width `w`, flatten each
+group of eight split rows with `slot = x + (y % 8) * w`. The input tile
+is `slot / 8` and the split is `8 * (y / 8) + slot % 8` using integer
+division. This maps each group of `8 * w` blocks bijectively onto the
+same output slices, including widths three and five. It changes neither
+the workspace layout nor the summation order. The trace records
+`hip_mlp_split_group=8`.
+
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
 See the [CUDA timing comparison](results.md#fused-cuda-attention) and

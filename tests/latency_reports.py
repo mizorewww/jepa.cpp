@@ -1360,23 +1360,25 @@ def check_hip_output():
 check_hip_output()
 
 
-def check_hip_direct_mlp():
+def check_hip_mlp(name, before, after, change):
     results = bench / "results"
-    old = json.loads((results / "z1-extreme-direct-74e0afe.json").read_text())
-    original = json.loads((results / "z1-extreme-74e0afe.json").read_text())
-    new = check_pairs("z1-extreme", "direct", "74e0afe", "fb44f73")
+    label = f"z1-extreme-{name}"
+    old = json.loads((results / f"{label}-{before}.json").read_text())
+    original = json.loads((results / f"z1-extreme-{before}.json").read_text())
+    new = check_pairs("z1-extreme", name, before, after)
     reference = schedule(original["series"][0])
     for field in ("libjepa_sha256", "executable_sha256"):
         if old[field] != original[field]:
-            raise AssertionError("HIP direct comparison changed its baseline")
-    for record, extra in ((old, {}), (new, {"hip_mlp_direct_depth": 32})):
+            raise AssertionError(f"HIP {name} comparison changed its baseline")
+    for record, extra in ((old, {}), (new, change)):
         if any(schedule(row) != (reference | extra) for row in audit(record)):
             raise AssertionError("unexpected HIP MLP schedule")
-        check_gpu_events("hip", "direct-" + record["revision"], record, True, True, True)
-    check_paired_duration("z1-extreme-direct", old, new)
+        check_gpu_events("hip", name + "-" + record["revision"], record, True, True, True)
+    check_paired_duration(label, old, new)
 
 
-check_hip_direct_mlp()
+check_hip_mlp("direct", "74e0afe", "fb44f73", {"hip_mlp_direct_depth": 32})
+check_hip_mlp("grouped", "fb44f73", "005e8b1", {"hip_mlp_split_group": 8})
 
 
 def check_cuda_vectors():
