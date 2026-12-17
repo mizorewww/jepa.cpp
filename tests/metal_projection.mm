@@ -312,6 +312,74 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
     if (!profile.enabled)
         std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
+// Check the final head partition reduction and squared L2 target cost [64]
+// against an FP64 reference across both the 16-part and generic paths.
+void check_finish(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel) {
+    constexpr unsigned d = 64, batch = 64, history = 3, steps = 8, guard = 64, max_parts = 16;
+    constexpr unsigned frame = batch * d, target_offset = history * d + 4 + batch * steps * 2;
+    constexpr unsigned input_count = target_offset + d;
+    constexpr float sentinel = 123456.f;
+    auto allocate = [&](unsigned size) {
+        auto buffer = [queue.device newBufferWithLength:size * sizeof(float)
+                                                options:MTLResourceStorageModeShared];
+        if (!buffer)
+            throw std::runtime_error("Metal buffer allocation failed");
+        return buffer;
+    };
+    auto proj = allocate(max_parts * frame), bias = allocate(d);
+    auto in = allocate(input_count), cost = allocate(batch + 2 * guard);
+    auto *partial = static_cast<float *>(proj.contents);
+    auto *b = static_cast<float *>(bias.contents);
+    auto *input = static_cast<float *>(in.contents);
+    auto *got = static_cast<float *>(cost.contents) + guard;
+    for (unsigned parts : {1u, 4u, 8u, 16u}) {
+        // Only the 16-part configuration runs in the recorded scorer.
+        if (profile.enabled && parts != max_parts)
+            continue;
+        std::mt19937 rng(2028 + parts);
+        auto sample = [&] { return float(rng() >> 8) * 0x1p-24f - .5f; };
+        double worst = 0;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            std::fill_n(partial, max_parts * frame, NAN);
+            std::generate_n(partial, parts * frame, sample);
+            std::generate_n(b, d, sample);
+            std::fill_n(input, input_count, NAN);
+            std::generate_n(input + target_offset, d, sample);
+            std::fill_n(got - guard, batch + 2 * guard, sentinel);
+            std::fill_n(got, batch, NAN);
+            profile.run(queue, pass, "finish", batch, parts, MTLSizeMake(frame / 2 / 128, 1, 1),
+                        128, [&](id<MTLComputeCommandEncoder> enc) {
+                            [enc setComputePipelineState:kernel];
+                            [enc setBuffer:proj offset:0 atIndex:0];
+                            [enc setBuffer:bias offset:0 atIndex:1];
+                            [enc setBuffer:in offset:0 atIndex:2];
+                            [enc setBuffer:cost offset:guard * sizeof(float) atIndex:3];
+                            [enc setBytes:&parts length:sizeof(parts) atIndex:4];
+                        });
+            for (unsigned i = 0; i < guard; ++i)
+                if ((got - guard)[i] != sentinel || got[batch + i] != sentinel)
+                    throw std::runtime_error("finish overwrote guard");
+            for (unsigned r = 0; r < batch; ++r) {
+                double ref = 0;
+                for (unsigned c = 0; c < d; ++c) {
+                    double sum = 0;
+                    for (unsigned p = 0; p < parts; ++p)
+                        sum += partial[(p * batch + r) * d + c];
+                    double diff = sum + b[c] - input[target_offset + c];
+                    ref += diff * diff;
+                }
+                double error = std::abs(got[r] - ref);
+                if (!std::isfinite(error) || error > 1e-4)
+                    throw std::runtime_error("incorrect Metal finish cost");
+                worst = std::max(worst, error);
+            }
+        }
+        profile.checked(worst);
+        if (!profile.enabled)
+            std::printf("finish rows=%u parts=%u max_abs=%.9g\n", batch, parts, worst);
+    }
+}
+
 // Branch zero advances the three-frame history ring. Branches one and two
 // add a gated residual in place. Give every timed residual a fresh state.
 void check_condition(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel,
@@ -573,6 +641,13 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             throw std::runtime_error("Metal attention unavailable");
         for (unsigned last : {0u, 1u})
             check_attention(queue, attention, last);
+        auto finish = [lib newFunctionWithName:@"finish"];
+        if (!finish)
+            throw std::runtime_error("missing Metal finish");
+        auto costs = [device newComputePipelineStateWithFunction:finish error:&err];
+        if (!costs || costs.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal finish unavailable");
+        check_finish(queue, costs);
         auto condition = [lib newFunctionWithName:@"condition"];
         if (!condition)
             throw std::runtime_error("missing Metal condition");
