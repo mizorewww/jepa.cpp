@@ -1,4 +1,5 @@
 #include "../common/score.h"
+#include "actions.cuh"
 #include "attention.cuh"
 #include "backend.cuh"
 #include "cache.h"
@@ -54,25 +55,6 @@ __global__ void update_plans(const float *input, const float *costs, float *stat
 }
 
 using gpu::sum32;
-
-__global__ void prepare(const float *input, float *history, float *act, affine action) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < H * B * D)
-        history[i] = input[i / (B * D) * D + i % D];
-    const int row = i / D, col = i % D;
-    const int time = row < past ? row / (past / 2) : 2 + (row - past) / B;
-    const int b = row < past ? 0 : (row - past) % B;
-    const float *xy = input + state_size + (time < 2 ? time * 2 : 4 + (b * K + time - 2) * 2);
-    const auto *w = action.weight + col * 2;
-    const float v = xy[0] * w[0] + xy[1] * w[1] + action.bias[col];
-    act[i] = v / (1.f + expf(-v));
-}
-
-__global__ void silu(float *x, const float *bias) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    const float v = x[i] + bias[i % D];
-    x[i] = v / (1.f + expf(-v));
-}
 
 __device__ void normalize(float &a, float &b, float eps) {
     const float mean = sum32(a + b) * (1.f / D);
@@ -346,15 +328,12 @@ struct gpu_score final : scorer {
             v.mod[1] + window_start(t) * 384, w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
-        // Two disjoint [actions,D] tiles live only through modulation.
-        // At step zero there is no previous prediction to read from proj.
-        // All producers and consumers are ordered on the captured stream.
-        float *embedding = v.mixed;
+        // Step zero has no previous prediction. Modulation consumes encoded
+        // actions before attention reuses proj on the same stream.
+        static_assert(actions == 544 && actions % gpu::action_tile == 0);
         float *encoded = v.proj;
-        prepare<<<actions * D / 256, 256, 0, stream>>>(v.input, v.history, embedding, w.action_in);
-        gpu::tiled_projection<D, D, 1><<<dim3(D / 32, actions / 32), 64, 0, stream>>>(
-            embedding, w.action_out.weight, encoded, actions);
-        silu<<<actions * D / 256, 256, 0, stream>>>(encoded, w.action_out.bias);
+        gpu::encode_actions<<<actions / gpu::action_tile, gpu::action_threads, 0, stream>>>(
+            v.input, v.history, encoded, w.action_in, w.action_out);
 #ifdef __HIPCC__
         // Separate grids were faster on gfx1103 in both sustained run orders.
         for (int i = 0; i < 2; ++i)
@@ -555,6 +534,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights, gpu::panel_c
         std::fprintf(stderr, "jepa: gpu modulation_grids=1\n");
 #endif
         std::fprintf(stderr, "jepa: gpu workspace_bytes=%zu\n", sizeof(gpu_score::workspace));
+        std::fprintf(stderr, "jepa: gpu action_grids=1\n");
         std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__

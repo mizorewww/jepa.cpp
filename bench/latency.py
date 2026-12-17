@@ -286,6 +286,11 @@ def main():
             if len(workspace) != 1 or not re.fullmatch(prefix + "[1-9][0-9]*", workspace[0]):
                 raise SystemExit(f"unexpected {kind.upper()} workspace trace")
             record[f"{kind}_workspace_bytes"] = int(workspace[0][len(prefix):])
+    grids = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu action_grids=")]
+    if grids:
+        if grids != ["jepa: gpu action_grids=1"]:
+            raise SystemExit("unexpected GPU action schedule")
+        record["gpu_action_grids"] = 1
     grids = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu modulation_grids=")]
     if grids:
         if grids != ["jepa: gpu modulation_grids=1"]:

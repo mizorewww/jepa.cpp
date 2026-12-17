@@ -200,6 +200,10 @@ def audit(record, *, sustained=False, continuous=False):
             panels = 4 * (3 * 2 * 64 * 2048 + (2 * 64 * 768 if cuda else 0))
             if sizes[1] != panels:
                 raise ValueError("unexpected GPU packed matrix size")
+        if "gpu_action_grids" in run:
+            grids = run["gpu_action_grids"]
+            if type(grids) is not int or grids != 1 or "gpu_action_rows" not in run:
+                raise ValueError("unexpected GPU action schedule")
         if "gpu_modulation_grids" in run:
             grids = run["gpu_modulation_grids"]
             if type(grids) is not int or grids != 1 or "gpu_action_rows" not in run:
