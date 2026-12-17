@@ -1,6 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <cstring>
 #include <stdexcept>
 #ifdef __linux__
 #include <linux/perf_event.h>
@@ -8,16 +7,14 @@
 #include <unistd.h>
 #endif
 
-// Count the calling thread only. Never use this for a multi-worker or device run.
+// One pinned user-mode CPU event. A zero TID selects the calling thread.
 class cycle_counter {
     int fd = -1;
 
   public:
-    cycle_counter(bool requested, int threads, const char *device) {
+    explicit cycle_counter(bool requested, int tid = 0) {
         if (!requested)
             return;
-        if (threads != 1 || std::strcmp(device, "CPU") != 0)
-            throw std::invalid_argument("cycle counting requires CPU with one worker");
 #ifdef __linux__
         perf_event_attr attr{};
         attr.type = PERF_TYPE_HARDWARE;
@@ -26,10 +23,11 @@ class cycle_counter {
         attr.exclude_kernel = 1;
         attr.exclude_hv = 1;
         attr.pinned = 1;
-        fd = int(syscall(SYS_perf_event_open, &attr, 0, -1, -1, PERF_FLAG_FD_CLOEXEC));
+        fd = int(syscall(SYS_perf_event_open, &attr, tid, -1, -1, PERF_FLAG_FD_CLOEXEC));
         if (fd < 0)
             throw std::runtime_error("cannot open Linux user cycle counter");
 #else
+        (void)tid;
         throw std::runtime_error("cycle counting requires Linux perf events");
 #endif
     }

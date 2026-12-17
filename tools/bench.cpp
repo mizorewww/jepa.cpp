@@ -1,4 +1,4 @@
-#include "cycles.h"
+#include "team_cycles.h"
 #include "jepa.h"
 #include <algorithm>
 #include <charconv>
@@ -142,9 +142,20 @@ int main(int argc, char **argv) try {
     floats costs(s);
     const auto ref_best = std::min_element(reference.begin(), reference.end()) - reference.begin();
     float max_error = 0;
-    cycle_counter counter(std::getenv("JEPA_BENCH_CYCLES") != nullptr, threads, argv[2]);
+    const bool single = std::getenv("JEPA_BENCH_CYCLES") != nullptr;
+    const bool team = std::getenv("JEPA_BENCH_TEAM_CYCLES") != nullptr;
+    const auto *mode = std::getenv("JEPA_SCORE_MODE");
+    if (single && (threads != 1 || std::strcmp(argv[2], "CPU") != 0))
+        throw std::invalid_argument("cycle counting requires CPU with one worker");
+    if (team && (single || threads < 2 || std::strcmp(argv[2], "CPU") != 0 || !mode ||
+                 std::strcmp(mode, "specialized") != 0))
+        throw std::invalid_argument("team cycles require specialized CPU with multiple workers");
+    cycle_counter counter(single);
+    std::unique_ptr<team_cycles> counters;
     std::uint64_t cycles = 0;
-    auto run = [&] {
+    auto run = [&](size_t index = 0) {
+        if (counters)
+            counters->begin(index);
         const auto begin = counter.read_count();
         const auto t = clock_type::now();
         check(jepa_score(handle, {states.data(), states.size()},
@@ -152,6 +163,8 @@ int main(int argc, char **argv) try {
                          {candidates.data(), candidates.size()}, {goal.data(), goal.size()},
                          {costs.data(), costs.size()}));
         const auto elapsed = ms(t);
+        if (counters)
+            counters->end(index);
         cycles = counter.read_count() - begin;
         for (size_t i = 0; i < s; ++i) {
             if (!std::isfinite(costs[i]))
@@ -193,11 +206,15 @@ int main(int argc, char **argv) try {
     std::vector<std::uint64_t> counts;
     if (counter.enabled())
         counts.reserve(n_runs);
-    for (auto &time : times) {
-        time = run();
+    if (team)
+        counters = std::make_unique<team_cycles>(threads, n_runs);
+    for (size_t i = 0; i < n_runs; ++i) {
+        times[i] = run(i);
         if (counter.enabled())
             counts.push_back(cycles);
     }
+    if (counters)
+        counters->report();
     if (counter.enabled()) {
         std::sort(counts.begin(), counts.end());
         std::printf("median_user_cycles=%.1f\n",

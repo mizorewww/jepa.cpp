@@ -140,6 +140,15 @@ if(JEPA_PARITY)
         add_test(NAME checked_bench COMMAND jepa-bench ${sample}/model.gguf CPU
             2 64 8 3 ${sample}/bench-reference.bin)
         set_tests_properties(checked_bench PROPERTIES FIXTURES_REQUIRED "reference;score_reference")
+        add_test(NAME reject_team_cycles COMMAND ${CMAKE_COMMAND} -E env
+            JEPA_BENCH_TEAM_CYCLES=1 JEPA_SCORE_MODE=step $<TARGET_FILE:jepa-bench>
+            ${sample}/model.gguf CPU 2 64 8 3)
+        set_tests_properties(reject_team_cycles PROPERTIES FIXTURES_REQUIRED reference
+            PASS_REGULAR_EXPRESSION "team cycles require specialized CPU with multiple workers")
+        add_test(NAME reject_single_cycles COMMAND ${CMAKE_COMMAND} -E env
+            JEPA_BENCH_CYCLES=1 $<TARGET_FILE:jepa-bench> ${sample}/model.gguf CPU 2 64 8 3)
+        set_tests_properties(reject_single_cycles PROPERTIES FIXTURES_REQUIRED reference
+            PASS_REGULAR_EXPRESSION "cycle counting requires CPU with one worker")
         if(BUILD_SHARED_LIBS AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
             set_tests_properties(checked_bench PROPERTIES
                 ENVIRONMENT "JEPA_BENCH_EXPECT_LIBRARY=$<TARGET_FILE:jepa>"
