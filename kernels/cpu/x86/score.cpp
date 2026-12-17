@@ -35,17 +35,19 @@ struct packed_projection {
     }
     template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
         // Only rows 1 and 2 have nontrivial attention. Block 1 consumes
-        // just row 2. Reuse mixed for the gathered inputs and hidden for KV.
+        // just row 2. The previous projection is dead, so gather into proj.
         const int count = 2 - layer;
         for (int i = 0; i < n; ++i)
             std::copy_n(v.h.data() + (i * H + H - count) * D, count * D,
-                        v.mixed.data() + i * count * D);
-        // Action embedding has finished. Its workspace fits two queries per candidate.
-        static_assert(K * D >= 2 * 256);
-        mm(n * count, 256, D, v.mixed.data(), qkv, v.act.data());
+                        v.proj.data() + i * count * D);
+        // Right-align queries within the logical output. compact_attention
+        // consumes each query before the corresponding output overwrites it.
+        const int rows = layer ? n : n * H;
+        float *queries = v.mixed.data() + (rows - n * count) * 256;
+        mm(n * count, 256, D, v.proj.data(), qkv, queries);
         // The panel boundary at channel 256 separates Q from K and V.
         mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
-        compact_attention(v.act.data(), v.hidden.data(), v.mixed.data(), n, layer != 0);
+        compact_attention(queries, v.hidden.data(), v.mixed.data(), n, layer != 0);
     }
     static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {
         avx512::mlp(rows, x, up.weight, up.bias, down.weight, down.bias, hidden, out);

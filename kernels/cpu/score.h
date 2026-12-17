@@ -72,11 +72,12 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         return SharePrefix ? Projection::action_rows(n) : n * T;
     }
     struct workspace {
-        std::vector<float> act, actions, mod[2], history, x, h, mixed, hidden, proj;
+        std::vector<float> mod[2], history, x, h, mixed, hidden, proj;
         explicit workspace(int n)
-            : act(action_rows(n) * D), actions(action_rows(n) * D), history(n * H * D),
-              x(n * H * D), h(n * H * D), mixed(n * H * 256),
-              hidden(n * H * Projection::scratch_width), proj(n * H * D) {
+            : history(n * H * D), x(n * H * D), h(n * H * D),
+              mixed(std::max(n * H * 256, action_rows(n) * D)),
+              hidden(std::max(n * H * Projection::scratch_width, action_rows(n) * D)),
+              proj(n * H * D) {
             for (auto &m : mod)
                 m.resize(action_rows(n) * 384);
         }
@@ -108,9 +109,9 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         for (int i = 0; i < n; ++i)
             buffers.emplace_back(64 / n);
     }
-    static void silu(std::vector<float> &v) {
-        for (auto &x : v)
-            x = x / (1.f + std::exp(-x));
+    static void silu(float *v, int count) {
+        for (int i = 0; i < count; ++i)
+            v[i] = v[i] / (1.f + std::exp(-v[i]));
     }
     static void mlp(workspace &v, int n, affine up, affine down) {
         Projection::mlp(n, v.h.data(), up, down, v.hidden.data(), v.proj.data());
@@ -118,27 +119,30 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,
              const float *goal, float *costs) {
         const int steps = action_rows(n);
+        // Both action projections finish before attention or the MLP uses
+        // these buffers. The raw [steps,2] inputs die after the first product.
+        float *actions = v.mixed.data();
+        float *embedding = v.hidden.data();
         if constexpr (SharePrefix) {
             // Two past actions per worker, then contiguous [candidate, K, 2] plans.
-            std::copy_n(past, (H - 1) * 2, v.actions.data());
-            std::copy_n(plans, n * K * 2, v.actions.data() + (H - 1) * 2);
-            // The previous call reused this buffer for the second projection.
-            std::fill(v.actions.data() + (H - 1 + n * K) * 2, v.actions.data() + steps * 2, 0.f);
+            std::copy_n(past, (H - 1) * 2, actions);
+            std::copy_n(plans, n * K * 2, actions + (H - 1) * 2);
+            // Clear padding left by the previous attention output.
+            std::fill(actions + (H - 1 + n * K) * 2, actions + steps * 2, 0.f);
         }
         for (int i = 0; i < n; ++i) {
             std::copy_n(states, H * D, v.history.data() + i * H * D);
             if constexpr (!SharePrefix) {
-                std::copy_n(past, 4, v.actions.data() + i * T * 2);
-                std::copy_n(plans + i * K * 2, K * 2, v.actions.data() + i * T * 2 + 4);
+                std::copy_n(past, 4, actions + i * T * 2);
+                std::copy_n(plans + i * K * 2, K * 2, actions + i * T * 2 + 4);
             }
         }
-        Projection::mm(steps, D, 2, v.actions.data(), w.action_in, v.act.data());
-        silu(v.act);
-        Projection::mm(steps, D, D, v.act.data(), w.action_out, v.actions.data());
-        silu(v.actions);
+        Projection::mm(steps, D, 2, actions, w.action_in, embedding);
+        silu(embedding, steps * D);
+        Projection::mm(steps, D, D, embedding, w.action_out, actions);
+        silu(actions, steps * D);
         for (int layer = 0; layer < 2; ++layer)
-            Projection::mm(steps, 384, D, v.actions.data(), w.block[layer].modulation,
-                           v.mod[layer].data());
+            Projection::mm(steps, 384, D, actions, w.block[layer].modulation, v.mod[layer].data());
         for (int t = 0; t < K; ++t) {
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < H * D; ++j)
