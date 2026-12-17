@@ -185,8 +185,8 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
         const auto input = fill(rows * D, pass ? .8 : .25, state);
         dx.upload(input);
         profile.run(pass, "fused_attention", outputs / 256, [&](cudaStream_t stream) {
-            gpu::fused_attention<last>
-                <<<dim3(16, 4), 192, 0, stream>>>(dx.ptr, packed.ptr, dy.ptr + kGuard);
+            gpu::fused_attention<last><<<dim3(16, 4), gpu::attention_threads, 0, stream>>>(
+                dx.ptr, packed.ptr, dy.ptr + kGuard);
         });
         dy.download(got);
         for (std::size_t i = 0; i < kGuard; ++i)

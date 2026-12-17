@@ -51,46 +51,55 @@ __global__ void pack_attention(const float *w, float *packed) {
     packed[((head * 16 + k / 4) * 192 + projection * 64 + d) * 4 + k % 4] = w[i];
 }
 
-// Grid [16,4], 192 threads. Each block projects three frames for four
-// candidates in one head. Input [3,64,64], packed weights and output
+// Grid [16,4]. One set of six warps per frame projects four candidates
+// in one head. Input [3,64,64], packed weights and output
 // [last ? 1 : 3,64,256] are contiguous, 16-byte aligned and disjoint.
-// The six warps share the QKV tile without a global intermediate.
+inline constexpr int attention_threads = 3 * 192;
+
 template <bool last>
 __global__ void fused_attention(const float *__restrict__ x, const float *__restrict__ packed,
                                 float *__restrict__ out) {
     constexpr int group = 4, rows = 3 * group;
     const int tid = threadIdx.x, first = blockIdx.x * group, head = blockIdx.y;
-    __shared__ __align__(16) float input[rows][64];
+    __shared__ __align__(16) float input[64][rows];
     __shared__ float qkv[3][rows * 64];
-    const int row = tid / 16, col = tid % 16 * 4;
-    const int src = row / group * 64 + first + row % group;
-    *reinterpret_cast<float4 *>(&input[row][col]) =
-        *reinterpret_cast<const float4 *>(x + src * 64 + col);
+
+    // The first six warps transpose the input so the four candidates for
+    // each channel are adjacent. All warps participate in both barriers.
+    if (tid < 192) {
+        const int row = tid / 16, col = tid % 16 * 4;
+        const int src = row / group * 64 + first + row % group;
+        const float4 v = *reinterpret_cast<const float4 *>(x + src * 64 + col);
+        input[col][row] = v.x;
+        input[col + 1][row] = v.y;
+        input[col + 2][row] = v.z;
+        input[col + 3][row] = v.w;
+    }
     __syncthreads();
 
-    // Each thread owns one output channel of Q, K or V. Consume the
-    // same four weights for every row, keeping FP32 sums in registers.
-    float acc[rows] = {};
-#pragma unroll 4
+    // Each lane owns one Q, K or V channel for one frame. Keep the
+    // original FP32 accumulation order across all 64 input channels.
+    const int channel = tid % 192, base = tid / 192 * group;
+    float acc[group] = {};
+#pragma unroll 8
     for (int k = 0; k < 64; k += 4) {
-        const auto v = *reinterpret_cast<const float4 *>(packed + (head * 64 + k) * 192 + tid * 4);
+        const auto v =
+            *reinterpret_cast<const float4 *>(packed + (head * 64 + k) * 192 + channel * 4);
         const float weights[] = {v.x, v.y, v.z, v.w};
 #pragma unroll
         for (int j = 0; j < 4; ++j)
 #pragma unroll
-            for (int i = 0; i < rows; ++i)
-                acc[i] += input[i][k + j] * weights[j];
+            for (int i = 0; i < group; ++i)
+                acc[i] += input[k + j][base + i] * weights[j];
     }
 #pragma unroll
-    for (int i = 0; i < rows; ++i)
-        qkv[tid / 64][i * 64 + tid % 64] = acc[i];
+    for (int i = 0; i < group; ++i)
+        qkv[channel / 64][(base + i) * 64 + channel % 64] = acc[i];
     __syncthreads();
 
-    // Block two consumes only the newest frame. All lanes in a warp
-    // select the same row, including when two warps have no output.
-    const int lane = tid % 32;
-#pragma unroll
-    for (int r = tid / 32; r < (last ? group : rows); r += 6) {
+    // One warp per output row. Block two consumes only the newest frame.
+    const int lane = tid % 32, r = tid / 32;
+    if (r < (last ? group : rows)) {
         const int candidate = r % group, t = last ? 2 : r / group;
         const int offset = candidate * 64 + lane;
         const int dst = r / group * 64 + first + candidate;

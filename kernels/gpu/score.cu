@@ -218,7 +218,8 @@ struct gpu_score final : scorer {
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
 #else
-        gpu::fused_attention<last><<<dim3(B / 4, 4), 192, 0, stream>>>(v.h, v.qkv[last], v.mixed);
+        gpu::fused_attention<last>
+            <<<dim3(B / 4, 4), gpu::attention_threads, 0, stream>>>(v.h, v.qkv[last], v.mixed);
 #endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
