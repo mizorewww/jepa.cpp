@@ -467,7 +467,7 @@ check_hip_projection_order(
 
 
 def check_metal_kernel_samples(
-    revision, *, residuals=False, finish=False, products=None, attention=False
+    revision, *, residuals=False, finish=False, products=None, attention=False, action_rows=640
 ):
     label = f"{products}-{revision}" if products else revision
     path = bench / f"results/metal-kernels-{label}.json"
@@ -475,13 +475,13 @@ def check_metal_kernel_samples(
     expected = {
         ("output", 64): 8, ("output", 192): 4,
         ("qkv", 192): 1, ("qkv_last", 192): 1,
-        ("action", 640): 1, ("modulation", 640): 1,
+        ("action", action_rows): 1, ("modulation", action_rows): 1,
         ("attention", 192): 1, ("attention", 64): 1,
         **{("fused_ffn", rows): 16 for rows in (64, 80, 136, 192)},
     }
     if residuals:
         expected.update({
-            ("prepare", 640): 1,
+            ("prepare", action_rows): 1,
             ("history_initial", 192): 16, ("history_rotate", 192): 16,
             ("attention_residual", 192): 4, ("attention_residual", 64): 8,
             ("mlp_shared_two", 192): 16, ("mlp_shared_one", 192): 16,
@@ -553,6 +553,8 @@ check_metal_kernel_samples("3474a37", residuals=True, finish=True)
 check_metal_kernel_samples("9f2a81f", residuals=True, finish=True)
 check_metal_kernel_samples("dbceb29", residuals=True, finish=True)
 check_metal_kernel_samples("2bc3961", residuals=True, finish=True, attention=True)
+check_metal_kernel_samples("ef4c1d4", residuals=True, finish=True, attention=True)
+check_metal_kernel_samples("b7cf673", residuals=True, finish=True, attention=True, action_rows=528)
 
 
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
@@ -1104,6 +1106,8 @@ def check_metal_specialization(name, old, new, before, after, *, reverse=False):
     check_sustained(f"m3-max-metal-{name}", *pair)
     for source, schedule, label in ((original, before, name + "rev"), (current, after, name)):
         rev = source["revision"]
+        if name == "act16":
+            label = name  # Both CPU revisions ran in one interleaved control.
         control = json.loads((bench / f"results/m3-max-cpu-{label}-{rev}.json").read_text())
         if len(audit(control)) != 4 or any(
             run.get("apple_condition_rows") != 4 for run in control["series"]
@@ -1153,6 +1157,29 @@ def check_fused_attention():
 
 
 check_fused_attention()
+
+
+def check_metal_actions():
+    old, new = "ef4c1d4", "b7cf673"
+    _, candidate = check_metal_specialization("act16", old, new, (5, 19), (5, 19))
+    check_pairs("m3-max-cpu", "act16", old, new)
+    check_pairs("m3-max-metal", "act16persist", old, new, mode="persistent")
+    for revision in (old, new):
+        for suffix in ("", "rev", "persist"):
+            path = bench / f"results/m3-max-metal-act16{suffix}-{revision}.json"
+            expected = [514, 528] if revision == new else None
+            if any(row.get("metal_action_rows") != expected for row in audit(json.loads(path.read_text()))):
+                raise AssertionError("incorrect Metal action rows")
+    products = json.loads((bench / "results/apple-products-act16-b7cf673.json").read_text())
+    original = deepcopy(candidate)
+    for row in original["series"]:
+        del row["metal_action_rows"]
+    ratio = limits(products, candidate)[0] / limits(products, original)[0]
+    if not math.isclose(ratio, 1_621_443_072 / 1_634_893_824):
+        raise AssertionError("incorrect Metal action work ratio")
+
+
+check_metal_actions()
 
 
 def check_metal_prefix():

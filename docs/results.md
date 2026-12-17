@@ -5,6 +5,40 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Shared action history on M3 Max
+
+The `act16` experiment compares `ef4c1d4` with `b7cf673` on the frozen
+30-epoch LeWM workload (FP32, S64 H3 K8 D64). All runs checked 64 costs
+and selected candidate 26. The new tile saves 392 KiB per context across
+two 64-channel buffers and two 384-channel modulation buffers. It leaves
+the 102-command schedule intact.
+
+| Synchronous score, ms | Before | Shared history |
+| --- | ---: | ---: |
+| Metal, first order | 0.7264 | 0.7338 |
+| Metal, reversed order | 0.7163 | 0.7170 |
+| Metal, sustained median | 0.7298 | 0.7314 |
+| Metal, sustained p95 | 2.8649 | 2.5803 |
+| Persistent Metal | 1.4721 | 1.4724 |
+| CPU control, four workers | 1.5877 | 1.5955 |
+
+Short rows use the median of four process medians per revision, 120
+calls each. Sustained rows pool four processes of 1,920 calls per
+revision. Across both short orders the median process p95 increased
+from 2.6650 to 2.7148 ms. The sustained p95 improvement did not repeat
+in short runs. Isolated preparation, action and modulation medians fell
+from 1.947, 3.698 and 6.155 µs to 1.783, 3.602 and 5.851 µs. The
+memory saving is measurable, with no demonstrated full-score speedup.
+
+The independent FP32 product rate and [useful work](performance.md)
+give a necessary threshold of at most 0.6112 ms for the 1.5× goal.
+All eight short Metal medians miss it. A higher peak would tighten it.
+
+```sh
+python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
+    bench/results/m3-max-metal-act16-b7cf673.json
+```
+
 ## Five-device recheck
 
 At `af4dd10`, each target ran a separate initial process and then
