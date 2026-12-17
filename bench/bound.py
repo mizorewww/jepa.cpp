@@ -39,6 +39,9 @@ def dense_flops(
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
     prefix = specialized == "apple-prefix"
+    gpu_prefix = specialized == "gpu-prefix"
+    if gpu_prefix:
+        specialized = "gpu"
     metal_prefix = specialized == "metal-prefix"
     if metal_prefix:
         specialized = "metal"
@@ -125,7 +128,7 @@ def dense_flops(
         # useful rows. Extra SIMD lanes cannot raise the compute bound.
         removed = 4 * (2 * 48 - 18 - 33)
         return samples * work - removed * prefix_row_flops(reader)
-    if metal_prefix:
+    if metal_prefix or gpu_prefix:
         removed = (2 + 1) * (samples - 1)
         return samples * work - removed * prefix_row_flops(reader, mlp_only=True)
     return samples * work
@@ -180,7 +183,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "metal", "metal-prefix", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "gpu-prefix", "metal", "metal-prefix", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -216,8 +219,9 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
-    if args.specialized == "metal-prefix":
-        padding = ((80 - 66) + (136 - 129)) * prefix_row_flops(reader, mlp_only=True)
+    if args.specialized in ("gpu-prefix", "metal-prefix"):
+        first, second = (96, 160) if args.specialized == "gpu-prefix" else (80, 136)
+        padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized == "apple-prefix":
         padding = 4 * ((20 - 18) + (36 - 33)) * prefix_row_flops(reader)

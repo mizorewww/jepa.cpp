@@ -51,6 +51,7 @@ if __name__ == "__main__":
         full = GGUFReader(sys.argv[2])
         for mode, pairs in (
             ("gpu", 9 + 3),
+            ("gpu-prefix", 9 + 3),
             ("metal", 9 + 3),
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
@@ -70,7 +71,7 @@ if __name__ == "__main__":
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode == "metal-prefix":
+            if mode in ("gpu-prefix", "metal-prefix"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode == "apple-prefix":
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
