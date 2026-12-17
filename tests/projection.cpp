@@ -62,7 +62,9 @@ bool check_mlp(uint64_t &seed, double &worst) {
     std::vector<float> p(up.size()), q(down.size());
     jepa::avx512::pack(up.data(), p.data(), hidden, width);
     jepa::avx512::pack(down.data(), q.data(), width, hidden);
-    for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192}) {
+    // The two compact prefix MLPs end on six-row boundaries, independently
+    // of the preceding eight-row projections.
+    for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192, 12, 18}) {
         std::vector<float> scratch(rows * jepa::avx512::mlp_tile + 2, kMark);
         std::vector<float> output(rows * width + 2, kMark);
         for (double scale : {.25, 1.5}) {
@@ -97,10 +99,11 @@ bool check_mlp(uint64_t &seed, double &worst) {
 } // namespace
 
 int check_projection() {
-    const shape cases[] = {{64, 64, 2, 3},   {192, 2048, 64, 8}, {64, 64, 256, 5},
-                           {16, 32, 32, 1},  {16, 32, 63, 3},    {40, 96, 63, 7},
-                           {64, 64, 129, 5}, {192, 96, 129, 7},  {16, 2048, 129, 5},
-                           {40, 64, 2048, 3}};
+    const shape cases[] = {{64, 64, 2, 3},    {192, 2048, 64, 8}, {64, 64, 256, 5},
+                           {16, 32, 32, 1},   {16, 32, 63, 3},    {40, 96, 63, 7},
+                           {64, 64, 129, 5},  {192, 96, 129, 7},  {16, 2048, 129, 5},
+                           {40, 64, 2048, 3}, {72, 64, 2, 1},     {72, 64, 64, 1},
+                           {72, 384, 64, 1},  {16, 64, 256, 1},   {24, 64, 256, 1}};
     uint64_t state = 0x4a455041353132ULL;
     double worst = 0.0;
     for (const shape &s : cases) {
