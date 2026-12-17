@@ -327,6 +327,33 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## NEON GELU cutoff
+
+At `3391ed5` one mask zeros the magnitude at and beyond six before
+evaluating the correction polynomial. This removes a separate clamp.
+The final maximum still uses the original input. The polynomial and
+FP32 evaluation order inside the cutoff are unchanged.
+
+On M3 Max, all eight pairs improved on the four-worker LeWM profile.
+The median of process medians fell from 1.647979 to 1.631354 ms
+(1.01%). Median process p95 fell from 1.743229 to 1.739688 ms.
+Each process measured 120 warm synchronous scores and checked all
+64 costs. The maximum absolute error remained 0.000061035156 and
+candidate 26 won throughout.
+
+| Process order | Baseline median (ms) | Candidate median (ms) |
+| --- | ---: | ---: |
+| AB BA BA AB | [1.641208](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-cutoff-58dc182.json) | [1.625500](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-cutoff-3391ed5.json) |
+| BA AB AB BA | [1.649667](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-cutoffrev-58dc182.json) | [1.635761](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-cutoffrev-3391ed5.json) |
+
+The [sustained comparison](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-cutoff.json)
+had mixed results. Two of four pairs improved. Across 7,680 scores per
+revision, pooled median latency rose from 1.631896 to 1.633417 ms
+while p95 fell from 1.744125 to 1.732792 ms. The
+[matched product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-cutoff-3391ed5.json)
+and the earlier queue experiment still require at most 1.205080 ms
+for the 1.5× criterion.
+
 ## Interleaved NEON GELU
 
 On M3 Max, `6f5429d` evaluates each polynomial coefficient across
