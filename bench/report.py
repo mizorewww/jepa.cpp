@@ -285,14 +285,16 @@ def schedule(run):
     prefixes = ("cpu_", "apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
     return {key: value for key, value in run.items() if key.startswith(prefixes)}
 
-GPU_ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
-SUSTAINED_ORDER = GPU_ORDER + tuple(1 - i for i in GPU_ORDER)
+
+PAIRED_TARGETS = ("4090-laptop", "z1-extreme", "m3-max-cpu", "zen4-cpu")
+PAIR_ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
+SUSTAINED_ORDER = PAIR_ORDER + tuple(1 - i for i in PAIR_ORDER)
 
 
 def sustained_pair(record):
     """Check the alternating campaign and keep each build's samples separate."""
-    if record["target"] not in ("4090-laptop", "z1-extreme"):
-        raise ValueError("expected CUDA or HIP diagnostics")
+    if record["target"] not in PAIRED_TARGETS:
+        raise ValueError("unsupported paired target")
     target = PROFILE["targets"][record["target"]]
     runs = audit(dict(record, target_ms=target["median_ms"]), sustained=True)
     if len(runs) != len(SUSTAINED_ORDER):
@@ -303,7 +305,7 @@ def sustained_pair(record):
     if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
         raise ValueError("duplicate sustained samples")
     for index, (run, i) in enumerate(zip(runs, SUSTAINED_ORDER)):
-        if (run["order"] != index or run["mode"] != "specialized"
+        if (run["order"] != index or run["mode"] != "specialized" or instrumented(run)
                 or run["revision"] != runs[i]["revision"]
                 or run["libjepa_sha256"] != runs[i]["libjepa_sha256"]
                 or schedule(run) != schedule(runs[i]) or run["max_abs"] > 1e-4):
@@ -380,7 +382,7 @@ def main():
         "--initial", type=Path, nargs=len(PROFILE["targets"]), metavar="FILE",
         help="With --challenge, audit matching initial processes separately from the warm gate",
     )
-    parser.add_argument("--sustained", action="store_true", help="Summarize paired GPU diagnostics")
+    parser.add_argument("--sustained", action="store_true", help="Summarize paired CPU or GPU diagnostics")
     args = parser.parse_args()
     if args.sustained and (args.challenge or args.require_target or args.initial):
         parser.error("sustained diagnostics are separate from latency gates")

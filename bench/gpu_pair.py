@@ -13,7 +13,7 @@ from pathlib import Path
 
 from compute_gap import limits
 from latency import digest
-from report import GPU_ORDER as ORDER, SUSTAINED_CALLS, SUSTAINED_ORDER, audit, schedule, sustained_pair
+from report import PAIR_ORDER as ORDER, SUSTAINED_CALLS, SUSTAINED_ORDER, audit, schedule, sustained_pair
 
 BACKENDS = {"4090-laptop": "cuda", "z1-extreme": "hip"}
 

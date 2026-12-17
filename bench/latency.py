@@ -12,9 +12,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .report import PROFILE, SUSTAINED_CALLS, audit
+    from .report import PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
 else:
-    from report import PROFILE, SUSTAINED_CALLS, audit
+    from report import PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
 
 
 def digest(path):
@@ -79,12 +79,13 @@ def main():
         "--team-cycles", action="store_true", help="Record per-worker Linux CPU cycles outside the challenge"
     )
     parser.add_argument(
-        "--sustained", action="store_true", help="Collect a separate 1920-call GPU diagnostic"
+        "--sustained", action="store_true", help="Collect a separate 1920-call diagnostic"
     )
     args = parser.parse_args()
     if args.sustained:
-        if args.target not in ("4090-laptop", "z1-extreme") or args.mode != "specialized" or args.require_target:
-            parser.error("sustained diagnostics require specialized CUDA or HIP without --require-target")
+        if (args.target not in PAIRED_TARGETS or args.mode != "specialized"
+                or args.require_target or args.team_cycles):
+            parser.error("sustained diagnostics require uninstrumented specialized CPU, CUDA or HIP without --require-target")
         profile = PROFILE | {"iterations": SUSTAINED_CALLS}
     if args.team_cycles and (
         sys.platform != "linux" or args.target != "zen4-cpu"

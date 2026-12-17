@@ -145,6 +145,29 @@ the median user cycles divided by this bound alongside the wall-time ratio.
 Dynamic clock frequency, scheduling and system calls affect elapsed time. A good
 cycle ratio alone cannot establish the wall-time target.
 
+### Paired CPU measurements
+
+Use two release builds with the same benchmark executable, compiler
+flags and model. The runner checks the loaded library and records
+eight short processes per build, followed by eight sustained processes
+per build. Each phase uses the order AB BA BA AB followed by BA AB AB BA.
+The short processes time 120 synchronous calls each and the sustained
+processes time 1,920. The latter are diagnostic only. The paired
+experiment has a different process count from the five-device gate.
+
+```sh
+python bench/cpu_pair.py m3-max-cpu model.gguf reference64.bin cpu-out \
+    --name scratch --before 58be583 build-before --after 5ab3f21 build-after \
+    --compiler 'Apple clang 21.0.0 (clang-2100.5.3.3)'
+python bench/report.py cpu-out/m3-max-cpu-*.json
+python bench/report.py --sustained cpu-out/sustained/*.json
+```
+
+For Zen 4 select `zen4-cpu`, supply the actual compiler version and
+use `taskset -c 0-7` before the command if those logical CPUs occupy
+eight different cores. The runner records the inherited CPU affinity.
+Both platforms require a new output directory.
+
 ### Linux CPU team cycles
 
 For the [Zen 4 diagnostic](results.md#zen-4-worker-cycles), select one

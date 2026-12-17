@@ -798,7 +798,7 @@ def check_sustained(label, old, new, *, diagnostic=False, reverse_repeat=False):
     if reverse_repeat:
         expected.extend((new, old)[i] for i in ORDER)
     audit_sustained_runs(label, sustained, expected)
-    if reverse_repeat and old["target"] in ("4090-laptop", "z1-extreme"):
+    if reverse_repeat and old["target"] != "m3-max-metal":
         check_rejection(sustained, target_ms=old["target_ms"])
         try:
             sustained_pair(old)
@@ -1203,13 +1203,13 @@ def check_cuda_stages():
 check_cuda_stages()
 
 
-def check_paired_gpu_duration(label, baseline, candidate):
+def check_paired_duration(label, baseline, candidate):
     check_sustained(label, baseline, candidate, reverse_repeat=True)
     comparison = json.loads((bench / "results" / "sustained" / f"{label}.json").read_text())
     for row in sustained_pair(comparison):
         origin = baseline if row["revision"] == baseline["revision"] else candidate
         if schedule(row) != schedule(origin["series"][0]):
-            raise AssertionError("sustained GPU dispatch changed")
+            raise AssertionError("sustained dispatch changed")
     return comparison
 
 
@@ -1229,7 +1229,7 @@ def check_gpu_scratch(backend, target):
             raise AssertionError("unexpected GPU workspace footprint")
         check_gpu_events(backend, "scratch-" + score["revision"], score, True, True, True)
     label = target + "-scratch"
-    comparison = check_paired_gpu_duration(label, baseline, candidate)
+    comparison = check_paired_duration(label, baseline, candidate)
     for change in ({"order": 2}, {"samples_ms": comparison["series"][3]["samples_ms"]},
                    {"gpu_workspace_bytes": 4 * shared}):
         invalid = deepcopy(comparison)
@@ -1256,7 +1256,7 @@ def check_hip_output():
         if any(schedule(run) != expected for run in audit(score)):
             raise AssertionError("unexpected HIP output schedule")
         check_gpu_events("hip", "output-" + score["revision"], score, True, True, True)
-    check_paired_gpu_duration("z1-extreme-output", baseline, candidate)
+    check_paired_duration("z1-extreme-output", baseline, candidate)
 
 
 check_hip_output()
@@ -1279,7 +1279,7 @@ def check_cuda_vectors():
         probes.add(events["executable_sha256"])
     if len(probes) != 2:
         raise AssertionError("same attention executable for both layouts")
-    check_paired_gpu_duration("4090-laptop-vectors", baseline, candidate)
+    check_paired_duration("4090-laptop-vectors", baseline, candidate)
 
 
 check_cuda_vectors()
