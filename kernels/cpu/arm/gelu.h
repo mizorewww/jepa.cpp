@@ -10,7 +10,7 @@ namespace jepa::neon {
 template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, const float *bias) {
     static_assert(Width > 0 && Width % 4 == 0);
     const auto zero = vdupq_n_f32(0.f);
-    const auto six = vdupq_n_f32(6.f);
+    const auto six = vreinterpretq_u32_f32(vdupq_n_f32(6.f));
     // Advance independent Horner chains together to hide FMA latency.
     // Use the largest exact group up to six vectors to avoid a tail loop.
     constexpr int group = [] {
@@ -20,11 +20,15 @@ template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, c
         return 1;
     }();
     for (int j = 0; j < Width; j += 4 * group) {
-        float32x4_t x[group], u[group], p[group];
+        float32x4_t x[group], magnitude[group], u[group], p[group];
         for (int i = 0; i < group; ++i) {
             const auto b = Broadcast ? vdupq_n_f32(*bias) : vld1q_f32(bias + j + 4 * i);
             x[i] = vaddq_f32(vld1q_f32(row + j + 4 * i), b);
-            u[i] = vsubq_f32(vminq_f32(vabsq_f32(x[i]), six), vdupq_n_f32(3.f));
+            // After abs, unsigned FP32 bits sort in magnitude order. Zeroing
+            // the tail bounds the polynomial input and removes its correction.
+            const auto bits = vreinterpretq_u32_f32(vabsq_f32(x[i]));
+            magnitude[i] = vreinterpretq_f32_u32(vandq_u32(bits, vcltq_u32(bits, six)));
+            u[i] = vsubq_f32(magnitude[i], vdupq_n_f32(3.f));
             p[i] = vdupq_n_f32(gelu_coeff[8]);
         }
 #ifdef __clang__
@@ -37,8 +41,7 @@ template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, c
             for (int i = 0; i < group; ++i)
                 p[i] = vmulq_f32(p[i], p[i]);
         for (int i = 0; i < group; ++i) {
-            const auto a = vabsq_f32(x[i]);
-            const auto scale = vbslq_f32(vcltq_f32(a, six), vmulq_n_f32(a, .5f), zero);
+            const auto scale = vmulq_n_f32(magnitude[i], .5f);
             vst1q_f32(row + j + 4 * i, vsubq_f32(vmaxq_f32(x[i], zero), vmulq_f32(scale, p[i])));
         }
     }
