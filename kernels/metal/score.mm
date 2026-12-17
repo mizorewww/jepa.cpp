@@ -267,8 +267,7 @@ struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     std::shared_ptr<const score_pipelines> programs;
-    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
-        noise;
+    buffer input, cost, history, mod[2], state, h, qkv, mixed, hidden, proj, stats, noise;
     buffer rollout_data, attention_weights[2];
     bool fuse_attention = false;
     recorded_score recording;
@@ -399,8 +398,6 @@ struct metal_score final : scorer {
             history = alloc(H * B * D);
             if (std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr, "jepa: metal action_rows=514 padded=%u\n", metal::action_rows);
-            actions = alloc(metal::action_rows * D);
-            act = alloc(metal::action_rows * D);
             state = alloc(H * B * D);
             h = alloc(H * B * D);
             fuse_attention = !persistent;
@@ -411,10 +408,12 @@ struct metal_score final : scorer {
                     ps.maxTotalThreadsPerThreadgroup >= metal::attention_threads &&
                     ps.staticThreadgroupMemoryLength <= device.maxThreadgroupMemoryLength;
             }
-            if (!fuse_attention)
-                qkv = alloc(H * B * 768);
-            mixed = alloc(H * B * 256);
+            // Serial dispatches (including recorded barriers) consume split
+            // QKV before writing projection partials. Persistent threadgroups
+            // advance independently, so their QKV must stay disjoint.
+            static_assert(D * splits >= 768);
             proj = alloc(H * B * D * splits);
+            qkv = persistent ? alloc(H * B * 768) : proj;
             if (!persistent)
                 upload(w.position, H * D);
             layer(w.action_in, D, 2);
@@ -437,14 +436,20 @@ struct metal_score final : scorer {
                 layer(b.mlp_norm, D, 1);
                 upload_mlp(b.up, b.down);
             }
+            if (!persistent) {
+                layer(w.norm, D, 1);
+                upload_mlp(w.up, w.down);
+            }
+            // Packed MLP expansion starts after attention projection has
+            // consumed mixed. All three MLP layouts are known at this point.
+            static_assert(W >= 256);
+            mixed = hidden ? hidden : alloc(H * B * 256);
             if (persistent) {
                 pack_rollout();
                 if (std::getenv("JEPA_TRACE_DISPATCH"))
                     std::fprintf(stderr, "jepa: metal qkv_queries=3\n");
                 return;
             }
-            layer(w.norm, D, 1);
-            upload_mlp(w.up, w.down);
             if (programs->indirect && recording.create(device)) {
                 encode_score(recording);
                 recording.attach(queue);
@@ -514,6 +519,11 @@ struct metal_score final : scorer {
         mm(enc, rows, D, W, hidden, down, proj, splits);
     }
     template <class Encoder> void encode_score(Encoder &enc) {
+        // These disjoint FP32 action tiles die after the two modulation
+        // products. The first history step reads no prior prediction.
+        static_assert(metal::action_rows * D <= H * B * 256);
+        static_assert(metal::action_rows * D <= H * B * D * splits);
+        buffer actions = mixed, act = proj;
         enc.bind(programs->prepare,
                  {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
         enc.run(metal::action_rows * D);
