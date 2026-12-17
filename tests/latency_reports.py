@@ -479,6 +479,33 @@ def audit_sustained_runs(label, sustained, expected):
             raise AssertionError(f"invalid sustained {label} run {index}")
 
 
+def check_linux_sequence():
+    results = bench / "results"
+    for target in ("4090-laptop", "z1-extreme", "zen4-cpu"):
+        name = f"{target}-sequence-e3682f6.json"
+        short = json.loads((results / name).read_text())
+        sustained = json.loads((results / "sustained" / name).read_text())
+        if short["revision"] != "e3682f6" or short["target"] != target:
+            raise AssertionError(f"incorrect sequence identity for {target}")
+        if len(audit(short)) != 4 or any(
+            run["mode"] != "specialized" or run["max_abs"] > 1e-4 for run in short["series"]
+        ):
+            raise AssertionError(f"invalid short sequence for {target}")
+        for key in short.keys() - {"series"}:
+            if short[key] != sustained[key]:
+                raise AssertionError(f"inconsistent sequence {key}")
+        audit_sustained_runs(target, sustained, [short] * 4)
+        if target == "zen4-cpu":
+            rest = json.loads((results / "zen4-cpu-rest-e3682f6.json").read_text())
+            if len(audit(rest)) != 4 or any(
+                short[key] != rest[key] for key in short.keys() - {"series"}
+            ):
+                raise AssertionError("unmatched CPU recovery run")
+
+
+check_linux_sequence()
+
+
 def check_clock_windows():
     results = bench / "results"
     data = json.loads((results / "sustained/zen4-clocks.json").read_text())
