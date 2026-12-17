@@ -161,6 +161,10 @@ def audit(record, *, sustained=False):
                 or run[key] != 3
             ):
                 raise ValueError(f"unexpected {backend} query schedule")
+        if "hip_output_tile" in run:
+            tile = run["hip_output_tile"]
+            if "hip_qkv_queries" not in run or tile != [16, 4] or any(type(v) is not int for v in tile):
+                raise ValueError("unexpected HIP output projection schedule")
         if "gpu_workspace_bytes" in run:
             size = run["gpu_workspace_bytes"]
             if "gpu_action_rows" not in run or type(size) is not int or size <= 0 or size % 16:

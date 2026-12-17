@@ -177,6 +177,12 @@ for path in sorted((bench / "results").glob("*.json")):
         else:
             check_rejection(record, gpu_modulation_grids=1)
             check_rejection(record, gpu_workspace_bytes=1024)
+        if "hip_qkv_queries" in record:
+            audit(record | {"hip_output_tile": [16, 4]})
+            for bad in ([8, 4], [16.0, 4], [16, 16], None):
+                check_rejection(record, hip_output_tile=bad)
+        else:
+            check_rejection(record, hip_output_tile=[16, 4])
         if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
             # Schema controls only. Do not write synthetic timings to the archive.
             prefix = {

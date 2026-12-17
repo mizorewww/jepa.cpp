@@ -8,6 +8,7 @@ namespace jepa::kernels::gpu {
 // along K amortizes barriers over twice as many FMAs.
 #ifdef __HIPCC__
 inline constexpr int splits = 16, proj_parts = 8, step = 8;
+inline constexpr int output_depth = 16, output_unroll = 4;
 #else
 inline constexpr int splits = 32, proj_parts = 16, step = 16;
 #endif
@@ -55,9 +56,20 @@ projection_tile(const float *__restrict__ input, const float *__restrict__ weigh
 #endif
     }
     constexpr int width = Wide ? 128 : 32;
-    constexpr int depth = Wide ? 16 : step, tile = Wide ? 8 : 4;
-    constexpr int side = width / tile, threads = side * side;
+    constexpr int tile = Wide ? 8 : 4;
+#ifdef __HIPCC__
+    // Each output split covers 32 channels. Use two shared loads and
+    // retain the original FP32 accumulation order within each split.
+    constexpr bool output = N == 64 && Inner == 256 && Parts == proj_parts && !Wide;
+    constexpr int depth = output ? output_depth : (Wide ? 16 : step);
+    constexpr int unroll_depth = output ? output_unroll : (Wide ? 4 : depth);
+    static_assert(!output || (Inner / Parts == 2 * depth && depth % unroll_depth == 0));
+#else
+    constexpr bool output = false;
+    constexpr int depth = Wide ? 16 : step;
     constexpr int unroll_depth = Wide ? 4 : depth;
+#endif
+    constexpr int side = width / tile, threads = side * side;
     static_assert(!Gelu || Parts == 1);
     static_assert(N % width == 0 && Inner % (Parts * depth) == 0);
     static_assert(width * depth % (4 * threads) == 0);
@@ -67,8 +79,10 @@ projection_tile(const float *__restrict__ input, const float *__restrict__ weigh
     float acc[tile][tile] = {};
     const int first = part * (Inner / Parts);
     for (int k = first; k < first + Inner / Parts; k += depth) {
-        // The preceding tile must be consumed before reusing its storage.
-        __syncthreads();
+        // The first output tile has no preceding shared reads to retire.
+        // This condition is uniform across the block.
+        if (!output || k != first)
+            __syncthreads();
 #pragma unroll
         for (int p = 0; p < width * depth / (4 * threads); ++p) {
             const int start = threadIdx.x + p * threads;
