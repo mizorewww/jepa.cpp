@@ -51,11 +51,19 @@ def audit(record):
             rows = run["metal_timing_ms"]
             if len(rows) != len(samples) + 5:
                 raise ValueError("wrong Metal timing count")
-            for i, (encode, wait, gpu) in enumerate(rows):
+            width = len(rows[0])
+            if width not in (3, 5) or any(len(row) != width for row in rows):
+                raise ValueError("inconsistent Metal timing columns")
+            for i, (encode, wait, gpu, *edges) in enumerate(rows):
                 if not all(math.isfinite(x) and x > 0 for x in (encode, wait, gpu)):
                     raise ValueError("invalid Metal duration")
                 if gpu > wait + 1e-5:
                     raise ValueError("GPU time exceeds commit and wait")
+                if edges:
+                    if not all(math.isfinite(x) and x >= 0 for x in edges):
+                        raise ValueError("Metal timestamps outside host interval")
+                    if not math.isclose(sum(edges) + gpu, wait, abs_tol=3e-9, rel_tol=0):
+                        raise ValueError("Metal durations do not add up to commit and wait")
                 wall = run["first_ms"] if i == 0 else samples[i - 5] if i >= 5 else None
                 if wall is not None and encode + wait > wall + 1e-5:
                     raise ValueError("Metal intervals exceed synchronous score")
@@ -111,9 +119,9 @@ def check_challenge(records):
 
 def metal_medians(run):
     rows = run["metal_timing_ms"][5:]
-    encode, wait, gpu = zip(*rows)
+    encode, wait, gpu, *edges = zip(*rows)
     outside = [a - b for a, b in zip(run["samples_ms"], gpu, strict=True)]
-    return tuple(statistics.median(col) for col in (encode, wait, gpu, outside))
+    return tuple(statistics.median(col) for col in (encode, wait, gpu, outside, *edges))
 
 
 def main():
@@ -160,11 +168,13 @@ def main():
     timed = [(key, runs) for key, runs in groups.items() if "metal_timing_ms" in runs[0]]
     if timed:
         print("\nMetal diagnostics in ms, median of process medians")
-        print("\n| Revision | Mode | Encode | Commit and wait | GPU | Wall minus GPU |")
-        print("| --- | --- | ---: | ---: | ---: | ---: |")
+        print("\n| Revision | Mode | Encode | Commit and wait | GPU | Wall minus GPU | Before GPU | After GPU |")
+        print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
         for (_, revision, mode), runs in timed:
-            columns = zip(*(metal_medians(run) for run in runs))
+            columns = list(zip(*(metal_medians(run) for run in runs), strict=True))
             values = " | ".join(f"{statistics.median(c):.6f}" for c in columns)
+            if len(columns) == 4:
+                values += " | — | —"
             print(f"| {revision} | {mode} | {values} |")
     if (args.require_target or args.challenge) and not passed:
         raise SystemExit(1)

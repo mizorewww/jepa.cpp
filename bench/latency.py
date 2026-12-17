@@ -31,10 +31,12 @@ def metal_timings(stderr, iterations):
         raise ValueError("incomplete Metal timing trace")
     values = []
     for i, line in enumerate(lines):
-        index, encode, wait, gpu = line.split()
+        index, *parts = line.split()
         if index != str(i):
             raise ValueError("out-of-order Metal timing trace")
-        values.append([float(encode), float(wait), float(gpu)])
+        if len(parts) not in (3, 5) or (i and len(parts) != len(values[0])):
+            raise ValueError("inconsistent Metal timing columns")
+        values.append(list(map(float, parts)))
     return values
 
 

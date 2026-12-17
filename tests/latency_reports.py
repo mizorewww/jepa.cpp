@@ -14,7 +14,7 @@ from compare_v1 import compare
 from compute_gap import limits
 from gpu_pair import ORDER, identities
 from latency import metal_timings
-from report import PROFILE, audit, check_challenge
+from report import PROFILE, audit, check_challenge, metal_medians
 
 
 def check_rejection(record, **changes):
@@ -39,10 +39,18 @@ def check_metal_timings():
     record["build"]["JEPA_METAL_TIMING"] = "ON"
     check_rejection(record)
     audit(record | {"metal_timing_ms": rows})
+    extended = [lines[0]] + [line + " .06 .04" for line in lines[1:]]
+    edges = metal_timings("\n".join(extended), PROFILE["iterations"])
+    current = record | {"metal_timing_ms": edges}
+    audit(current)
+    if metal_medians(current)[-2:] != (.06, .04):
+        raise AssertionError("incorrect Metal host intervals")
+    for invalid in ([-.01, .11], [.06, .05], [.1], [float("nan"), .04]):
+        check_rejection(record, metal_timing_ms=edges[:-1] + [rows[-1] + invalid])
     check_rejection(record, metal_timing_ms=rows[:-1])
     for invalid in ([0, .5, .4], [.01, .5, float("nan")], [.01, .5, .6], [1, 10, .4]):
         check_rejection(record, metal_timing_ms=rows[:-1] + [invalid])
-    for bad in (lines[:-1], lines + lines, lines[:-1] + [lines[-2]]):
+    for bad in (lines[:-1], lines + lines, lines[:-1] + [lines[-2]], extended[:-1] + [lines[-1]]):
         try:
             metal_timings("\n".join(bad), PROFILE["iterations"])
         except ValueError:
