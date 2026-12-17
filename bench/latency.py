@@ -199,6 +199,11 @@ def main():
             if queries != [prefix + "3"]:
                 raise SystemExit(f"unexpected {backend} query schedule")
             record[f"{backend}_qkv_queries"] = 3
+    grids = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu modulation_grids=")]
+    if grids:
+        if grids != ["jepa: gpu modulation_grids=1"]:
+            raise SystemExit("unexpected GPU modulation schedule")
+        record["gpu_modulation_grids"] = 1
     actions = [line for line in result.stderr.splitlines() if line.startswith("jepa: gpu action_rows=")]
     if actions:
         if actions != ["jepa: gpu action_rows=514 padded=544"]:

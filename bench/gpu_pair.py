@@ -37,12 +37,16 @@ def check_event_samples(row):
         raise ValueError("invalid GPU event timing")
 
 
-def projection_shapes(backend, *, wide=True, prefix=True, compact=True, action_rows=640):
+def projection_shapes(
+    backend, *, wide=True, prefix=True, compact=True, action_rows=640, paired=False
+):
     names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
     if backend == "cuda":
         names.add("fused_attention")
     expected = {(name, rows) for name in names for rows in (64, 192)}
     expected.update({("action", action_rows), ("modulation", action_rows)})
+    if paired:
+        expected.add(("paired_modulation", action_rows))
     if wide:
         expected.add(("wide_product", 256))
     if prefix:
@@ -68,6 +72,7 @@ def projection_profile(result, backend, score):
     expected = projection_shapes(
         backend, prefix="gpu_mlp_rows" in score, compact=score.get("hip_qkv_queries") == 3,
         action_rows=score.get("gpu_action_rows", [640, 640])[1],
+        paired=score.get("gpu_modulation_grids") == 1,
     )
     check_event_series(rows, expected)
     return dict(max_abs=error, series=rows)

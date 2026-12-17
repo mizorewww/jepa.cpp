@@ -118,6 +118,10 @@ def audit(record):
                 or run[key] != 3
             ):
                 raise ValueError(f"unexpected {backend} query schedule")
+        if "gpu_modulation_grids" in run:
+            grids = run["gpu_modulation_grids"]
+            if type(grids) is not int or grids != 1 or "gpu_action_rows" not in run:
+                raise ValueError("unexpected GPU modulation schedule")
         if "gpu_action_rows" in run:
             rows = run["gpu_action_rows"]
             if (

@@ -65,14 +65,18 @@ std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
     return v;
 }
 
-template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0,
+          bool Paired = false>
 bool check_case(int rows, std::uint64_t &state, double &worst) {
+    static_assert(!Paired ||
+                  (N == 384 && Inner == 64 && Parts == 1 && !Gelu && !Wide && !SkipQueries));
+    constexpr int planes = Paired ? 2 : Parts;
     constexpr int slice = Inner / Parts;
     const std::size_t in_size = std::size_t(rows) * Inner;
-    const std::size_t w_size = std::size_t(N) * Inner;
-    const std::size_t out_size = std::size_t(Parts) * rows * N;
+    const std::size_t w_size = std::size_t(N) * Inner * (Paired ? 2 : 1);
+    const std::size_t out_size = std::size_t(planes) * rows * N;
     constexpr int width = Wide ? 128 : (SkipQueries ? jepa::kernels::gpu::qkv_tile : 32);
-    const dim3 grid{N / width, unsigned(rows / width), Parts};
+    const dim3 grid{N / width, unsigned(rows / width), planes};
 
     device_buffer d_input(in_size), d_weight(w_size), d_bias(Gelu ? std::size_t(N) : 0),
         d_out(out_size + 2 * kGuard);
@@ -91,7 +95,8 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
             d_bias.upload(bias);
         }
 
-        constexpr auto name = SkipQueries == 1   ? "qkv_skip_one"
+        constexpr auto name = Paired             ? "paired_modulation"
+                              : SkipQueries == 1 ? "qkv_skip_one"
                               : SkipQueries == 2 ? "qkv_skip_two"
                               : Wide             ? "wide_product"
                               : Gelu             ? "expand_gelu"
@@ -101,6 +106,12 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
                               : N == 384         ? "modulation"
                                                  : "action";
         profile.run(pass, name, rows, [&](GPU(Stream_t) stream) {
+            if constexpr (Paired) {
+                jepa::kernels::gpu::paired_modulation<<<grid, 64, 0, stream>>>(
+                    d_input.ptr, d_weight.ptr, d_weight.ptr + N * Inner, d_out.ptr + kGuard,
+                    d_out.ptr + kGuard + rows * N, rows);
+                return;
+            }
             jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu, Wide, SkipQueries>
                 <<<grid, Wide ? 256 : 64, 0, stream>>>(d_input.ptr, d_weight.ptr,
                                                        d_out.ptr + kGuard, rows, d_bias.ptr);
@@ -117,8 +128,8 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
         }
 
         double max_delta = 0.0;
-        for (int p = 0; p < Parts; ++p) {
-            const int first = p * slice;
+        for (int p = 0; p < planes; ++p) {
+            const int first = Paired ? 0 : p * slice;
             for (int r = 0; r < rows; ++r) {
                 const float *x = input.data() + std::size_t(r) * Inner + first;
                 const std::size_t row_off = (std::size_t(p) * rows + r) * N;
@@ -129,7 +140,8 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
                             throw std::runtime_error("unused query slot overwritten");
                         continue;
                     }
-                    const float *w = weight.data() + std::size_t(c) * Inner + first;
+                    const float *w =
+                        weight.data() + std::size_t(c + (Paired ? p * N : 0)) * Inner + first;
                     double ref = 0.0;
                     for (int k = 0; k < slice; ++k)
                         ref += double(x[k]) * double(w[k]);
@@ -381,6 +393,8 @@ int main(int argc, char **argv) {
             !check_case<768, D, 1, false, false, 2>(H * B, state, worst))
             return 1;
 #endif
+        if (!check_case<384, D, 1, false, false, 0, true>(action_rows, state, worst))
+            return 1;
         profile.report();
         std::fprintf(profile.enabled ? stderr : stdout, "max_abs=%.9g\n", worst);
         return 0;

@@ -26,9 +26,10 @@ inline constexpr int qkv_tile = 64;
 // The optional bias [N] and GELU apply only to an unsplit output.
 // SkipQueries leaves the first 256 channels of the leading 64-row
 // frames untouched. All K/V slots keep their full time-major strides.
-template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
-__global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
-                                 float *__restrict__ out, int rows, const float *bias = nullptr) {
+template <int N, int Inner, int Parts, bool Gelu, bool Wide, int SkipQueries>
+__device__ __forceinline__ void
+projection_tile(const float *__restrict__ input, const float *__restrict__ weight,
+                float *__restrict__ out, int rows, const float *bias, int part) {
     if constexpr (SkipQueries) {
         static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
                       Parts == 1 && !Gelu && !Wide);
@@ -55,7 +56,7 @@ __global__ void tiled_projection(const float *__restrict__ input, const float *_
     const int row0 = blockIdx.y * width, col0 = blockIdx.x * width;
     const int r = threadIdx.x / side * tile, c = threadIdx.x % side * tile;
     float acc[tile][tile] = {};
-    const int first = blockIdx.z * (Inner / Parts);
+    const int first = part * (Inner / Parts);
     for (int k = first; k < first + Inner / Parts; k += depth) {
         // The preceding tile must be consumed before reusing its storage.
         __syncthreads();
@@ -95,12 +96,29 @@ __global__ void tiled_projection(const float *__restrict__ input, const float *_
                 acc[i][j] = 0.5f * v * (1.f + erff(v * 0.7071067811865475f));
             }
         }
-        auto *dst = out + (blockIdx.z * rows + row0 + r + i) * N + col0 + c;
+        auto *dst = out + (part * rows + row0 + r + i) * N + col0 + c;
 #pragma unroll
         for (int j = 0; j < tile; j += 4)
             *reinterpret_cast<float4 *>(dst + j) =
                 make_float4(acc[i][j], acc[i][j + 1], acc[i][j + 2], acc[i][j + 3]);
     }
+}
+
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
+__global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
+                                 float *__restrict__ out, int rows, const float *bias = nullptr) {
+    projection_tile<N, Inner, Parts, Gelu, Wide, SkipQueries>(input, weight, out, rows, bias,
+                                                              blockIdx.z);
+}
+
+// Grid [12, rows/32, 2], 64 threads. Both layers read the same [rows,64]
+// actions. Each has its own [384,64] weights and writes one contiguous
+// [rows,384] plane. Same alignment and FP32 order as two unsplit products.
+__global__ void paired_modulation(const float *input, const float *first, const float *second,
+                                  float *out0, float *out1, int rows) {
+    const int layer = blockIdx.z;
+    projection_tile<384, 64, 1, false, false, 0>(input, layer ? second : first, layer ? out1 : out0,
+                                                 rows, nullptr, 0);
 }
 
 } // namespace jepa::kernels::gpu

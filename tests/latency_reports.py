@@ -144,6 +144,12 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, median_ms=float("nan"))
         check_rejection(record, met_latency_target=not run["met_latency_target"])
         check_rejection(record, trace=["jepa: executor=unknown"])
+        if "gpu_action_rows" in run:
+            audit(record | {"gpu_modulation_grids": 1})
+            for bad in (True, 1.0, 0, 2, None):
+                check_rejection(record, gpu_modulation_grids=bad)
+        else:
+            check_rejection(record, gpu_modulation_grids=1)
         if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
             # Schema controls only. Do not write synthetic timings to the archive.
             prefix = record | {
@@ -570,10 +576,12 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
         if events["device"] != score["device"]:
             raise AssertionError("unexpected projection device")
     action_rows = {run.get("gpu_action_rows", [640, 640])[1] for run in audit(score)}
-    if len(action_rows) != 1:
-        raise AssertionError("mixed projection sizes")
+    grids = {run.get("gpu_modulation_grids", 2) for run in audit(score)}
+    if len(action_rows) != 1 or len(grids) != 1:
+        raise AssertionError("mixed GPU projection schedules")
     expected = projection_shapes(
-        backend, wide=wide, prefix=prefix, compact=compact, action_rows=action_rows.pop()
+        backend, wide=wide, prefix=prefix, compact=compact, action_rows=action_rows.pop(),
+        paired=grids.pop() == 1,
     )
     check_event_series(events["series"], expected)
 
