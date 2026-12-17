@@ -1,0 +1,192 @@
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#ifdef __HIPCC__
+#include <hip/hip_runtime.h>
+#define GPU(name) hip##name
+#else
+#include <cuda_runtime.h>
+#define GPU(name) cuda##name
+#endif
+
+#include "../kernels/gpu/projection.cuh"
+
+namespace {
+constexpr int B = 64, D = 64, H = 3, W = 2048;
+constexpr int splits = 16, proj_parts = 8;
+constexpr std::size_t kGuard = 32;
+constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+constexpr double kTol = 2e-5;
+
+void check(GPU(Error_t) err, const char *what) {
+    if (err != GPU(Success))
+        throw std::runtime_error(std::string(what) + ": " + GPU(GetErrorString)(err));
+}
+
+struct device_buffer {
+    float *ptr = nullptr;
+    explicit device_buffer(std::size_t count) {
+        if (count)
+            check(GPU(Malloc)(reinterpret_cast<void **>(&ptr), count * sizeof(float)), "Malloc");
+    }
+    ~device_buffer() {
+        if (ptr)
+            (void)GPU(Free)(ptr);
+    }
+    device_buffer(const device_buffer &) = delete;
+    device_buffer &operator=(const device_buffer &) = delete;
+    void upload(const std::vector<float> &src) const {
+        if (!src.empty())
+            check(GPU(Memcpy)(ptr, src.data(), src.size() * sizeof(float), GPU(MemcpyHostToDevice)),
+                  "Memcpy H2D");
+    }
+    void download(std::vector<float> &dst) const {
+        if (!dst.empty())
+            check(GPU(Memcpy)(dst.data(), ptr, dst.size() * sizeof(float), GPU(MemcpyDeviceToHost)),
+                  "Memcpy D2H");
+    }
+};
+
+std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
+    std::vector<float> v(n);
+    for (float &dst : v) {
+        std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        dst = float((2.0 * double((z ^ (z >> 31)) >> 11) / 9007199254740992.0 - 1.0) * limit);
+    }
+    return v;
+}
+
+template <int N, int Inner, int Parts, bool Gelu = false>
+bool check_case(int rows, std::uint64_t &state, double &worst) {
+    constexpr int slice = Inner / Parts;
+    const std::size_t in_size = std::size_t(rows) * Inner;
+    const std::size_t w_size = std::size_t(N) * Inner;
+    const std::size_t out_size = std::size_t(Parts) * rows * N;
+    const dim3 grid{N / 32, unsigned(rows / 32), Parts};
+
+    device_buffer d_input(in_size), d_weight(w_size), d_bias(Gelu ? std::size_t(N) : 0),
+        d_out(out_size + 2 * kGuard);
+    std::vector<float> got(out_size + 2 * kGuard, kNan), prev;
+    d_out.upload(got);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        const double limit = pass ? 0.4 : 0.5;
+        auto input = fill(in_size, limit, state);
+        auto weight = fill(w_size, limit, state);
+        d_input.upload(input);
+        d_weight.upload(weight);
+        std::vector<float> bias;
+        if constexpr (Gelu) {
+            bias = fill(N, pass ? 4.5 : 3.5, state);
+            d_bias.upload(bias);
+        }
+
+        if constexpr (Gelu) {
+            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, true>
+                <<<grid, 64>>>(d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows, d_bias.ptr);
+        } else {
+            jepa::kernels::gpu::tiled_projection<N, Inner, Parts>
+                <<<grid, 64>>>(d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows);
+        }
+        check(GPU(GetLastError)(), "tiled_projection launch");
+        check(GPU(DeviceSynchronize)(), "tiled_projection sync");
+        d_out.download(got);
+
+        for (std::size_t i = 0; i < kGuard; ++i) {
+            if (!std::isnan(got[i]) || !std::isnan(got[kGuard + out_size + i])) {
+                std::fprintf(stderr,
+                             "guard overwritten (N=%d Inner=%d Parts=%d Gelu=%d rows=%d pass=%d)\n",
+                             N, Inner, Parts, int(Gelu), rows, pass);
+                return false;
+            }
+        }
+
+        double max_delta = 0.0;
+        for (int p = 0; p < Parts; ++p) {
+            const int first = p * slice;
+            for (int r = 0; r < rows; ++r) {
+                const float *x = input.data() + std::size_t(r) * Inner + first;
+                const std::size_t row_off = (std::size_t(p) * rows + r) * N;
+                const float *got_row = got.data() + kGuard + row_off;
+                for (int c = 0; c < N; ++c) {
+                    const float *w = weight.data() + std::size_t(c) * Inner + first;
+                    double ref = 0.0;
+                    for (int k = 0; k < slice; ++k)
+                        ref += double(x[k]) * double(w[k]);
+                    if constexpr (Gelu) {
+                        const double v = ref + double(bias[c]);
+                        ref = 0.5 * v * (1.0 + std::erf(v / std::sqrt(2.0)));
+                    }
+                    const float y = got_row[c];
+                    if (!std::isfinite(y)) {
+                        std::fprintf(stderr,
+                                     "non-finite output (N=%d Inner=%d Parts=%d Gelu=%d rows=%d "
+                                     "pass=%d p=%d r=%d c=%d)\n",
+                                     N, Inner, Parts, int(Gelu), rows, pass, p, r, c);
+                        return false;
+                    }
+                    const double err = std::abs(double(y) - ref);
+                    worst = std::max(worst, err);
+                    if (err > kTol) {
+                        std::fprintf(stderr,
+                                     "mismatch (N=%d Inner=%d Parts=%d Gelu=%d rows=%d pass=%d "
+                                     "p=%d r=%d c=%d): got=%.9g ref=%.9g err=%.3e\n",
+                                     N, Inner, Parts, int(Gelu), rows, pass, p, r, c, double(y),
+                                     ref, err);
+                        return false;
+                    }
+                    if (pass)
+                        max_delta =
+                            std::max(max_delta, std::abs(double(y) - double(prev[row_off + c])));
+                }
+            }
+        }
+        if (pass == 0) {
+            prev.assign(got.data() + kGuard, got.data() + kGuard + out_size);
+        } else if (max_delta <= 1e-2) {
+            std::fprintf(stderr,
+                         "output unchanged (N=%d Inner=%d Parts=%d Gelu=%d rows=%d "
+                         "max_delta=%.3e)\n",
+                         N, Inner, Parts, int(Gelu), rows, max_delta);
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+int main() {
+    try {
+        int devices = 0;
+        check(GPU(GetDeviceCount)(&devices), "GetDeviceCount");
+        if (devices <= 0) {
+            std::fprintf(stderr, "no GPU device available\n");
+            return 1;
+        }
+        check(GPU(SetDevice)(0), "SetDevice");
+
+        std::uint64_t state = 0x4a455041475055ULL;
+        double worst = 0.0;
+        for (int rows : {B, H * B}) {
+            if (!check_case<768, D, 1>(rows, state, worst) ||
+                !check_case<D, 256, proj_parts>(rows, state, worst) ||
+                !check_case<W, D, 1, true>(rows, state, worst) ||
+                !check_case<D, W, splits>(rows, state, worst))
+                return 1;
+        }
+        std::printf("max_abs=%.9g\n", worst);
+        return 0;
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+}
