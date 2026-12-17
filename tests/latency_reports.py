@@ -416,6 +416,28 @@ if packed["libjepa_sha256"] != shifted["libjepa_sha256"]:
     raise AssertionError("Metal experiments must share the intermediate library")
 
 
+def check_neon_pair():
+    results = bench / "results"
+    after = check_pairs("m3-max-cpu", "neon", "f0a92e3", "8a68712")
+    before = json.loads((results / "m3-max-cpu-neon-f0a92e3.json").read_text())
+    control = json.loads((results / "m3-max-metal-neon-8a68712.json").read_text())
+    products = json.loads((results / "apple-products-neon-8a68712.json").read_text())
+    if before["libjepa_sha256"] != rotated["libjepa_sha256"]:
+        raise AssertionError("incorrect NEON baseline")
+    if len(audit(control)) != 4 or any(
+        run.get("metal_indirect_commands") != 118 for run in control["series"]
+    ):
+        raise AssertionError("missing Metal control or history rotation")
+    for field in ("revision", "compiler", "build", "executable_sha256", "libjepa_sha256"):
+        if control[field] != after[field]:
+            raise AssertionError(f"unmatched NEON control {field}")
+    if [r["target"] for r in products["series"]] != ["cpu-4", "metal"] * 4:
+        raise AssertionError("unexpected NEON product order")
+
+
+check_neon_pair()
+
+
 for revision in ("08890c9", "f9e32bd", "beadd36"):
     challenge = []
     for target in PROFILE["targets"]:
