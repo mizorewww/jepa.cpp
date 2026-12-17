@@ -17,6 +17,8 @@ constexpr int rows = 32, width = 64;
 #ifdef __HIPCC__
 // Each lane reuses the same four weights across eight candidate rows.
 constexpr int thread_rows = 8, stages = 1, depth = 32;
+constexpr int split_group = 8;
+static_assert(splits % split_group == 0);
 #else
 constexpr int thread_rows = 4, stages = 2, depth = 16;
 #endif
@@ -92,13 +94,24 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
 #endif
     __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
+#ifdef __HIPCC__
+    // Reshape each [8, gridDim.x] group into [gridDim.x, 8]. Consecutive
+    // blocks visit eight weight partitions for the same input tile. The
+    // quotient and remainder cover every (row tile, split) exactly once,
+    // including odd grid widths. Preserve each split's output address.
+    const int slot = blockIdx.x + blockIdx.y % split_group * gridDim.x;
+    const int split = blockIdx.y / split_group * split_group + slot % split_group;
+    const int row0 = slot / split_group * rows;
+#else
+    const int split = blockIdx.y;
     const int row0 = blockIdx.x * rows;
+#endif
     const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
     float sums[thread_rows][4] = {};
     // HIP accumulates two adjacent panels before the global store.
 #pragma unroll 1
     for (int panel = 0; panel < panels; ++panel) {
-        const int col0 = (blockIdx.y * panels + panel) * width;
+        const int col0 = (split * panels + panel) * width;
         float acc[thread_rows][4] = {};
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
@@ -154,7 +167,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
     }
 #pragma unroll
     for (int i = 0; i < thread_rows; ++i)
-        *reinterpret_cast<float4 *>(out + ((blockIdx.y * count + row0 + r + i) * width + c)) =
+        *reinterpret_cast<float4 *>(out + ((split * count + row0 + r + i) * width + c)) =
             make_float4(sums[i][0], sums[i][1], sums[i][2], sums[i][3]);
 }
 } // namespace jepa::kernels::gpu

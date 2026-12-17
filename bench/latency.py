@@ -262,6 +262,11 @@ def main():
         if direct != ["jepa: hip mlp_direct_depth=32"]:
             raise SystemExit("unexpected HIP direct MLP depth")
         record["hip_mlp_direct_depth"] = 32
+    group = [s for s in result.stderr.splitlines() if s.startswith("jepa: hip mlp_split_group=")]
+    if group:
+        if group != ["jepa: hip mlp_split_group=8"] or not direct:
+            raise SystemExit("unexpected HIP MLP split group")
+        record["hip_mlp_split_group"] = 8
     for kind in ("cpu", "gpu", "metal"):
         prefix = f"jepa: {kind} workspace_bytes="
         workspace = [s for s in result.stderr.splitlines() if s.startswith(prefix)]

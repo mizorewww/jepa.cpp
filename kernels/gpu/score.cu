@@ -502,6 +502,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
 #else
         std::fprintf(stderr, "jepa: hip qkv_queries=3\n");
         std::fprintf(stderr, "jepa: hip mlp_direct_depth=%d\n", gpu::mlp::depth);
+        std::fprintf(stderr, "jepa: hip mlp_split_group=%d\n", gpu::mlp::split_group);
         std::fprintf(stderr, "jepa: hip output_depth=%d unroll=%d\n", gpu::output_depth,
                      gpu::output_unroll);
 #endif

@@ -169,6 +169,10 @@ def audit(record, *, sustained=False):
             depth = run["hip_mlp_direct_depth"]
             if type(depth) is not int or depth != 32 or "hip_output_tile" not in run:
                 raise ValueError("invalid HIP direct MLP schedule")
+        if "hip_mlp_split_group" in run:
+            group = run["hip_mlp_split_group"]
+            if "hip_mlp_direct_depth" not in run or type(group) is not int or group != 8:
+                raise ValueError("unexpected HIP MLP split group")
         if "cpu_workspace_bytes" in run:
             size = run["cpu_workspace_bytes"]
             if (target["device"] != "CPU" or mode != "specialized"

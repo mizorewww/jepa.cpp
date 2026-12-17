@@ -190,6 +190,12 @@ for path in sorted((bench / "results").glob("*.json")):
                 check_rejection(record, metal_workspace_bytes=bad)
         else:
             check_rejection(record, metal_workspace_bytes=1024)
+        if "hip_mlp_direct_depth" in record:
+            audit(record | {"hip_mlp_split_group": 8})
+            for bad in (True, 4, 8.0, None):
+                check_rejection(record, hip_mlp_split_group=bad)
+        else:
+            check_rejection(record, hip_mlp_split_group=8)
         if "hip_output_tile" in record:
             audit(record | {"hip_mlp_direct_depth": 32})
             for bad in (True, 16, 32.0, None):
