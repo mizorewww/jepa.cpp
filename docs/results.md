@@ -434,3 +434,23 @@ a single batch cannot establish closed-loop equivalence.
 Two consecutive [strict FP32 series](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-9b7fe07.json)
 on this revision took 1.536 and 1.401 ms median with p95 of 2.352 and 2.462 ms.
 One missed the median gate. Both passed the cost and winner checks.
+
+## Fused FP32 MLP on M3 Max
+
+Two alternating pairs used the same benchmark executable, FP32 model and
+Metal device with different shared libraries. Each series checked all 64
+scores over 120 timed calls. The maximum absolute difference from the
+reference was 0.0000992 or less and all runs selected candidate 26.
+
+| Execution order | Library | Median (ms) | p95 (ms) |
+| ---: | --- | ---: | ---: |
+| 1 | [c7ee3f4](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-c7ee3f4.json) | 1.285 | 1.500 |
+| 2 | [a7f1868](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-a7f1868.json) | 1.115 | 1.373 |
+| 3 | a7f1868 | 1.248 | 1.452 |
+| 4 | c7ee3f4 | 1.452 | 1.628 |
+
+The FP32 change eliminates 48 dispatches per score and the 1.5 MiB hidden
+buffer. Each SIMD group computes an 8 × 64 partial result for 128 hidden
+channels, including GELU. The two adjacent pairs show a 13–14% decrease
+in median time. Both fused runs passed the latency target. No claim about
+the 1.5× theoretical bound follows from these measurements.
