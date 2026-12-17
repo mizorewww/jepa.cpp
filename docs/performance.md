@@ -297,7 +297,7 @@ and numerical reference comparisons occur in the benchmark itself.
 ## Resident trajectories
 
 Set `JEPA_ROLLOUT_MODE=resident` before context creation to return a complete
-LeWM trajectory with one ggml execution. This path accepts full histories and
+LeWM or Token WM trajectory with one ggml execution. This path accepts full histories and
 2–16 predictions with depth × horizon at most 128. It returns the original
 history followed by each predicted state. It reuses a separate graph across
 calls of the same horizon and fetches the entire sequence once. This path

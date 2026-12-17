@@ -194,7 +194,7 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
         if (trajectory) {
             // Single-candidate trajectory. Keep every prefix in the graph and
             // view its final t frames as the next predictor input.
-            sequence = ggml_concat(g, sequence, next, 1);
+            sequence = ggml_concat(g, sequence, ggml_reshape_2d(g, next, c.dim, 1), 1);
             if (step + 1 == horizon) {
                 f.finish(sequence);
                 break;
@@ -302,16 +302,14 @@ int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_
                 "invalid rollout buffer size");
         const size_t horizon = n + 1 - h;
         if (ctx->resident_rollout && horizon > 1) {
-            const auto steps =
-                runtime::graph_steps(runtime::policy::resident, ctx->device, false,
-                                     {1, h, c.history, horizon, c.pred_depth, c.dim,
-                                      !ctx->model.ac && !ctx->model.token, ctx->fp32});
+            require(!ctx->model.ac && runtime::resident_window(h, c.history, horizon, c.pred_depth),
+                    "unsupported resident rollout shape");
             auto &graph = ctx->rollout;
-            if (!graph || size_t(graph->horizon) != steps) {
-                graph = build_predictor(*ctx, h, 1, steps, true);
+            if (!graph || size_t(graph->horizon) != horizon) {
+                graph = build_predictor(*ctx, h, 1, horizon, true);
                 if (ctx->trace)
                     std::fprintf(stderr, "jepa: executor=ggml rollout_steps=%zu history=%zu\n",
-                                 steps, h);
+                                 horizon, h);
             }
             graph->run(states.data, trajectory.data, actions.data);
             return;

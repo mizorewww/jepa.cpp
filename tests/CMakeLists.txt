@@ -91,6 +91,12 @@ if(JEPA_PARITY)
         if(JEPA_METAL_SCORE)
             check_trajectory(MTL0 lewm ${sample} reference)
         endif()
+        foreach(kind token factorized)
+            check_trajectory(CPU ${kind} ${sample}/${kind} patches)
+            if(JEPA_METAL_SCORE)
+                check_trajectory(MTL0 ${kind} ${sample}/${kind} patches)
+            endif()
+        endforeach()
         add_test(NAME hierarchy COMMAND ${CMAKE_COMMAND} -E env
             ${binding_env} ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/tests/hierarchy.py ${sample}/hjepa)

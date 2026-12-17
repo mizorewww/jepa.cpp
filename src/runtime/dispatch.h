@@ -36,11 +36,14 @@ struct score_shape {
     bool pooled, fp32;
 };
 
+inline bool resident_window(size_t history, size_t window, size_t horizon, size_t layers) {
+    return history == window && horizon > 1 && horizon <= 16 && layers <= 128 / horizon;
+}
+
 inline size_t graph_steps(policy mode, device kind, bool reuse_cpu, const score_shape &s) {
     if (mode == policy::step)
         return 1;
-    const bool eligible = s.pooled && s.history == s.window && s.horizon > 1 && s.horizon <= 16 &&
-                          s.layers <= 128 / s.horizon;
+    const bool eligible = s.pooled && resident_window(s.history, s.window, s.horizon, s.layers);
     if (mode == policy::resident) {
         if (!eligible)
             throw std::invalid_argument("unsupported resident score shape");
