@@ -98,16 +98,17 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Median latency (ms) | Challenge (ms) | Passing runs |
 | --- | ---: | ---: | ---: |
-| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#fused-gpu-scoring) | 0.411 / 0.412 | 0.35 | 0/2 |
-| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 2.327 / 2.326 / 2.332 / 2.447 | 2.70 | 4/4 |
+| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#rolling-history-and-fused-mlp) | 0.345935 / 0.345940 / 0.346020 / 0.346060 | 0.35 | 4/4 |
+| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#rolling-history-and-fused-mlp) | 2.327 / 2.328 / 2.324 / 2.330 | 2.70 | 4/4 |
 | [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 1.101 / 1.068 / 1.258 / 1.159 | 1.50 | 4/4 |
 | [M3 Max CPU, 4 workers](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 2.076 / 2.124 / 2.132 / 2.180 | 2.70 | 4/4 |
 | [Z1 Extreme CPU, 8 workers](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 2.584 / 2.583 / 2.591 / 2.600141 | 2.60 | 3/4 |
 
-In paired runs against v1.0.0, the specialized scorer was 4.37× faster
-on Metal, 3.76× on ROCm, 2.18× on M3 Max CPU and 1.18× on Zen 4 CPU.
-CUDA was 3.22× faster than the default ggml scorer in the same build.
-ROCm p95 exceeded 3.78 ms in every run. The separate
+In [paired runs against v1.0.0](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100),
+the specialized scorer at `fb1604b` achieved speedups of 4.37× on Metal,
+4.34× on CUDA, 3.76× on ROCm, 2.18× on M3 Max CPU and 1.18× on Zen 4 CPU.
+The CUDA and ROCm rows above use the later `42ce6c4` build. Their p95
+latencies exceeded the median targets in every run. The separate
 [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unverified for all five configurations.
 

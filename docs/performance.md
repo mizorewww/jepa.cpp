@@ -203,11 +203,21 @@ One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
 
 The input kernel broadcasts history and computes the two-channel action
-projection, bias and SiLU. Remaining action, modulation and predictor
-products use a 32 × 32 FP32 output tile. Each 64-thread block uses 16-byte
-loads and accumulates 16 outputs per thread. The MLP expansion applies
-bias and GELU before storing. The first MLP residual also normalizes the
-next attention input, saving one dispatch per step.
+projection, bias and SiLU. Each subsequent step replaces the oldest frame
+while preparing the next attention input. The first MLP residual also
+normalizes the next attention input. Each row owns a unique history slot.
+
+Action, modulation and attention products use a 32 × 32 FP32 output tile.
+Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
+thread. HIP also uses these tiles for MLP expansion and contraction,
+applying bias and GELU before storing the intermediate activation.
+
+CUDA packs three pairs of MLP weight matrices once per context into the
+1.5 MiB previously used for intermediate activations. Each 128-thread
+block computes a 32 × 64 FP32 expansion tile, applies bias and GELU in
+shared memory and contracts that tile into one partial sum per output.
+This saves 24 kernel launches over the eight steps. The rolling history
+update saves another seven on both backends.
 
 | Backend | Coordinates per load stage | 256-channel splits | 2048-channel splits | Partial buffer |
 | --- | ---: | ---: | ---: | ---: |
@@ -216,7 +226,7 @@ next attention input, saving one dispatch per step.
 
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
-See the [matched scores and products](results.md#fused-gpu-scoring).
+See the [matched scores and products](results.md#rolling-history-and-fused-mlp).
 
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
@@ -417,6 +427,12 @@ scorer enabled. Use a fresh process for every run. Compare the v1 default
 sessions use A B C C B A and C B A A B C. Each process contributes the
 median of all 120 warm calls. The comparison divides the median of the
 four baseline medians by the corresponding median for each current path.
+
+For the RTX 4090 Laptop use `-DGGML_CUDA=ON -DGGML_CUDA_GRAPHS=ON`
+and `-DCMAKE_CUDA_ARCHITECTURES=89` on both builds with
+`NVIDIA_TF32_OVERRIDE=0`. Add `-DJEPA_GPU_SCORE=ON` to the candidate.
+Check the cached flags before collecting the 12 processes. The comparison
+rejects differing graph settings or accelerator architectures.
 
 Each archived series entry has a unique process order within the device
 comparison. The records also include the common harness digest, compiler

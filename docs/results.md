@@ -756,8 +756,8 @@ and model, with 120 timed calls per run and all 64 costs checked.
 | [ROCm ggml](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-ggml-5a16026.json) and [specialized](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-5a16026.json) | 8.301 / 8.447 | 7.777 / 7.623 | 2.323 / 2.328 | 3.771 / 3.751 | 2/2 |
 
 The ratio of mean run medians against default ggml was 3.22× on CUDA
-and 3.31× on ROCm. CUDA still needs about a 15% latency reduction to
-reach 0.35 ms. ROCm passed the 2.70 ms median target with a longer tail.
+and 3.31× on ROCm. This CUDA revision needed about a 15% latency reduction
+to reach 0.35 ms. ROCm passed the 2.70 ms median target with a longer tail.
 Specialized first calls took 2.96–3.05 ms on CUDA and 16.21–16.33 ms on ROCm.
 The largest absolute cost errors were 0.0000840 and 0.0000611 respectively.
 Both chose candidate 26. The FP64 projection checks now include 640-row
@@ -785,6 +785,7 @@ medians for each mode and speedup relative to v1.0.0.
 
 | Device | v1.0.0 (ms) | Default (ms) | Specialized (ms) | Default speedup | Specialized speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-fb1604b.json) | 1.786 | 1.329 | 0.412 | 1.34× | 4.34× |
 | M3 Max CPU, 4 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fb1604b.json) | 4.637 | 4.280 | 2.128 | 1.08× | 2.18× |
 | M3 Max Metal [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fb1604b.json) | 4.943 | 4.929 | 1.130 | 1.00× | 4.37× |
 | Zen 4 CPU, 8 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-fb1604b.json) | 3.064 | 3.056 | 2.587 | 1.00× | 1.18× |
@@ -800,7 +801,41 @@ processes were repeated.
 The Zen 4 processes used `taskset -c 0-7`. Three specialized medians
 passed. The fourth was 2.600141 ms, above 2.60 ms before rounding.
 Their p95 values ranged from 2.597 to 2.727 ms. All four ROCm medians
-passed, with p95 between 3.787 and 3.799 ms. The two Linux targets
+passed, with p95 between 3.787 and 3.799 ms. Both Z1 Extreme targets
 used Release builds with native CPU flags and ggml BLAS disabled.
-The [CUDA measurements](#fused-gpu-scoring) compare paths within a
-single revision. There is no paired v1 CUDA result here.
+
+All four CUDA specialized medians missed 0.35 ms at `fb1604b`. Their p95
+ranged from 0.420 to 0.429 ms. Both builds enabled ggml CUDA Graphs.
+An earlier comparison had mismatched graph settings and was discarded.
+The [subsequent CUDA optimization](#rolling-history-and-fused-mlp) was
+measured separately.
+
+## Rolling history and fused MLP
+
+At `42ce6c4`, the next attention input updates the three-frame window
+on both GPUs. CUDA also keeps GELU activations inside each thread block.
+Each of four fresh processes measured 120 synchronous FP32 scores after
+warmup. The runner verified the loaded library and all 64 costs. Each
+run selected candidate 26. The table links to every warm sample.
+
+| Device | First call range (ms) | Median (ms) | p95 (ms) | Max absolute cost error | Median target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-42ce6c4.json) | 2.908–3.006 | 0.345935 / 0.345940 / 0.346020 / 0.346060 | 0.362 / 0.362 / 0.363 / 0.366 | 0.00008393 | 4/4 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-42ce6c4.json) | 16.131–16.212 | 2.327 / 2.328 / 2.324 / 2.330 | 3.776 / 3.735 / 3.751 / 3.757 | 0.00006104 | 4/4 |
+
+CUDA median latency fell by 15.9% from 0.411623 ms at `fb1604b` to
+0.345980 ms across these runs. The p95 exceeded the challenge threshold
+on both GPUs in every run. Only medians count toward this threshold.
+
+Two rounds of each [FP32 product](performance.md#check-compute-gap-evidence)
+ran alongside the score measurements, one round before each pair of processes.
+These rates establish necessary conditions for the separate compute goal.
+
+| Device | Highest observed GFLOP/s | Minimum ratio | Necessary median for 1.5× (ms) |
+| --- | ---: | ---: | ---: |
+| [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-42ce6c4.json) | 20,708 | 4.011 / 4.011 / 4.012 / 4.013 | ≤ 0.12936 |
+| [ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-42ce6c4.json) | 1,041 | 1.357 / 1.358 / 1.355 / 1.359 | ≤ 2.57213 |
+
+The CUDA result rules out 1.5× the compute bound. ROCm satisfies this
+necessary condition. Its theoretical peak may exceed the observed rate,
+so the ratio to the theoretical bound remains unverified.
