@@ -1,6 +1,8 @@
 """Check all published timing archives and reject inconsistent reports."""
 
 import json
+import math
+import statistics
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -134,6 +136,47 @@ def check_cuda_schedules():
 
 
 check_cuda_schedules()
+
+
+def check_gpu_events(backend, target):
+    results = bench / "results"
+    records = [
+        json.loads((results / f"{target}-mlp-{rev}.json").read_text())
+        for rev in ("84ecada", "f9e32bd")
+    ]
+    for field in ("build", "executable_sha256", "compiler", "driver", "platform"):
+        if records[0].get(field) != records[1].get(field):
+            raise AssertionError(f"mismatched MLP comparison {field}")
+    order = sorted((r["order"], i) for i, d in enumerate(records) for r in audit(d))
+    if order != list(enumerate([0, 1, 1, 0, 1, 0, 0, 1], 1)):
+        raise AssertionError("incorrect MLP comparison order")
+
+    events = json.loads((results / f"{backend}-kernels-mlp-f9e32bd.json").read_text())
+    for field in ("revision", "compiler", "driver", "platform"):
+        if events.get(field) != records[1].get(field):
+            raise AssertionError(f"mismatched GPU event configuration {field}")
+    names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
+    if backend == "cuda":
+        names.add("fused_attention")
+    expected = {(name, rows) for name in names for rows in (64, 192)}
+    expected.update({("action", 640), ("modulation", 640)})
+    for row in events["series"]:
+        expected.remove((row["kernel"], row["rows"]))
+        values = row["samples_us"]
+        if (
+            row["launches"] != 32
+            or len(values) != 120
+            or not all(math.isfinite(x) and x > 0 for x in values)
+            or not math.isclose(statistics.median(values), row["median_us"], abs_tol=1e-8)
+            or sorted(values)[113] != row["p95_us"]
+        ):
+            raise AssertionError("invalid GPU event timing")
+    if expected:
+        raise AssertionError(f"missing GPU event timings {expected}")
+
+
+check_gpu_events("hip", "z1-extreme")
+check_gpu_events("cuda", "4090-laptop")
 
 challenge = [
     json.loads((bench / "results" / f"{target}-08890c9.json").read_text())
