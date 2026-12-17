@@ -12,9 +12,10 @@ template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, c
     const auto zero = vdupq_n_f32(0.f);
     const auto six = vreinterpretq_u32_f32(vdupq_n_f32(6.f));
     // Advance independent Horner chains together to hide FMA latency.
-    // Use the largest exact group up to six vectors to avoid a tail loop.
+    // Keep at most five sets of x, magnitude, u and p live alongside the
+    // coefficients. The 48-row tile then runs three groups of four chains.
     constexpr int group = [] {
-        for (int n = 6; n > 1; --n)
+        for (int n = 5; n > 1; --n)
             if (Width % (4 * n) == 0)
                 return n;
         return 1;
@@ -42,7 +43,8 @@ template <int Width, bool Broadcast = false> inline void gelu_bias(float *row, c
                 p[i] = vmulq_f32(p[i], p[i]);
         for (int i = 0; i < group; ++i) {
             const auto scale = vmulq_n_f32(magnitude[i], .5f);
-            vst1q_f32(row + j + 4 * i, vsubq_f32(vmaxq_f32(x[i], zero), vmulq_f32(scale, p[i])));
+            // Round the FP32 tail correction and subtraction only once.
+            vst1q_f32(row + j + 4 * i, vfmsq_f32(vmaxq_f32(x[i], zero), scale, p[i]));
         }
     }
 }
