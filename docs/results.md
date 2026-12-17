@@ -81,6 +81,34 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Metal command timings
+
+On M3 Max, the GPU interval accounts for most of the difference between
+the recorded and persistent schedules. We ran four pairs in A B, B A,
+B A, A B order on the same instrumented library. A replayed 118 commands
+and B used the persistent rollout. Each process checked 64 costs and the
+winning candidate on every warm call. All selected candidate 26.
+
+| Schedule | Wall (ms) | Encode (ms) | Commit and wait (ms) | GPU (ms) | Wall minus GPU (ms) | Wall p95 range (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recorded | 0.864188 | 0.007167 | 0.856573 | 0.661917 | 0.201907 | 0.964–1.633 |
+| Persistent | 1.513282 | 0.007437 | 1.503334 | 1.303073 | 0.210104 | 1.559–1.690 |
+
+These are [diagnostic runs](performance.md#metal-command-timing) with
+timestamp collection enabled. Each column except the p95 range is the
+median of four process medians, with 120 warm calls per process. GPU
+time is included in commit and wait. We subtract GPU time from the
+matching wall sample before aggregation. This remainder can include
+queueing, synchronization, transfers and host work. It does not measure
+CPU execution alone.
+
+The recorded GPU interval by itself exceeds the earlier necessary
+threshold of 0.650358 ms for the 1.5× compute goal. The
+[raw archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-timing-58c4b92.json)
+includes the first call, candidate permutation and three warmups in
+each device trace. The maximum absolute cost errors were 0.00008392334
+for recorded execution and 0.000099182129 for persistent execution.
+
 ## Apple MLP layout
 
 The four-worker CPU scorer writes each of the 2,048 hidden channels

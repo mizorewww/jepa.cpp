@@ -348,6 +348,32 @@ in a shared parity build to compare the packed path against weights expanded
 independently by Python GGUF. This isolates kernel error from quantization
 loss. These configurations are excluded from the strict FP32 latency profile.
 
+### Metal command timing
+
+For a diagnostic build on Apple silicon, use a separate build directory.
+Set `MODEL` and `REFERENCE` to the frozen FP32 model and reference paths.
+
+```sh
+cmake -S . -B build/timing -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=ON \
+  -DJEPA_METAL_SCORE=ON -DJEPA_METAL_TIMING=ON -DJEPA_TOOLS=ON
+cmake --build build/timing --parallel
+for mode in specialized persistent; do
+  python bench/latency.py m3-max-metal build/timing "$MODEL" "$REFERENCE" \
+    --revision "$(git rev-parse --short HEAD)" --mode "$mode" > "build/timing/$mode.json"
+done
+python bench/report.py build/timing/specialized.json build/timing/persistent.json
+```
+
+With dispatch tracing enabled by the harness, the context retains up to
+256 synchronous calls and prints the trace at teardown. Each entry in
+`metal_timing_ms` holds input preparation and encoding, commit through
+completion, and the Metal command buffer GPU interval, in milliseconds.
+The last interval overlaps the second. The first five entries precede
+the 120 measured samples. The harness rejects missing or reordered
+entries and checks nested durations. [Timed runs](results.md#metal-command-timings)
+are excluded from the five-device challenge. Leave `JEPA_METAL_TIMING`
+off for normal benchmarking.
+
 ### Metal planning
 
 With the specialized MTL0 scorer, set `JEPA_PLAN_MODE=resident` before creating
