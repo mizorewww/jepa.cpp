@@ -165,7 +165,7 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     const auto &m = ctx.model;
     const auto &c = m.cfg;
     const int64_t rows = t * batch, n = m.patches;
-    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, t, batch,
+    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params(), t, batch,
                                        (c.pred_depth + 1) * horizon);
     auto &f = *ptr;
     auto *g = f.g;

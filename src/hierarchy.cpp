@@ -49,7 +49,7 @@ void compress(jepa_context *ctx, jepa_input input, jepa_output output, bool acti
                     ctx->patches.data() + i * width);
     auto &cached = actions ? ctx->action_compressor : ctx->state_compressor;
     if (!cached || size_t(cached->batch) != batch) {
-        auto ptr = std::make_unique<graph>(ctx->backend.get(), ctx->params, count + 1, batch,
+        auto ptr = std::make_unique<graph>(ctx->backend.get(), ctx->params(), count + 1, batch,
                                            m.sequence_depth);
         auto &f = *ptr;
         if (!actions && m.state_mlp) {
@@ -78,7 +78,7 @@ int jepa_embed_actions(jepa_context *ctx, jepa_input actions, jepa_output output
         const auto batch = actions.size / m.cfg.action_dim;
         require(output.size == product(batch, m.width), "invalid action embedding count");
         if (!ctx->embedder || size_t(ctx->embedder->batch) != batch) {
-            auto ptr = std::make_unique<graph>(ctx->backend.get(), ctx->params, 1, batch, 1);
+            auto ptr = std::make_unique<graph>(ctx->backend.get(), ctx->params(), 1, batch, 1);
             auto &f = *ptr;
             f.input = f.argument(m.cfg.action_dim, batch);
             auto *h = f.linear("action_encoder.net.0", f.input);

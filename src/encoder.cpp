@@ -8,7 +8,7 @@ std::unique_ptr<graph> build_encoder(jepa_context &ctx, int64_t count, int64_t b
     const auto &m = ctx.model;
     const auto &c = m.cfg;
     const int64_t d = m.width, n = count + c.cls;
-    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params, n, batch, c.depth);
+    auto ptr = std::make_unique<graph>(ctx.backend.get(), ctx.params(), n, batch, c.depth);
     auto &f = *ptr;
     auto *g = f.g;
     f.input = f.argument(3LL * m.tubelet * c.patch_size * c.patch_size, count * batch);

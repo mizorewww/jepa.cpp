@@ -263,7 +263,10 @@ if(JEPA_GPU_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
     add_test(NAME gpu_history COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         NVIDIA_TF32_OVERRIDE=0 JEPA_PLAN_MODE=host
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/gpu_history.py ${special}/model.gguf ${plan_device})
-    set_tests_properties(gpu_planning gpu_history PROPERTIES FIXTURES_REQUIRED score_model)
+    add_test(NAME gpu_contexts COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/gpu_contexts.py ${plan_device} ${special}/model.gguf)
+    set_tests_properties(gpu_planning gpu_history gpu_contexts PROPERTIES FIXTURES_REQUIRED score_model)
+    set_tests_properties(gpu_contexts PROPERTIES TIMEOUT 150)
 endif()
 
 if(APPLE AND JEPA_METAL_SCORE)

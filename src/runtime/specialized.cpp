@@ -99,7 +99,7 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
 #endif
 #ifdef JEPA_GPU_SCORE
     if (ctx.device == device::cuda || ctx.device == device::hip)
-        ctx.scorer = make_gpu_scorer(map_predictor(ctx.params));
+        ctx.scorer = make_gpu_scorer(map_predictor(ctx.params()));
 #endif
     require(ctx.scorer != nullptr, "specialized score unavailable for this build or device");
     if (ctx.trace)

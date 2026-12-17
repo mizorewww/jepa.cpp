@@ -58,18 +58,41 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         workers.reset(ggml_threadpool_new(&config));
         require(workers != nullptr, "CPU worker allocation failed");
         ggml_backend_cpu_set_threadpool(backend.get(), workers.get());
-        params = m.tensors;
         return;
     }
-    device_meta.reset(ggml_init({ggml_tensor_overhead() * m.tensors.size(), nullptr, true}));
-    require(device_meta != nullptr, "device metadata allocation failed");
-    for (auto &[key, src] : m.tensors)
-        params.emplace(key, ggml_dup_tensor(device_meta.get(), src));
-    device_memory.reset(ggml_backend_alloc_ctx_tensors(device_meta.get(), backend.get()));
-    require(device_memory != nullptr, "weight allocation failed");
-    ggml_backend_buffer_set_usage(device_memory.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
-    for (auto &[key, src] : m.tensors)
-        ggml_backend_tensor_set(params.at(key), src->data, 0, ggml_nbytes(src));
+    if (device == jepa::runtime::device::cuda || device == jepa::runtime::device::hip) {
+        // Key by the actual device, not the caller's spelling or the backend family.
+        std::lock_guard<std::mutex> guard(m.upload_mutex);
+        auto &entry = m.uploads[ggml_backend_get_device(backend.get())];
+        upload = entry.lock();
+        const bool shared = bool(upload);
+        if (!upload) {
+            upload = std::make_shared<jepa::device_weights>(backend.get(), m.tensors);
+            entry = upload;
+        }
+        if (trace)
+            std::fprintf(stderr, "jepa: gpu weights=%s bytes=%zu\n", shared ? "shared" : "created",
+                         ggml_backend_buffer_get_size(upload->memory.get()));
+    } else {
+        upload = std::make_shared<jepa::device_weights>(backend.get(), m.tensors);
+    }
+}
+
+jepa::device_weights::device_weights(ggml_backend_t backend, const weights &source) {
+    metadata.reset(ggml_init({ggml_tensor_overhead() * source.size(), nullptr, true}));
+    require(metadata != nullptr, "device metadata allocation failed");
+    for (const auto &[key, src] : source) {
+        auto *dst = ggml_dup_tensor(metadata.get(), src);
+        // ggml assigns names to unnamed leaves during graph construction.
+        // Finish all metadata writes before publishing to other contexts.
+        ggml_set_name(dst, key.c_str());
+        tensors.emplace(key, dst);
+    }
+    memory.reset(ggml_backend_alloc_ctx_tensors(metadata.get(), backend));
+    require(memory != nullptr, "weight allocation failed");
+    ggml_backend_buffer_set_usage(memory.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    for (const auto &[key, src] : source)
+        ggml_backend_tensor_set(tensors.at(key), src->data, 0, ggml_nbytes(src));
 }
 
 int jepa_context_create(const jepa_model *model, const char *device, int threads,

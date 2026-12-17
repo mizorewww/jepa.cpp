@@ -9,6 +9,14 @@
 namespace jepa {
 using tensor = ggml_tensor *;
 
+// An upload outlives every graph and scorer that reads its tensors.
+struct device_weights {
+    ggml_context_ptr metadata;
+    ggml_backend_buffer_ptr memory;
+    weights tensors;
+    device_weights(ggml_backend_t backend, const weights &source);
+};
+
 // The graph owns its metadata and activation arena. Model tensors are borrowed.
 struct graph {
     ggml_context_ptr arena;
@@ -43,9 +51,8 @@ struct jepa_context {
     std::unique_ptr<ggml_threadpool, decltype(&ggml_threadpool_free)> workers{nullptr,
                                                                               ggml_threadpool_free};
     ggml_backend_ptr backend;
-    ggml_context_ptr device_meta;
-    ggml_backend_buffer_ptr device_memory;
-    weights params;
+    std::shared_ptr<const jepa::device_weights> upload;
+    const weights &params() const { return upload ? upload->tensors : model.tensors; }
     jepa::runtime::device device;
     jepa::runtime::policy score_mode = jepa::runtime::policy::automatic;
     bool reuse_actions = false;

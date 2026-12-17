@@ -8,6 +8,9 @@
 #include <string>
 #include <unordered_map>
 
+namespace jepa {
+struct device_weights;
+}
 namespace jepa::kernels::cpu {
 struct panels;
 }
@@ -30,6 +33,9 @@ struct jepa_model {
     // scorers own the panels, so an idle model retains no packed copy.
     mutable std::mutex panel_mutex;
     mutable std::weak_ptr<const jepa::kernels::cpu::panels> cpu_panels;
+    mutable std::mutex upload_mutex;
+    mutable std::unordered_map<ggml_backend_dev_t, std::weak_ptr<const jepa::device_weights>>
+        uploads;
 };
 
 namespace jepa {
