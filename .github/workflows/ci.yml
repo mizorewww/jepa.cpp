@@ -24,11 +24,6 @@ jobs:
           ${{ runner.os == 'macOS' && '-DJEPA_APPLE_SCORE=ON' || '' }}
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
-      - name: Rust binding
-        run: cargo test --manifest-path bindings/rust/Cargo.toml
-      - name: Swift binding
-        if: runner.os == 'macOS'
-        run: swift test --package-path bindings/swift
       - name: Package shared runtime and verify checksum
         working-directory: build
         run: |
@@ -37,6 +32,16 @@ jobs:
           shasum -a 256 -c ./*.tar.gz.sha256
           tar xzf ./*.tar.gz
           python ../../tests/check_package.py jepa-*/ ../sample/model.gguf
+          lib=$(find "$PWD"/jepa-*/ \( -name libjepa.so -o -name libjepa.dylib \) -print)
+          test -f "$lib"
+          echo "JEPA_LIB_DIR=$(dirname "$lib")" >> "$GITHUB_ENV"
+      - name: Python binding against the packaged runtime
+        run: python tests/python_api.py build/sample
+      - name: Rust binding against the packaged runtime
+        run: cargo test --manifest-path bindings/rust/Cargo.toml
+      - name: Swift binding against the packaged runtime
+        if: runner.os == 'macOS'
+        run: swift test --package-path bindings/swift
       - uses: actions/upload-artifact@v7
         with:
           name: jepa-${{ runner.os }}-${{ runner.arch }}
