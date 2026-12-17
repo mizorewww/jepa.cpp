@@ -67,6 +67,50 @@ python bench/report.py --challenge \
     bench/results/zen4-cpu-6e4afa2.json --initial bench/results/*-initial-6e4afa2.json
 ```
 
+## Four-channel HIP MLP bias loads
+
+In `0d2256f`, each HIP lane reads the four adjacent bias values of
+its MLP tile before the first GELU. The source uses scalar accesses so
+the bias only needs float alignment. The projection test also offsets
+the bias by one float on the untimed pass. On gfx1103, AMD clang emitted
+one 128-bit global load in place of four 32-bit loads. The reported
+VGPR count increased from 210 to 212 with no private scratch allocation.
+Forcing lower register counts in exploratory builds slowed scoring.
+
+The [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-bias4-6e4afa2.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-bias4-0d2256f.json)
+share the same executable, FP32 LeWM 30-epoch S64 H3 K8 D64 workload,
+dispatch schedule and workspace. Each row pools all synchronous calls
+per build. Wins count adjacent pairs with a lower process median.
+
+| Calls per build | Baseline median / p95 (ms) | Preloaded median / p95 (ms) | Median reduction | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 120 | 1.514123 / 3.067476 | 1.507405 / 3.065462 | 0.44% | 4/4 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-bias4.json) | 1.665600 / 1.687569 | 1.654884 / 1.676888 | 0.64% | 8/8 |
+
+The short p95 still exceeded 2.70 ms. The maximum absolute cost error
+was 6.1035156 × 10⁻⁵ across all 64 candidates and winner 26 was unchanged.
+HIP and CUDA each reproduced 14 FP32 score and planning arrays bit for
+bit on the trained model and the independent fixture.
+
+Isolated MLP timings average 32 launches per sample over 120 samples.
+The 64-row median regressed slightly and the two largest shapes had
+higher p95 despite lower medians.
+
+| Rows | [Baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-bias4-6e4afa2.json) median / p95 (µs) | [Preloaded](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-bias4-0d2256f.json) median / p95 (µs) |
+| --- | ---: | ---: |
+| 64 | 29.8752 / 73.6355 | 29.9297 / 71.4453 |
+| 96 | 32.9828 / 85.8557 | 32.9790 / 85.1356 |
+| 160 | 53.3632 / 100.5663 | 51.1942 / 100.6365 |
+| 192 | 60.7454 / 114.6258 | 58.5908 / 115.7366 |
+
+The [matched throughput probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-bias4-0d2256f.json)
+excludes 1.5× for all four candidate processes at 1.428442 ms.
+The [earlier identical probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-short4-390cb5b.json)
+tightens the necessary limit to 1.401178 ms.
+Use the [paired runner](performance.md#pair-two-linux-gpu-builds) with
+`--name bias4 --before 6e4afa2 build-before --after 0d2256f build-after --sustained`.
+
 ## Grouped HIP MLP blocks
 
 Revision `005e8b1` changes the [block mapping](performance.md#experimental-gpu-scorer)

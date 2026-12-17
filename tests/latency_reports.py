@@ -1379,6 +1379,7 @@ def check_hip_mlp(name, before, after, change):
 
 check_hip_mlp("direct", "74e0afe", "fb44f73", {"hip_mlp_direct_depth": 32})
 check_hip_mlp("grouped", "fb44f73", "005e8b1", {"hip_mlp_split_group": 8})
+check_hip_mlp("bias4", "6e4afa2", "0d2256f", {})
 
 
 def check_cuda_vectors():
