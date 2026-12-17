@@ -14,7 +14,7 @@ struct packed_projection {
     // Attention and the MLP share this allocation at different times.
     static constexpr int scratch_width = 512;
     static constexpr auto condition4 = x86::condition4;
-    static constexpr bool share_qkv = false;
+    static constexpr bool share_qkv = true;
     static constexpr int prefix_candidates = 8;
     static constexpr int projection_rows(int n) { return n; }
     static constexpr int action_rows(int n) {
@@ -34,8 +34,42 @@ struct packed_projection {
             return;
         avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
     }
+    // Eight groups, packed prefix first. Full attention omits only Q0.
+    // Last-only queries gather the newest row of each suffix into dead
+    // projection scratch. No other rows are read or written as padding.
+    template <int Shared, class Workspace>
+    static void prefix_attention(Workspace &v, int layer, affine qkv) {
+        constexpr int n = prefix_candidates, suffix = H - Shared;
+        constexpr int rows = Shared + n * suffix;
+        const float *x = v.h.data();
+        float *queries = v.mixed.data() + (layer ? 0 : 256);
+        if (layer) {
+            for (int i = 0; i < n; ++i)
+                std::copy_n(x + (H - 1 + i * suffix) * D, D, v.proj.data() + i * D);
+            mm(n, 256, D, v.proj.data(), qkv, queries);
+        } else if constexpr (rows == 10) {
+            avx512::project_impl<false, D, 9>(x + D, qkv.weight, qkv.bias, queries, 9, 256, D, 0,
+                                              1);
+        } else {
+            static_assert(rows == 17);
+            mm(rows - 1, 256, D, x + D, qkv, queries);
+        }
+        float *kv = v.hidden.data();
+        const float *w = qkv.weight + 256 * D;
+        if constexpr (rows == 10) {
+            avx512::project_impl<false, D, 10>(x, w, nullptr, kv, rows, 512, D, 0, 1);
+        } else {
+            mm(8, 512, D, x, {w, nullptr}, kv);
+            avx512::project_impl<false, D, 9>(x + 8 * D, w, nullptr, kv + 8 * 512, 9, 512, D, 0, 1);
+        }
+        compact_attention<Shared>(queries, kv, v.mixed.data(), n, layer != 0);
+    }
     template <class Workspace>
-    static void attention(Workspace &v, int n, int layer, affine qkv, int) {
+    static void attention(Workspace &v, int n, int layer, affine qkv, int common) {
+        if (common == 2)
+            return prefix_attention<2>(v, layer, qkv);
+        if (common == 1)
+            return prefix_attention<1>(v, layer, qkv);
         // Only rows 1 and 2 have nontrivial attention. Block 1 consumes
         // just row 2. The previous projection is dead, so gather into proj.
         const int count = 2 - layer;
@@ -83,6 +117,7 @@ std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int worke
     auto result = std::make_unique<x86_score>(weights, workers);
     if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {
         std::fprintf(stderr, "jepa: avx512 condition_rows=4\n");
+        std::fprintf(stderr, "jepa: avx512 kv_rows=10,17 first_queries=9,16\n");
         using p = packed_projection;
         std::fprintf(stderr,
                      "jepa: avx512 prefix_rows=10,17 projection=%d,%d mlp=%d,%d actions=66,%d\n",
