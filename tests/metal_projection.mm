@@ -87,6 +87,86 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
         std::printf("rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
 
+// Check the uncompressed time-major history broadcast [3, 64, 64] and action
+// embedding [10, 64, 64] against an FP64 reference.
+void check_prepare(id<MTLCommandQueue> queue, id<MTLComputePipelineState> prepare) {
+    constexpr unsigned d = 64, batch = 64, history = 3, steps = 8, guard = 64;
+    constexpr unsigned history_rows = history * batch, action_rows = (2 + steps) * batch;
+    constexpr unsigned state_count = history_rows * d, action_count = action_rows * d;
+    constexpr unsigned input_count = history * d + 4 + batch * steps * 2;
+    constexpr float sentinel = 123456.f;
+    auto allocate = [&](unsigned size) {
+        auto buffer = [queue.device newBufferWithLength:size * sizeof(float)
+                                                options:MTLResourceStorageModeShared];
+        if (!buffer)
+            throw std::runtime_error("Metal buffer allocation failed");
+        return buffer;
+    };
+    auto in = allocate(input_count), state = allocate(state_count + 2 * guard);
+    auto actions = allocate(action_count + 2 * guard), w = allocate(2 * d), bias = allocate(d);
+    auto *input = static_cast<float *>(in.contents);
+    auto *state_out = static_cast<float *>(state.contents) + guard;
+    auto *actions_out = static_cast<float *>(actions.contents) + guard;
+    auto *weights = static_cast<float *>(w.contents);
+    auto *b = static_cast<float *>(bias.contents);
+    std::mt19937 rng(2027);
+    auto sample = [&] { return float(rng() >> 8) * 0x1p-24f - .5f; };
+    std::generate_n(weights, 2 * d, sample);
+    std::generate_n(b, d, sample);
+    double worst = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        std::generate_n(input, input_count, sample);
+        std::fill_n(state_out - guard, state_count + 2 * guard, sentinel);
+        std::fill_n(state_out, state_count, NAN);
+        std::fill_n(actions_out - guard, action_count + 2 * guard, sentinel);
+        std::fill_n(actions_out, action_count, NAN);
+        profile.run(queue, pass, "prepare", action_rows, 1, MTLSizeMake(action_count / 128, 1, 1),
+                    128, [&](id<MTLComputeCommandEncoder> enc) {
+                        [enc setComputePipelineState:prepare];
+                        [enc setBuffer:in offset:0 atIndex:0];
+                        [enc setBuffer:state offset:guard * sizeof(float) atIndex:1];
+                        [enc setBuffer:actions offset:guard * sizeof(float) atIndex:2];
+                        [enc setBuffer:w offset:0 atIndex:3];
+                        [enc setBuffer:bias offset:0 atIndex:4];
+                    });
+        for (unsigned i = 0; i < guard; ++i)
+            if ((state_out - guard)[i] != sentinel || state_out[state_count + i] != sentinel ||
+                (actions_out - guard)[i] != sentinel || actions_out[action_count + i] != sentinel)
+                throw std::runtime_error("prepare overwrote guard");
+        for (unsigned r = 0; r < history_rows; ++r) {
+            unsigned frame = r / batch;
+            for (unsigned c = 0; c < d; ++c)
+                if (state_out[r * d + c] != input[frame * d + c])
+                    throw std::runtime_error("incorrect Metal prepare state");
+        }
+        // Walk the original candidate-major plans. Each candidate begins with
+        // the same two past actions, then advances its own input cursor.
+        const auto *past = input + history * d;
+        const auto *plan = past + 4;
+        for (unsigned cand = 0; cand < batch; ++cand) {
+            for (unsigned t = 0; t < steps + 2; ++t) {
+                const auto *xy = t < 2 ? past + 2 * t : plan;
+                if (t >= 2)
+                    plan += 2;
+                const double a0 = xy[0], a1 = xy[1];
+                const unsigned r = t * batch + cand;
+                for (unsigned c = 0; c < d; ++c) {
+                    double x = a0 * weights[2 * c] + a1 * weights[2 * c + 1] + b[c];
+                    double ref = x / (1. + std::exp(-x));
+                    double error = std::abs(actions_out[r * d + c] - ref);
+                    if (!std::isfinite(error) || error > 1e-5)
+                        throw std::runtime_error("incorrect Metal prepare action");
+                    worst = std::max(worst, error);
+                }
+            }
+        }
+    }
+    profile.checked(worst);
+    if (!profile.enabled)
+        std::printf("prepare actions=%u history=%u max_abs=%.9g\n", action_rows, history_rows,
+                    worst);
+}
+
 // Check all four heads against a causal FP64 softmax. The second block
 // reads all K/V rows but the first two Q frames are deliberately absent.
 void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned last) {
@@ -346,6 +426,13 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             for (unsigned rows : {64u, 192u})
                 check(queue, rollout, rows, 1, 0, groups);
         }
+        auto prep = [lib newFunctionWithName:@"prepare"];
+        if (!prep)
+            throw std::runtime_error("missing Metal prepare");
+        auto prepare = [device newComputePipelineStateWithFunction:prep error:&err];
+        if (!prepare || prepare.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal prepare unavailable");
+        check_prepare(queue, prepare);
         auto attn = [lib newFunctionWithName:@"attention"];
         if (!attn)
             throw std::runtime_error("missing Metal attention");
