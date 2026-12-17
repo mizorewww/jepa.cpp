@@ -114,10 +114,15 @@ template <int Common> struct prefix_tile {
 // branch 0 conditions attention input, branch 1 applies the attention residual
 // then conditions the MLP input, branch 2 applies the MLP residual and
 // conditions the next attention input or produces the final normalized row.
+// State and history are updated in place through their own pointers.
+// Their live ranges, the projection slices and the normalized output
+// occupy disjoint FP32 arrays in the scorer workspace. Only branch 0
+// uses history. Reuse of the projection storage starts after this launch.
 template <int branch, bool final = false, int common = 0>
-__global__ void condition(float *state, float *out, const float *proj, const float *proj_bias,
-                          const float *mod, const float *mod_bias, affine norm, const float *pos,
-                          float *history = nullptr, const float *next = nullptr,
+__global__ void condition(float *__restrict__ state, float *__restrict__ out,
+                          const float *__restrict__ proj, const float *proj_bias, const float *mod,
+                          const float *mod_bias, affine norm, const float *pos,
+                          float *__restrict__ history = nullptr, const float *next = nullptr,
                           const float *next_bias = nullptr, int step = 0) {
     const int row = blockIdx.x, lane = threadIdx.x;
     const int i = row * D + lane;
