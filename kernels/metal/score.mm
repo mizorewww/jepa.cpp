@@ -210,12 +210,14 @@ struct metal_score final : scorer {
                 auto norm = [&](unsigned branch, affine weights, const float *bias) {
                     bind(enc, condition,
                          {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
-                          get(weights.weight), get(weights.bias), get(w.position), history});
+                          get(weights.weight), get(weights.bias), get(w.position), history, mod[1],
+                          get(w.block[1].modulation.bias)});
                     unsigned cfg[] = {branch, l, t, branch == 2 ? splits : 1u};
-                    [enc setBytes:cfg length:sizeof(cfg) atIndex:10];
+                    [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
                     run(enc, (branch ? rows : H * B) * 32);
                 };
-                norm(0, b.attention_norm, b.projection.bias);
+                if (!l)
+                    norm(0, b.attention_norm, b.projection.bias);
                 mm(enc, H * B, 768, D, h, b.qkv, qkv);
                 bind(enc, attention, {qkv, mixed});
                 [enc setBytes:&l length:sizeof(l) atIndex:2];
@@ -223,7 +225,7 @@ struct metal_score final : scorer {
                 mm(enc, rows, D, 256, mixed, b.projection, proj);
                 norm(1, b.mlp_norm, b.projection.bias);
                 mlp(enc, rows, b.up, b.down);
-                norm(2, w.norm, b.down.bias);
+                norm(2, l ? w.norm : w.block[1].attention_norm, b.down.bias);
             }
             mlp(enc, B, w.up, w.down);
             bind(enc, advance, {history, proj, get(w.down.bias), input, cost});

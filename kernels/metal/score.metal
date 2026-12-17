@@ -147,8 +147,9 @@ inline float2 norm64(float2 x, float eps) {
 kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
                       device const float2 *bias, device const float2 *mod, device const float2 *mb,
                       device const float2 *gain, device const float2 *offset,
-                      device const float2 *pos, device const float2 *history, constant uint4 &cfg,
-                      uint i [[thread_position_in_grid]]) {
+                      device const float2 *pos, device const float2 *history,
+                      device const float2 *next_mod, device const float2 *next_bias,
+                      constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
     uint branch = cfg.x, layer = cfg.y, step = cfg.z, splits = cfg.w;
     uint lane = i % 32, r = i / 32;
     uint frame = layer && branch ? 2 : r / B;
@@ -164,8 +165,12 @@ kernel void condition(device float2 *state, device float2 *out, device const flo
         a += (v + bias[lane]) * (mod[p + gate] + mb[lane + gate]);
     }
     state[idx] = a;
-    if (branch == 2 && !layer)
-        return;
+    // Reuse the first block's residual for the next block's attention input.
+    if (branch == 2 && !layer) {
+        branch = 0;
+        mod = next_mod;
+        mb = next_bias;
+    }
     if (branch != 2) {
         a = norm64(a, 1e-6f);
         uint shift = branch * 3 * 32;
