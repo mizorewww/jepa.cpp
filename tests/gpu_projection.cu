@@ -184,6 +184,10 @@ int main() {
                 !check_case<D, W, splits>(rows, state, worst))
                 return 1;
         }
+        constexpr int action_rows = (H + 8 - 1) * B;
+        if (!check_case<D, D, 1>(action_rows, state, worst) ||
+            !check_case<384, D, 1>(action_rows, state, worst))
+            return 1;
         std::printf("max_abs=%.9g\n", worst);
         return 0;
     } catch (const std::exception &e) {

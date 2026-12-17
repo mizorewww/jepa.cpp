@@ -46,14 +46,15 @@ __device__ float sum32(float x) {
     return x;
 }
 
-__global__ void prepare(const float *input, float *history, float *actions) {
+__global__ void prepare(const float *input, float *history, float *act, affine action) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < H * B * D)
         history[i] = input[i / (B * D) * D + i % D];
-    if (i < T * B * 2) {
-        const int time = i / (B * 2), b = i / 2 % B;
-        actions[i] = input[state_size + (time < 2 ? time * 2 : 4 + (b * K + time - 2) * 2) + i % 2];
-    }
+    const int time = i / (B * D), b = i / D % B, col = i % D;
+    const float *xy = input + state_size + (time < 2 ? time * 2 : 4 + (b * K + time - 2) * 2);
+    const auto *w = action.weight + col * 2;
+    const float v = xy[0] * w[0] + xy[1] * w[1] + action.bias[col];
+    act[i] = v / (1.f + expf(-v));
 }
 
 __global__ void silu(float *x, const float *bias) {
@@ -197,24 +198,19 @@ struct gpu_score final : scorer {
     int device;
     predictor64 w;
     GPU(Stream_t) stream {};
-    BLAS(Handle_t) blas {};
     GPU(GraphExec_t) exec {};
     float *buffer = nullptr, *host = nullptr;
     struct workspace {
-        float input[input_size], costs[B], actions[T * B * 2], act[2][T * B * D],
-            mod[2][T * B * 384];
+        float input[input_size], costs[B], act[2][T * B * D], mod[2][T * B * 384];
         float history[H * B * D], state[H * B * D], h[H * B * D], qkv[H * B * 768],
             mixed[H * B * 256];
         float hidden[H * B * W], proj[splits * H * B * D];
         float stats[32], noise[noise_size];
     };
-    static_assert(offsetof(workspace, h) % 16 == 0 && offsetof(workspace, hidden) % 16 == 0 &&
+    static_assert(offsetof(workspace, act) % 16 == 0 && offsetof(workspace, mod) % 16 == 0 &&
+                  offsetof(workspace, h) % 16 == 0 && offsetof(workspace, hidden) % 16 == 0 &&
                   offsetof(workspace, mixed) % 16 == 0 && offsetof(workspace, qkv) % 16 == 0 &&
                   offsetof(workspace, proj) % 16 == 0);
-    void mm(int m, int n, int k, const float *x, affine a, float *y) {
-        const float alpha = 1, beta = 0;
-        check(BLAS(Sgemm)(blas, TRANS, NORMAL, n, m, k, &alpha, a.weight, k, x, k, &beta, y, n));
-    }
     void mlp(int rows, affine up, affine down, workspace &v) {
         gpu::tiled_projection<W, D, 1, true>
             <<<dim3(W / 32, rows / 32), 64, 0, stream>>>(v.h, up.weight, v.hidden, rows, up.bias);
@@ -246,13 +242,13 @@ struct gpu_score final : scorer {
             w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
-        prepare<<<H * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.actions);
-        mm(T * B, D, 2, v.actions, w.action_in, v.act[0]);
-        silu<<<T * B * D / 256, 256, 0, stream>>>(v.act[0], w.action_in.bias);
-        mm(T * B, D, D, v.act[0], w.action_out, v.act[1]);
+        prepare<<<T * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.act[0], w.action_in);
+        gpu::tiled_projection<D, D, 1><<<dim3(D / 32, T * B / 32), 64, 0, stream>>>(
+            v.act[0], w.action_out.weight, v.act[1], T * B);
         silu<<<T * B * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
         for (int i = 0; i < 2; ++i)
-            mm(T * B, 384, D, v.act[1], w.block[i].modulation, v.mod[i]);
+            gpu::tiled_projection<384, D, 1><<<dim3(384 / 32, T * B / 32), 64, 0, stream>>>(
+                v.act[1], w.block[i].modulation.weight, v.mod[i], T * B);
         for (int t = 0; t < K; ++t) {
             block<false>(t, v);
             block<true>(t, v);
@@ -266,11 +262,6 @@ struct gpu_score final : scorer {
     void init() {
         device_scope scope(device);
         check(GPU(StreamCreateWithFlags)(&stream, GPU(StreamNonBlocking)));
-        check(BLAS(Create)(&blas));
-        check(BLAS(SetStream)(blas, stream));
-#ifndef __HIPCC__
-        check(cublasSetMathMode(blas, CUBLAS_PEDANTIC_MATH));
-#endif
         check(GPU(Malloc)(reinterpret_cast<void **>(&buffer), sizeof(workspace)));
 #ifdef __HIPCC__
         check(hipHostMalloc(reinterpret_cast<void **>(&host), host_size * sizeof(float)));
@@ -358,8 +349,6 @@ struct gpu_score final : scorer {
             (void)GPU(StreamSynchronize)(stream);
         if (exec)
             (void)GPU(GraphExecDestroy)(exec);
-        if (blas)
-            (void)BLAS(Destroy)(blas);
         if (buffer)
             (void)GPU(Free)(buffer);
 #ifdef __HIPCC__
@@ -387,11 +376,13 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
             throw std::invalid_argument("unaligned GPU projection weights");
     };
     for (const auto &b : weights.block) {
+        aligned(b.modulation);
         aligned(b.qkv);
         aligned(b.projection);
         aligned(b.up);
         aligned(b.down);
     }
+    aligned(weights.action_out);
     aligned(weights.up);
     aligned(weights.down);
     auto result = std::make_unique<gpu_score>();
