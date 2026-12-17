@@ -341,7 +341,7 @@ def check_pairs(target, experiment, before, after, mode="specialized"):
     return records[1]
 
 
-def check_gpu_events(backend, label, score, wide=False):
+def check_gpu_events(backend, label, score, wide=False, prefix=False):
     results = bench / "results"
     events = json.loads((results / f"{backend}-kernels-{label}.json").read_text())
     for field in ("revision", "compiler", "driver", "platform"):
@@ -354,6 +354,8 @@ def check_gpu_events(backend, label, score, wide=False):
     expected.update({("action", 640), ("modulation", 640)})
     if wide:
         expected.add(("wide_product", 256))
+    if prefix:
+        expected.update({("fused_ffn", 96), ("fused_ffn", 160)})
     for row in events["series"]:
         expected.remove((row["kernel"], row["rows"]))
         values = row["samples_us"]
@@ -370,6 +372,24 @@ def check_gpu_events(backend, label, score, wide=False):
 
 
 for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
+    candidate = check_pairs(target, "history", "e3682f6", "e323592")
+    if any(run.get("gpu_mlp_rows") != [[66, 96], [129, 160]] for run in audit(candidate)):
+        raise AssertionError("missing compact GPU MLP dispatch")
+    check_gpu_events(backend, "history-e323592", candidate, wide=True, prefix=True)
+    results = bench / "results"
+    base = json.loads((results / f"{target}-history-e3682f6.json").read_text())
+    original = json.loads((results / f"{target}-sequence-e3682f6.json").read_text())
+    if base["libjepa_sha256"] != original["libjepa_sha256"] or any(
+        "gpu_mlp_rows" in run for run in audit(base)
+    ):
+        raise AssertionError("incorrect GPU history baseline")
+    product = json.loads((results / f"{backend}-products-history-e323592.json").read_text())
+    full = deepcopy(candidate)
+    for run in full["series"]:
+        del run["gpu_mlp_rows"]
+    ratio = limits(product, candidate)[0] / limits(product, full)[0]
+    if not math.isclose(ratio, 1686798336 / (1686798336 + 189 * 2 * 2 * 64 * 2048)):
+        raise AssertionError("incorrect GPU history work count")
     candidate = check_pairs(target, "mlp", "84ecada", "f9e32bd")
     check_gpu_events(backend, "mlp-f9e32bd", candidate)
     candidate = check_pairs(target, "rows", "ecd0e95", "6c1f09e")
