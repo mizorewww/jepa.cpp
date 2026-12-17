@@ -92,13 +92,14 @@ def main(argv: list[str] | None = None) -> None:
         check_symlinks(relocated)
         run(["cmake", "-S", consumer, "-B", build, f"-DCMAKE_PREFIX_PATH={relocated}"])
         run(["cmake", "--build", build])
-        check_bin = next(
-            (p for p in (build / "check-install", *build.glob("*/check-install")) if p.is_file()),
-            None,
-        )
-        if not check_bin:
-            raise SystemExit(f"missing built check-install in {build}")
-        run([check_bin, model], env=env, cwd=work)
+        for name, arguments in (("check-abi", []), ("check-install", [model])):
+            binary = next(
+                (p for p in (build / name, *build.glob(f"*/{name}")) if p.is_file()),
+                None,
+            )
+            if not binary:
+                raise SystemExit(f"missing built {name} in {build}")
+            run([binary, *arguments], env=env, cwd=work)
         info = run([relocated / "bin/jepa-info", model], env=env, cwd=work)
         if "image=" not in info or "dim=" not in info:
             raise SystemExit(f"unexpected jepa-info output: {info!r}")
