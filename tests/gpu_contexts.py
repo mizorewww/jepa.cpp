@@ -101,6 +101,18 @@ def check(device, path):
         expected_bytes = 4 * (3 * 2 * 64 * 2048 + (2 * 64 * 768 if device == "CUDA0" else 0))
         if len(panels) != 8 or any(int(n) != expected_bytes for _, n in panels):
             raise AssertionError(f"unexpected packed matrix allocations: {panels}")
+        # Model-independent FP32 payload. HIP reuses the mixed buffer
+        # for conditioning. CUDA has to read and write both concurrently.
+        frames = 3 * 64
+        inputs = 3 * 64 + 4 + 64 * 8 * 2 + 64
+        planner = 32 + 32 * 64 * 8 * 2
+        splits = 32 if device == "CUDA0" else 16
+        rows = 2 + (device == "CUDA0")  # history, state, optional conditioned input
+        workspace = inputs + 64 + 2 * 544 * 384 + planner
+        workspace += frames * (256 + (rows + splits) * 64)
+        sizes = re.findall(r"^jepa: gpu workspace_bytes=(\d+)$", result.stderr, re.M)
+        if sizes != [str(4 * workspace)] * len(panels):
+            raise AssertionError(f"unexpected private workspace sizes: {sizes}")
         actions = [event for event, _ in panels]
         if (actions[:2] != ["created"] * 2 or actions[-2:] != ["created"] * 2
                 or sorted(actions[2:6]) != ["created"] * 2 + ["shared"] * 2):
