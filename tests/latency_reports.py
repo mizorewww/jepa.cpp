@@ -588,24 +588,36 @@ def check_query_schedules():
 check_query_schedules()
 
 
-def check_metal_prefix():
-    old, new = "7f966cd", "7531558"
-    base, compact = check_metal_transition("mtlprefix", old, new, 118, 118)
-    reverse = check_metal_transition("mtlprefixrev", new, old, 118, 118)
-    timed = check_metal_transition("mtlprefixtimed", old, new, 118, 118)
+def check_metal_series(label, old, new, *, queue=False):
+    base, compact = check_metal_transition(label, old, new, 118, 118)
+    reverse = check_metal_transition(label + "rev", new, old, 118, 118)
+    timed = check_metal_transition(label + "timed", old, new, 118, 118)
     for regular, flipped, instrumented in zip((base, compact), reversed(reverse), timed, strict=True):
         if regular["libjepa_sha256"] != flipped["libjepa_sha256"]:
             raise AssertionError("different reverse Metal binary")
         if regular["libjepa_sha256"] == instrumented["libjepa_sha256"]:
             raise AssertionError("missing instrumented Metal binary")
         for record in (regular, flipped, instrumented):
-            rows = [[66, 80], [129, 136]] if record["revision"] == new else None
+            candidate = record["revision"] == new
+            rows = [[66, 80], [129, 136]] if queue or candidate else None
+            residency = "queue" if queue and candidate else None
             for run in audit(record):
                 if run.get("metal_mlp_rows") != rows or run.get("metal_qkv_queries") != 4:
                     raise AssertionError("incorrect Metal prefix schedule")
+                if run.get("metal_residency") != residency:
+                    raise AssertionError("incorrect Metal residency policy")
                 if ("metal_timing_ms" in run) != (record is instrumented):
                     raise AssertionError("incorrect Metal timing configuration")
 
+    return base, compact
+
+
+def check_metal_prefix():
+    old, new = "7f966cd", "7531558"
+    _, compact = check_metal_series("mtlprefix", old, new)
+    queue_base, _ = check_metal_series("queue", "957c09e", "9239b8a", queue=True)
+    if queue_base["libjepa_sha256"] != compact["libjepa_sha256"]:
+        raise AssertionError("queue baseline must match the shared MLP library")
     path = bench / "results" / f"apple-products-mtlprefix-{new}.json"
     product = json.loads(path.read_text())
     full = deepcopy(compact)
