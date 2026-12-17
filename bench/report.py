@@ -84,15 +84,15 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected Apple prefix schedule")
-        if "cuda_qkv_queries" in run:
-            queries = run["cuda_qkv_queries"]
-            if (
-                record["target"] != "4090-laptop"
+        for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
+            key = f"{backend}_qkv_queries"
+            if key in run and (
+                record["target"] != name
                 or "gpu_mlp_rows" not in run
-                or type(queries) is not int
-                or queries != 3
+                or type(run[key]) is not int
+                or run[key] != 3
             ):
-                raise ValueError("unexpected CUDA query schedule")
+                raise ValueError(f"unexpected {backend} query schedule")
         if "gpu_mlp_rows" in run:
             rows = run["gpu_mlp_rows"]
             if (

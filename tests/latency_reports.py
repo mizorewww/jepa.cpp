@@ -134,10 +134,12 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, median_ms=float("nan"))
         check_rejection(record, met_latency_target=not run["met_latency_target"])
         check_rejection(record, trace=["jepa: executor=unknown"])
-        check_rejection(record, cuda_qkv_queries=4)
-        check_rejection(record, cuda_qkv_queries=3.0)
-        if record["target"] != "4090-laptop" or "gpu_mlp_rows" not in record:
-            check_rejection(record, cuda_qkv_queries=3)
+        for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
+            key = f"{backend}_qkv_queries"
+            check_rejection(record, **{key: 4})
+            check_rejection(record, **{key: 3.0})
+            if record["target"] != name or "gpu_mlp_rows" not in record:
+                check_rejection(record, **{key: 3})
         gpu_rows = [[66, 96], [129, 160]]
         if record["target"] in ("4090-laptop", "z1-extreme") and run["mode"] == "specialized":
             audit(record | {"gpu_mlp_rows": gpu_rows})
