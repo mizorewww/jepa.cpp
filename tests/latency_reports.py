@@ -735,6 +735,16 @@ check_apple_schedule(
 )
 
 
+queue_score = json.loads((bench / "results/m3-max-metal-queue-9239b8a.json").read_text())
+normalized = check_apple_cpu_pair("norm64", "93193f5", "5a88aa6", queue_score)
+original = check_apple_cpu_pair("norm64rev", "5a88aa6", "93193f5", normalized)
+if original["libjepa_sha256"] != queue_score["libjepa_sha256"]:
+    raise AssertionError("incorrect reverse normalization baseline")
+for record in (original, normalized):
+    if any(run.get("apple_prefix_rows") != [[18, 20], [33, 36]] for run in audit(record)):
+        raise AssertionError("incorrect normalization schedule")
+
+
 neon = check_apple_cpu_pair("neon", "f0a92e3", "8a68712", rotated)
 channels = check_apple_cpu_pair("channels", "8a68712", "61fb40e", neon)
 dynamic, fixed = check_metal_transition("sums", "79f8f23", "fb58013", 118, 118)
