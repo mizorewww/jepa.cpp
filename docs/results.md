@@ -288,3 +288,27 @@ Its maximum absolute score error was 0.0000611 or less. The lower-bound
 ratio remains unverified. Reproduce with `--mode auto` and `--mode specialized`.
 [Raw samples and build flags](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-ff59d7a.json)
 include both controls.
+
+## Native Linux scoring paths
+
+At `f069000`, the same [frozen profile](performance.md#frozen-latency-profile)
+ran in step, auto, specialized, specialized, auto, step order on each GPU.
+Each cell reports both series in chronological order. Graph replay was enabled
+and TF32 disabled. The CPU control used eight workers. All series passed strict
+score checks, including changed inputs. The winner was 26.
+
+| Device and samples | Mode | Median (ms) | p95 (ms) |
+| --- | --- | ---: | ---: |
+| [RTX 4090 Laptop](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-f069000.json) | step | 2.130 / 1.780 | 2.135 / 1.783 |
+| CUDA | auto | 1.326 / 1.327 | 1.329 / 1.333 |
+| CUDA | specialized | 0.601 / 0.601 | 0.601 / 0.602 |
+| [Z1 Extreme](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-f069000.json) | step | 8.113 / 8.600 | 8.438 / 9.203 |
+| ROCm | auto | 7.447 / 8.014 | 8.608 / 8.421 |
+| ROCm | specialized | 5.483 / 5.789 | 6.294 / 6.274 |
+| [Zen 4](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-f069000.json) | auto | 3.356 / 3.591 | 3.617 / 3.866 |
+
+These runs miss the respective latency targets of 0.35, 2.70 and 2.60 ms.
+They measure batch scoring only. CUDA encoder parity remains a separate issue.
+Build with GCC 16.2.1, Release, native CPU flags and BLAS off. For the GPU
+builds enable `JEPA_GPU_SCORE` and ggml graphs for that device. CUDA used
+SM 89 and toolkit 13.5.79. HIP used gfx1103 and HIP 7.17.0.
