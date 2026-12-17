@@ -78,11 +78,14 @@ inline void short_attention(const float *qkv, float *out, size_t groups, size_t 
 // the tail of the output buffer. For G groups, query 2g + f - 1 resides
 // at row G + 2g + f - 1 >= 3g + f for frame f in {1,2}. Last-only rows
 // coincide with their queries. Process rows in order and finish reading
-// each head before writing it. No other overlap is supported.
+// each head before writing it.
 // With Shared=1 or 2, store Shared leading frames once, followed by
 // 3-Shared frames per group. KV and full output use this order. The only
 // omitted full-output query is row zero, so Q can alias out + 256.
-// Last-only Q and output still coincide. All strides are in FP32 elements.
+// Last-only Q and output may still coincide. With or without a shared
+// prefix, Q can also start at out + G * 256 in a full 3G-row allocation.
+// This moves reads no earlier and leaves writes unchanged. No other
+// overlap is supported. All strides are in FP32 elements.
 template <int Shared = 0>
 inline void compact_attention(const float *queries, const float *keys_values, float *out,
                               int groups, bool last) {

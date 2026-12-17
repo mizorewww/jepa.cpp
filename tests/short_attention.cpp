@@ -248,6 +248,28 @@ bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
     return true;
 }
 
+// Reserve the first G rows for conditioning, then put queries in the
+// remaining 2G rows. Compare the exact logical output and guard the tail,
+// including any Q entries beyond the compact output.
+template <int Shared>
+bool check_query_offset(const float *q, const float *kv, const float *expected, int groups,
+                        bool last) {
+    constexpr int width = 256;
+    const int rows = last ? groups : Shared + groups * (3 - Shared);
+    const int queries = last ? groups : Shared ? rows - 1 : 2 * groups;
+    std::vector<float> storage(3 * groups * width + 2, std::numeric_limits<float>::quiet_NaN());
+    float *out = storage.data() + 1;
+    float *offset = out + groups * width;
+    std::copy_n(q, queries * width, offset);
+    const auto before = storage;
+    jepa::compact_attention<Shared>(offset, kv, out, groups, last);
+    const size_t end = 1 + rows * width;
+    return std::isnan(storage.front()) &&
+           std::memcmp(out, expected, rows * width * sizeof(float)) == 0 &&
+           std::memcmp(storage.data() + end, before.data() + end,
+                       (storage.size() - end) * sizeof(float)) == 0;
+}
+
 template <size_t Shared> bool check_shared(rng &gen) {
     constexpr size_t length = 3, inner = 4 * 64, stride = 3 * inner;
     constexpr float poison = std::numeric_limits<float>::quiet_NaN();
@@ -293,7 +315,10 @@ template <size_t Shared> bool check_shared(rng &gen) {
                 if (last)
                     for (size_t g = 0; g < groups; ++g)
                         std::copy_n(dense.data() + (g * length + 2) * stride, inner, q + g * inner);
+                const std::vector<float> queries(q, dst + count * inner);
                 jepa::compact_attention<Shared>(q, kv.data(), dst, int(groups), last);
+                if (!check_query_offset<Shared>(queries.data(), kv.data(), dst, int(groups), last))
+                    return false;
                 if (!std::isnan(split.front()) || !std::isnan(split.back()))
                     return false;
                 size_t pos = 1;
@@ -336,6 +361,8 @@ bool check_compact(rng &gen) {
                 std::vector<float> out(groups * (last ? 1 : 3) * 256,
                                        std::numeric_limits<float>::quiet_NaN());
                 jepa::compact_attention(q.data(), kv.data(), out.data(), groups, last);
+                if (!check_query_offset<0>(q.data(), kv.data(), out.data(), groups, last))
+                    return false;
                 // Right-align queries in a guarded, deliberately unaligned output.
                 std::vector<float> shared(out.size() + 2, std::numeric_limits<float>::quiet_NaN());
                 auto *dst = shared.data() + 1;
