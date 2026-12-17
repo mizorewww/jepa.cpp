@@ -94,3 +94,20 @@ This checks both license files, copies the package to a new location,
 links the C ABI 1 suite against the installed target, loads a model and
 runs the CLI. CI also runs the Python and Rust bindings against the
 extracted library on macOS and Linux, plus Swift on macOS.
+
+The package check removes inherited loader overrides, then verifies that
+`jepa-bench` loads the scoring library from the relocated installation.
+On Linux, if a GPU SDK is installed outside the system loader's search
+path, pass each required external library directory explicitly. For
+example, a private ROCm installation might need both directories below.
+
+```sh
+python ../../tests/check_package.py jepa-*/ ../sample/model.gguf \
+    --runtime-dir "$ROCM_PATH/lib" --runtime-dir "$ROCM_PATH/lib/llvm/lib"
+```
+
+Use trusted SDK directories only. The check rejects directories that
+could supply jepa or ggml libraries. The option affects the check's
+child processes only. GPU drivers and SDK libraries remain external
+dependencies. The relocation check exercises the C consumer and CPU
+scoring. Test the selected GPU separately with its reference costs.

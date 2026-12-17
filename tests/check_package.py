@@ -44,7 +44,7 @@ def check_symlinks(root: Path) -> None:
                 raise SystemExit(f"{kind} symlink: {path} -> {target}")
 
 
-def check_layout(root: Path, lib_name: str) -> None:
+def check_layout(root: Path, lib_name: str) -> Path:
     # Match the package layout produced by CPack, including both notices.
     notices = list((root / "share/doc").glob("*/ggml-LICENSE"))
     if len(notices) != 1 or not notices[0].is_file() or not notices[0].read_bytes().strip():
@@ -76,30 +76,55 @@ def check_layout(root: Path, lib_name: str) -> None:
     for tool in (root / "bin" / n for n in ("jepa-info", "jepa-cli", "jepa-bench")):
         if not (tool.is_file() and os.access(tool, os.X_OK)):
             raise SystemExit(f"missing expected executable: {tool}")
+    return (libdir / lib_name).relative_to(root)
+
+
+def runtime_env(dirs: list[Path]) -> dict[str, str]:
+    # Never inherit a build tree's loader search path. Only allow external
+    # SDK dependencies, including for the consumer's link step.
+    overrides = {"LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH",
+                 "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES"}
+    env = {k: v for k, v in os.environ.items() if k not in overrides}
+    paths = []
+    for directory in dirs:
+        path = directory.resolve()
+        if not path.is_dir() or any(c in str(path) for c in ":;$"):
+            raise SystemExit(f"invalid runtime directory: {path}")
+        for prefix in ("libjepa", "libggml"):
+            if any(path.glob(prefix + "*")) or any(path.glob("glibc-hwcaps/*/" + prefix + "*")):
+                raise SystemExit(f"runtime directory could override {prefix}: {path}")
+        paths.append(str(path))
+    if paths:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+    return env
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("stage", "model"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--runtime-dir", type=Path, action="append", default=[],
+                        help="External Linux GPU runtime directory (repeatable)")
     args = parser.parse_args(argv)
     is_mac, is_linux = sys.platform == "darwin", sys.platform.startswith("linux")
     if not (is_mac or is_linux):
         raise SystemExit(f"unsupported platform: {sys.platform}")
+    if args.runtime_dir and not is_linux:
+        parser.error("--runtime-dir requires Linux")
     stage, model = args.stage.resolve(), args.model.resolve()
     consumer = Path(__file__).resolve().parent / "consumer"
     if not stage.is_dir() or not model.is_file() or not consumer.is_dir():
         raise SystemExit(f"missing stage, model, or consumer: {stage}, {model}, {consumer}")
     check_symlinks(stage)
-    check_layout(stage, "libjepa.dylib" if is_mac else "libjepa.so")
-    env = {k: v for k, v in os.environ.items() if k not in {"DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH"}}
+    library = check_layout(stage, "libjepa.dylib" if is_mac else "libjepa.so")
+    env = runtime_env(args.runtime_dir)
     with tempfile.TemporaryDirectory(prefix="jepa-pkg-") as tmp:
         work = Path(tmp).resolve()
         relocated, build = work / "relocated jepa prefix", work / "consumer"
         shutil.copytree(stage, relocated, symlinks=True)
         check_symlinks(relocated)
-        run(["cmake", "-S", consumer, "-B", build, f"-DCMAKE_PREFIX_PATH={relocated}"])
-        run(["cmake", "--build", build])
+        run(["cmake", "-S", consumer, "-B", build, f"-DCMAKE_PREFIX_PATH={relocated}"], env=env)
+        run(["cmake", "--build", build], env=env)
         for name, arguments in (("check-abi", []), ("check-install", [model])):
             binary = next(
                 (p for p in (build / name, *build.glob(f"*/{name}")) if p.is_file()),
@@ -111,9 +136,12 @@ def main(argv: list[str] | None = None) -> None:
         info = run([relocated / "bin/jepa-info", model], env=env, cwd=work)
         if "image=" not in info or "dim=" not in info:
             raise SystemExit(f"unexpected jepa-info output: {info!r}")
+        env["JEPA_BENCH_EXPECT_LIBRARY"] = str(relocated / library)
         bench = run(
             [relocated / "bin/jepa-bench", model, "CPU", "2", "5", "8", "3"], env=env, cwd=work
         )
+        if "verified_library=1" not in bench.splitlines():
+            raise SystemExit("benchmark did not verify the relocated scoring library")
         match = re.search(r"\bpeak_rss_kib=(-?\d+)\b", bench)
         if not match or int(match.group(1)) <= 0:
             raise SystemExit(f"invalid peak_rss_kib in jepa-bench output: {bench!r}")

@@ -63,6 +63,10 @@ target_compile_features(jepa-parity PRIVATE cxx_std_17)
 target_link_libraries(jepa-parity PRIVATE jepa)
 if(JEPA_PARITY)
     find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+    if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME package_paths COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tests/package_paths.py)
+    endif()
     set(sample "${PROJECT_BINARY_DIR}/sample")
     add_test(NAME reference COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tests/reference.py ${sample})
