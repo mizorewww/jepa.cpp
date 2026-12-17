@@ -23,6 +23,7 @@ class cycle_counter {
         attr.exclude_kernel = 1;
         attr.exclude_hv = 1;
         attr.pinned = 1;
+        attr.read_format = PERF_FORMAT_TOTAL_TIME_RUNNING;
         fd = int(syscall(SYS_perf_event_open, &attr, tid, -1, -1, PERF_FLAG_FD_CLOEXEC));
         if (fd < 0)
             throw std::runtime_error("cannot open Linux user cycle counter");
@@ -40,12 +41,17 @@ class cycle_counter {
 #endif
     }
     bool enabled() const { return fd >= 0; }
-    std::uint64_t read_count() const {
-        std::uint64_t count = 0;
+    // Linux returns the value followed by the event's running time in ns.
+    struct reading {
+        std::uint64_t count, running_ns;
+    };
+    reading read_event() const {
+        reading result{};
 #ifdef __linux__
-        if (enabled() && read(fd, &count, sizeof(count)) != sizeof(count))
+        if (enabled() && read(fd, &result, sizeof(result)) != sizeof(result))
             throw std::runtime_error("failed to read pinned CPU cycles");
 #endif
-        return count;
+        return result;
     }
+    std::uint64_t read_count() const { return read_event().count; }
 };

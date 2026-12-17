@@ -40,13 +40,14 @@ def metal_timings(stderr, iterations):
     return values
 
 
-def team_counts(stdout, iterations, threads):
-    lines = [line for line in stdout.splitlines() if line.startswith("team_sample=")]
+def team_counts(stdout, iterations, threads, *, runtime=False):
+    prefix, field = ("team_runtime", "running_ns") if runtime else ("team_sample", "user_cycles")
+    lines = [line for line in stdout.splitlines() if line.startswith(prefix + "=")]
     if len(lines) != iterations:
         raise ValueError("incomplete CPU cycle trace")
     counts = []
     for i, line in enumerate(lines):
-        match = re.fullmatch(rf"team_sample={i} user_cycles=([0-9]+(?:,[0-9]+)*)", line)
+        match = re.fullmatch(rf"{prefix}={i} {field}=([0-9]+(?:,[0-9]+)*)", line)
         if not match:
             raise ValueError("invalid CPU cycle sample")
         row = list(map(int, match[1].split(",")))
@@ -319,7 +320,11 @@ def main():
         record["metal_timing_ms"] = metal_timings(result.stderr, profile["iterations"])
     if args.team_cycles:
         record["team_user_cycles"] = team_counts(result.stdout, profile["iterations"], target["threads"])
-    elif "team_sample=" in result.stdout or "median_user_cycles=" in result.stdout:
+        if "team_runtime=" in result.stdout:
+            record["team_running_ns"] = team_counts(
+                result.stdout, profile["iterations"], target["threads"], runtime=True
+            )
+    elif any(key in result.stdout for key in ("team_sample=", "team_runtime=", "median_user_cycles=")):
         raise SystemExit("unexpected CPU cycle diagnostics")
     if args.sustained:
         record["calls_per_process"] = SUSTAINED_CALLS

@@ -45,8 +45,12 @@ def audit(record, *, sustained=False):
             raise ValueError("invalid latency verdict")
         if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
             raise ValueError("invalid score summary")
-        if "team_user_cycles" in run:
-            counts = run["team_user_cycles"]
+        if "team_running_ns" in run and "team_user_cycles" not in run:
+            raise ValueError("CPU running times require matching cycle counts")
+        for field in ("team_user_cycles", "team_running_ns"):
+            if field not in run:
+                continue
+            counts = run[field]
             if (
                 record["target"] != "zen4-cpu" or "avx512_kv_rows" not in run
                 or not isinstance(counts, list) or len(counts) != len(samples)
@@ -420,7 +424,12 @@ def main():
             rows = run["team_user_cycles"]
             total = statistics.median(sum(row) for row in rows)
             busiest = statistics.median(max(row) for row in rows)
-            print(f"process={index} sum={total:.1f} busiest={busiest:.1f}")
+            summary = f"process={index} sum={total:.1f} busiest={busiest:.1f}"
+            if "team_running_ns" in run:
+                times = run["team_running_ns"]
+                rate = statistics.median(sum(c) / sum(t) for c, t in zip(rows, times))
+                summary += f" user_cycles_per_running_ns={rate:.5f}"
+            print(summary)
     timed = [(key, runs) for key, runs in groups.items() if "metal_timing_ms" in runs[0]]
     if timed:
         print("\nMetal diagnostics in ms, median of process medians")

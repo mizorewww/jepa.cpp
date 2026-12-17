@@ -38,6 +38,9 @@ def check_rejection(record, **changes):
 
 
 def check_team_counts():
+    raw = "team_runtime=0 running_ns=31,64"
+    if team_counts(raw, 1, 2, runtime=True) != [[31, 64]]:
+        raise AssertionError("incorrect team event times")
     first = "team_sample=0 user_cycles=100,200"
     second = "team_sample=1 user_cycles=300,400"
     text = first + "\n" + second
@@ -1253,10 +1256,14 @@ def check_worker_cycles():
         raise AssertionError("duplicate worker cycle traces")
     record = {k: v for k, v in data.items() if k != "series"} | runs[1]
     rows = record["team_user_cycles"]
+    audit(dict(record, team_running_ns=rows))
+    check_rejection({k: v for k, v in record.items() if k != "team_user_cycles"}, team_running_ns=rows)
     for bad in (None, rows[:-1], [rows[0][:-1]], 0):
+        check_rejection(record, team_running_ns=bad)
         check_rejection(record, team_user_cycles=bad)
     for row in (rows[0][:-1], [0] * 8, [1.0] * 8, [True] * 8, [2**64] * 8):
         check_rejection(record, team_user_cycles=[row] + rows[1:])
+        check_rejection(record, team_running_ns=[row] + rows[1:])
 
 
 check_worker_cycles()

@@ -14,7 +14,7 @@
 class team_cycles {
     std::vector<int> tasks;
     std::vector<std::unique_ptr<cycle_counter>> events;
-    std::vector<std::uint64_t> samples;
+    std::vector<cycle_counter::reading> samples;
 
     static std::vector<int> members() {
 #ifdef __linux__
@@ -45,15 +45,15 @@ class team_cycles {
 
     void begin(size_t index) {
         for (size_t j = tasks.size(); j-- > 0;)
-            samples[index * tasks.size() + j] = events[j]->read_count();
+            samples[index * tasks.size() + j] = events[j]->read_event();
     }
     void end(size_t index) {
         for (size_t j = 0; j < tasks.size(); ++j) {
             auto &start = samples[index * tasks.size() + j];
-            const auto stop = events[j]->read_count();
-            if (stop <= start)
+            const auto stop = events[j]->read_event();
+            if (stop.count <= start.count || stop.running_ns <= start.running_ns)
                 throw std::runtime_error("inactive CPU worker or invalid cycle count");
-            start = stop - start;
+            start = {stop.count - start.count, stop.running_ns - start.running_ns};
         }
     }
 
@@ -64,7 +64,11 @@ class team_cycles {
             std::printf("team_sample=%zu user_cycles=", i / tasks.size());
             for (size_t j = 0; j < tasks.size(); ++j)
                 std::printf("%s%llu", j ? "," : "",
-                            static_cast<unsigned long long>(samples[i + j]));
+                            static_cast<unsigned long long>(samples[i + j].count));
+            std::printf("\nteam_runtime=%zu running_ns=", i / tasks.size());
+            for (size_t j = 0; j < tasks.size(); ++j)
+                std::printf("%s%llu", j ? "," : "",
+                            static_cast<unsigned long long>(samples[i + j].running_ns));
             std::printf("\n");
         }
     }

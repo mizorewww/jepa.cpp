@@ -166,6 +166,14 @@ team cycle trace. Each row in `team_user_cycles` matches one warm
 in increasing Linux task ID order. Column order only applies within a
 process. No task IDs are published.
 
+On Linux each pinned counter read also returns the time in nanoseconds
+that the event ran on the CPU. The matching `team_running_ns` matrix
+uses the same worker order. Older traces contain only cycle counts.
+For each call the report divides total user cycles by total event
+running time and takes the median across calls. This ratio excludes
+time off CPU from the denominator, but running time can include kernel
+activity. It does not measure hardware clock frequency directly.
+
 After warmup, the benchmark checks that the process has exactly the
 requested number of tasks and opens one pinned user-cycle counter per
 task. It reads the caller last before the clock starts and first after
