@@ -168,6 +168,36 @@ use `taskset -c 0-7` before the command if those logical CPUs occupy
 eight different cores. The runner records the inherited CPU affinity.
 Both platforms require a new output directory.
 
+### Zen 4 power diagnostic
+
+Run on the eight-core Z1 Extreme with Linux CPUs 0–7 on separate
+cores, siblings 8–15, the AC0 supply and firmware platform profile
+interfaces. Supply the short score archive from the **same build**.
+The collector checks the executable, shared library, model and
+reference SHA-256 digests before and after the run.
+
+```sh
+python bench/zen_power.py bench/results/zen4-cpu-74e0afe.json \
+    build model.gguf reference64.bin > power.json
+```
+
+This launches a separate 7,680-call score process on CPUs 0–7.
+The parent reads scaling_cur_freq in kHz for each logical CPU,
+k10temp Tctl in °C and the amdgpu PPT power1_average in watts
+after converting from microwatts. Each telemetry entry contains
+elapsed milliseconds since launch, eight frequencies and temperature.
+The corresponding `ppt_average_w` reading has the same array index.
+The sampler sleeps 50 ms between reads. It records the power policy
+at launch and checks it again at exit without changing it.
+
+For the [window results](results.md#zen-4-power-and-clocks),
+sum warm call durations in order to estimate the endpoints of
+each 960-call window. Drop 100 ms at both edges for process startup,
+warmup and sampling uncertainty. Take the median across eight CPU
+readings per sample, then the median over the window. The power
+sensor has its own averaging interval. Do not interpret it as
+instantaneous CPU core power or use this run for the short gate.
+
 ### Linux CPU team cycles
 
 For the [Zen 4 diagnostic](results.md#zen-4-worker-cycles), select one
