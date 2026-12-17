@@ -24,9 +24,12 @@ template <int Rows> static bool check_broadcast() {
         jepa::neon::gelu_bias<Rows, true>(row + 1, &bias);
         if (row[0] != -123456.f || row[Rows + 1] != -123456.f)
             return false;
-        for (int i = 0; i < Rows; ++i)
-            if (row[i + 1] != expected[i])
+        for (int i = 0; i < Rows; ++i) {
+            const double z = (step + float(i) / Rows) / 128.f + bias;
+            const double ref = .5 * z * std::erfc(-z / std::sqrt(2.));
+            if (row[i + 1] != expected[i] || std::abs(row[i + 1] - ref) > 1.e-6)
                 return false;
+        }
     }
     return true;
 }
