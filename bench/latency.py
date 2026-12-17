@@ -172,6 +172,12 @@ def main():
         if conditioning != ["jepa: avx512 condition_rows=4"] or not avx:
             raise SystemExit("unexpected AVX-512 conditioning schedule")
         record["avx512_condition_rows"] = 4
+    kv = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 kv_rows=")]
+    if kv:
+        if kv != ["jepa: avx512 kv_rows=10,17 first_queries=9,16"]:
+            raise SystemExit("unexpected AVX-512 shared attention schedule")
+        record["avx512_kv_rows"] = [10, 17]
+        record["avx512_first_queries"] = [9, 16]
     pairs = re.findall(r"^jepa: apple attention_pairs=(\d+)$", result.stderr, re.MULTILINE)
     if pairs:
         if len(pairs) != 1:

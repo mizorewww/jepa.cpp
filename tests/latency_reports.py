@@ -152,7 +152,7 @@ for path in sorted((bench / "results").glob("*.json")):
             check_rejection(record, gpu_modulation_grids=1)
         if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
             # Schema controls only. Do not write synthetic timings to the archive.
-            prefix = record | {
+            prefix = {k: v for k, v in record.items() if not k.startswith("avx512_")} | {
                 "avx512_action_rows": [66, 72],
                 "avx512_prefix_rows": [[10, 16, 12], [17, 24, 18]],
             }
@@ -160,6 +160,18 @@ for path in sorted((bench / "results").glob("*.json")):
             audit(prefix | {"avx512_prefix_rows": [[10, 16, 10], [17, 24, 17]]})
             unpadded = [[10, 10, 10], [17, 17, 17]]
             audit(prefix | {"avx512_prefix_rows": unpadded, "avx512_action_rows": [66, 66]})
+            shared = prefix | {
+                "avx512_prefix_rows": unpadded, "avx512_action_rows": [66, 66],
+                "avx512_condition_rows": 4, "avx512_kv_rows": [10, 17],
+                "avx512_first_queries": [9, 16],
+            }
+            audit(shared)
+            for field in ("avx512_condition_rows", "avx512_kv_rows", "avx512_first_queries"):
+                check_rejection({k: v for k, v in shared.items() if k != field})
+            for bad in ([10, 17.0], [24, 24], None):
+                check_rejection(shared, avx512_kv_rows=bad)
+            for bad in ([9.0, 16], [16, 16], None):
+                check_rejection(shared, avx512_first_queries=bad)
             check_rejection(prefix, avx512_prefix_rows=unpadded)
             check_rejection(prefix, avx512_prefix_rows=[[10, 16, 10], [17, 24, 18]])
             for bad in (66, [66, 66], [66.0, 72], [72, 72], None):

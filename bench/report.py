@@ -101,6 +101,15 @@ def audit(record):
             rows = run["avx512_condition_rows"]
             if "avx512_prefix_rows" not in run or type(rows) is not int or rows != 4:
                 raise ValueError("unexpected AVX-512 conditioning schedule")
+        if "avx512_kv_rows" in run or "avx512_first_queries" in run:
+            kv = run.get("avx512_kv_rows")
+            queries = run.get("avx512_first_queries")
+            if (
+                "avx512_condition_rows" not in run or run.get("avx512_action_rows") != [66, 66]
+                or kv != [10, 17] or queries != [9, 16]
+                or any(type(n) is not int for n in kv + queries)
+            ):
+                raise ValueError("unexpected AVX-512 shared attention schedule")
         if "apple_action_rows" in run:
             rows = run["apple_action_rows"]
             if "apple_prefix_rows" not in run or type(rows) is not int or rows != 130:
