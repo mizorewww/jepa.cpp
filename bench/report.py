@@ -396,6 +396,15 @@ def continuous_windows(record):
             for i in range(0, CONTINUOUS_CALLS, WINDOW_CALLS)]
 
 
+def worker_budget(rows, target_ms, ghz):
+    """Optimistic budget for one fully scheduled worker at constant frequency."""
+    if not math.isfinite(ghz) or ghz <= 0:
+        raise ValueError("expected a positive finite clock in GHz")
+    busiest = statistics.median(max(row) for row in rows)
+    budget = target_ms * 1e6 * ghz
+    return busiest / (target_ms * 1e6), budget, max(0., busiest - budget)
+
+
 def metal_medians(run):
     rows = run["metal_timing_ms"][5:]
     encode, wait, gpu, *edges = zip(*rows)
@@ -419,6 +428,10 @@ def main():
     parser.add_argument(
         "--initial", type=Path, nargs=len(PROFILE["targets"]), metavar="FILE",
         help="With --challenge, audit matching initial processes separately from the warm gate",
+    )
+    parser.add_argument(
+        "--worker-ghz", type=float,
+        help="Estimate the busiest worker's cycle budget at a fixed GHz using team counters",
     )
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--sustained", action="store_true", help="Summarize paired CPU or GPU diagnostics")
@@ -446,6 +459,11 @@ def main():
                 groups[report["target"], report["revision"], mode].append(run)
         except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(f"{path} {e}")
+    if args.worker_ghz is not None:
+        if not any("team_user_cycles" in run for runs in groups.values() for run in runs):
+            parser.error("--worker-ghz requires a CPU team cycle trace")
+        if args.challenge or args.require_target or args.initial:
+            parser.error("clock scenarios are separate from latency gates")
     if args.continuous:
         print("| Device | Revision | Median ms | p95 ms | Consecutive 960-call medians (ms) |")
         print("| --- | --- | ---: | ---: | --- |")
@@ -482,6 +500,16 @@ def main():
         if "team_user_cycles" not in runs[0]:
             continue
         print(f"\n{device} {revision} user cycles per score, median over calls")
+        if args.worker_ghz is not None:
+            target_ms = PROFILE["targets"][device]["median_ms"]
+            cycles = [row for run in runs for row in run["team_user_cycles"]]
+            try:
+                required, budget, excess = worker_budget(cycles, target_ms, args.worker_ghz)
+            except ValueError as error:
+                parser.error(str(error))
+            print(f"pooled target_ms={target_ms:g} assumed_ghz={args.worker_ghz:g} "
+                  f"minimum_ghz={required:.6f} budget_cycles={budget:.1f} "
+                  f"cycles_to_remove={excess:.1f}")
         for index, run in enumerate(runs, 1):
             rows = run["team_user_cycles"]
             total = statistics.median(sum(row) for row in rows)

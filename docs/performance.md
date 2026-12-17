@@ -252,6 +252,32 @@ compare those statistics against dense FLOPs divided by 32 and by
 The busiest worker can change from call to call. Neither ratio replaces
 the synchronous wall-time gate.
 
+### Worker cycle budget
+
+Supply a hypothetical constant clock when reading a team counter archive.
+
+```sh
+python bench/report.py --worker-ghz 2.70 \
+    bench/results/zen4-cpu-cycles-coordinate-4fee84b.json
+```
+
+For each device, revision and timed mode, pool the per-call maximum
+worker cycles and take the median C. A fully scheduled worker at G GHz
+has B = G × 10⁶ × T cycles in T milliseconds. The report prints the
+minimum clock C / (10⁶ × T) for unchanged work, the budget B and the
+optimistic saving max(0, C − B). Interruptions and time off CPU can
+increase the required saving. This scenario uses a fixed clock supplied
+by the caller and cannot certify the latency gate.
+
+The [Zen 4 counter archive](results.md#zen-4-gelu-coordinates) gives
+C = 7,323,923 and T = 2.60 ms, requiring at least 2.816893 GHz at that
+cycle count. At 2.70 GHz the gap is 303,923 cycles (4.15%). At 2.346 GHz,
+the final window median in a separate power run, the budget is 6,099,600
+cycles. Even the [equal-shard dense estimate](results.md#zen-4-worker-cycles)
+of 6,265,424 cycles exceeds that budget. Holding the same dense work and
+peak throughput assumptions would require at least 2.410 GHz even with
+perfect utilization. These scenarios combine independent traces.
+
 ## Score dispatch
 
 Set `JEPA_TRACE_DISPATCH=1` before creating a context to log each new predictor

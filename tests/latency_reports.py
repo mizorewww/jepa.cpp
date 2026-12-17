@@ -27,7 +27,7 @@ from latency import metal_timings, team_counts
 from zen_power import validate_trace
 from report import (
     CONTINUOUS_CALLS, PROFILE, WINDOW_CALLS, audit, check_challenge, continuous_windows,
-    metal_medians, schedule, sustained_pair,
+    metal_medians, schedule, sustained_pair, worker_budget,
 )
 
 
@@ -39,6 +39,24 @@ def check_rejection(record, **changes):
     except ValueError:
         return
     raise AssertionError(f"accepted invalid {list(changes)}")
+
+
+def check_worker_budget():
+    # The busiest worker changes between calls. Pool individual maxima.
+    rows = [[6_000_000, 1], [1, 8_000_000]]
+    if worker_budget(rows, 2.5, 2.) != (2.8, 5_000_000, 2_000_000):
+        raise AssertionError("wrong pooled worker budget")
+    if worker_budget(rows, 2.5, 3.)[-1] != 0:
+        raise AssertionError("negative savings required")
+    for ghz in (0., -1., math.inf, math.nan):
+        try:
+            worker_budget(rows, 2.5, ghz)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid clock")
+
+
+check_worker_budget()
 
 
 def check_continuous_windows():
