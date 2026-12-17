@@ -5,6 +5,50 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Full-frame HIP QKV tiles
+
+On Z1 Extreme, `28f138e` doubles each compact QKV tile dimension
+from 32 to 64 and keeps 64 threads per block. The eight-step FP32
+score retains three queries and the same effective work count.
+The comparison used `bench/gpu_pair.py` with the frozen 30-epoch
+checkpoint. Each pair followed three product probes. The order
+was AB BA BA AB, with four processes per revision and 120 warm
+synchronous scores per process.
+
+| Revision | Median (ms) | p95 (ms) | First score (ms) |
+| --- | ---: | ---: | ---: |
+| [A, 32 × 32](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-frame64-d00d34d.json) | 1.732467 | 3.284165 | 15.395269 |
+| [B, 64 × 64](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-frame64-28f138e.json) | 1.695354 | 3.274555 | 15.125715 |
+
+Each column reports the median of the process statistic. All four
+paired medians improved. Median latency fell 2.14%. All 64 costs
+passed verification with maximum absolute error 0.000061035156.
+Candidate 26 won throughout. The [sustained runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-frame64.json)
+also improved in four of four pairs. Pooling 7,680 scores per revision
+gave medians of 1.949961 and 1.913244 ms and p95 of 1.978054 and
+1.945172 ms.
+
+The [balanced projection comparison](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-order-frame64.json)
+ran A B B A. Each process tested all six kernel orders with identical
+inputs. The table gives the median of twelve event medians per variant.
+
+| 192-row projection | A (µs) | B (µs) |
+| --- | ---: | ---: |
+| All queries, unchanged control | 14.328 | 15.487 |
+| Skip first query | 15.089 | 11.822 |
+| Skip first two queries | 14.527 | 11.483 |
+
+The [full A profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-frame64-d00d34d.json) and
+[full B profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-frame64-28f138e.json) still show
+a single-skip regression from 19.188 to 21.285 µs directly after
+the wide product. The balanced profile removes that predecessor.
+Both measurements are retained because kernel order affects timings.
+
+The [matched products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-frame64-28f138e.json)
+and the [previous identical probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-queries-95b8716.json)
+still require at most 1.446652 ms for 1.5×. The complete scores
+remain above that threshold.
+
 ## Compact HIP queries
 
 On the Z1 Extreme, `95b8716` skips the first query in block one and

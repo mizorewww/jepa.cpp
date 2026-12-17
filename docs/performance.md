@@ -209,18 +209,24 @@ normalizes the next attention input. Each row owns a unique history slot.
 
 Action, modulation and attention output projections use a 32 × 32 FP32 tile.
 Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
-thread. HIP also uses these tiles for QKV. The separate expansion and
+thread. Since `28f138e`, compact HIP QKV uses 64 × 64 tiles. A block
+covers one frame across all 64 candidates. Each thread accumulates
+an 8 × 8 patch in the original FP32 order. Each frame has four Q,
+four K and four V blocks. Unused query blocks retire before loading
+weights. The separate expansion and
 contraction kernels remain available as benchmark controls.
 
 CUDA packs both QKV matrices once in 384 KiB per context. This replaces
 the 576 KiB QKV intermediate and saves 16 launches per eight-step score.
-Each 576-thread block computes one attention head for four candidates.
-The first six warps transpose the input in shared memory. Three groups
-of six warps project the frames in parallel, each lane accumulating four
+Each block computes one attention head for four candidates.
+The first six warps transpose the input in shared memory. Since `c196d26`,
+512 threads in block one and 448 in block two project the frames
+in parallel, each lane accumulating four
 FP32 values in channel order. A warp then mixes each requested output row.
 The shared input and QKV tiles occupy 12 KiB per block in total.
-The second predictor block reduces only the newest query. Both layers
-still project all three frames. The dense work count is unchanged.
+On both GPUs the first frame copies its causal value in block one.
+Only the newest query survives in block two. Both blocks retain all
+three K/V frames. See the [work count](#native-scorer-work-counts).
 
 Both backends pack three pairs of MLP weight matrices once per context
 into the 1.5 MiB previously used for intermediate activations. Each
@@ -534,7 +540,7 @@ The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
 F = 1,785,888,768 for full QKV.
 
-CUDA and HIP keep full QKV but share the first block's MLP results for
+At `e323592`, CUDA and HIP kept full QKV but shared the first block's MLP results for
 two history frames at step zero and one at step one. The state and
 conditioning remain per candidate. This saves 3 × 63 copies of two
 64 × 2048 projections, leaving 1,686,798,336 useful FLOPs. The trace
