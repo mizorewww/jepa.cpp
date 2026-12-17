@@ -175,6 +175,12 @@ def main():
         if len(queries) != 1:
             raise SystemExit("expected one Metal QKV schedule")
         record["metal_qkv_queries"] = int(queries[0])
+    residency = [line.removeprefix("jepa: metal residency=") for line in result.stderr.splitlines()
+                 if line.startswith("jepa: metal residency=")]
+    if residency:
+        if len(residency) != 1:
+            raise SystemExit("expected one Metal residency policy")
+        record["metal_residency"] = residency[0]
     recorded = re.findall(r"^jepa: metal indirect_commands=(\d+)$", result.stderr, re.MULTILINE)
     if recorded:
         if len(recorded) != 1:

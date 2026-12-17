@@ -106,6 +106,13 @@ def audit(record):
                 )
             ):
                 raise ValueError("unexpected compact Metal QKV schedule")
+        if "metal_residency" in run:
+            if (
+                run["metal_residency"] not in ("encoder", "queue")
+                or run.get("metal_indirect_commands") != 118
+                or "metal_mlp_rows" not in run
+            ):
+                raise ValueError("unexpected Metal resource residency policy")
         if "metal_indirect_commands" in run:
             count = run["metal_indirect_commands"]
             if (
