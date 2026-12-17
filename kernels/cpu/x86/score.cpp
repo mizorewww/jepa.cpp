@@ -14,6 +14,7 @@ struct packed_projection {
     // Attention and the MLP share this allocation at different times.
     static constexpr int scratch_width = 512;
     static constexpr auto condition4 = x86::condition4;
+    static constexpr bool share_qkv = false;
     static constexpr int prefix_candidates = 8;
     static constexpr int projection_rows(int n) { return n; }
     static constexpr int action_rows(int n) {
@@ -33,7 +34,8 @@ struct packed_projection {
             return;
         avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
     }
-    template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
+    template <class Workspace>
+    static void attention(Workspace &v, int n, int layer, affine qkv, int) {
         // Only rows 1 and 2 have nontrivial attention. Block 1 consumes
         // just row 2. The previous projection is dead, so gather into proj.
         const int count = 2 - layer;

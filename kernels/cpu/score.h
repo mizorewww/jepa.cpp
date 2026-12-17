@@ -174,14 +174,20 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                         }
                     }
                 }
+                int dst = start;
                 for (int i = start; i < n * H; ++i) {
-                    if (common && i >= H && i % H < common)
-                        std::copy_n(v.h.data() + i % H * D, D, v.h.data() + i * D);
-                    else
-                        condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
+                    if (common && i >= H && i % H < common) {
+                        if constexpr (Projection::share_qkv)
+                            continue;
+                        std::copy_n(v.h.data() + i % H * D, D, v.h.data() + dst * D);
+                    } else {
+                        condition(v.x.data() + i * D, v.h.data() + dst * D, mod(i),
+                                  b.attention_norm);
+                    }
+                    ++dst;
                 }
                 const int rows = layer ? n : n * H;
-                Projection::attention(v, n, layer, b.qkv);
+                Projection::attention(v, n, layer, b.qkv, common);
                 // Map each projected row back to its candidate and history position.
                 auto finish = [&](int count, int projected, int expanded, auto row) {
                     Projection::mm(projected, D, 256, v.mixed.data(), b.projection, v.proj.data());
@@ -223,13 +229,15 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                     }
                 };
                 if (common && !layer) {
-                    // Keep the first candidate intact, then pack the remaining
-                    // suffixes left in [n,3,256]. Adjacent moves can overlap.
                     const int suffix = H - common;
-                    for (int i = 1; i < n; ++i)
-                        std::memmove(v.mixed.data() + (common + i * suffix) * 256,
-                                     v.mixed.data() + (i * H + common) * 256,
-                                     suffix * 256 * sizeof(float));
+                    if constexpr (!Projection::share_qkv) {
+                        // Dense attention writes every row. Pack only the suffixes
+                        // after the first candidate. Adjacent moves may overlap.
+                        for (int i = 1; i < n; ++i)
+                            std::memmove(v.mixed.data() + (common + i * suffix) * 256,
+                                         v.mixed.data() + (i * H + common) * 256,
+                                         suffix * 256 * sizeof(float));
+                    }
                     // The projection and MLP can have different row tiles.
                     // Only logical rows update state.
                     const int count = common + n * suffix;

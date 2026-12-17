@@ -24,6 +24,7 @@ struct accelerate {
     static constexpr auto condition4 = arm::condition4;
 #endif
     static constexpr int scratch_width = W;
+    static constexpr bool share_qkv = share_prefix;
     static constexpr int prefix_candidates = 16;
     static constexpr int action_rows(int n) { return H - 1 + n * K; }
     static constexpr int projection_rows(int n) { return (n + 3) & ~3; }
@@ -40,16 +41,23 @@ struct accelerate {
                     out[i * n + j] += w.bias[j];
     }
 
-    template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
-        // QKV is dead before the MLP needs the same per-worker storage.
-        static_assert(scratch_width >= 768);
-        mm(n * H, 768, D, v.h.data(), qkv, v.hidden.data());
-        // Block two consumes only the newest output. Write it directly to
-        // [n,256] while keeping the same Accelerate projection and dot order.
+    template <size_t Shared, class Workspace> static void attend(Workspace &v, int n, int layer) {
         if (layer)
-            short_attention<true>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+            short_attention<true, Shared>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
         else
-            short_attention(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+            short_attention<false, Shared>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+    }
+    template <class Workspace>
+    static void attention(Workspace &v, int n, int layer, affine qkv, int common) {
+        // Read the shared rows once, then one suffix per candidate. Neither
+        // SGEMM nor attention needs the output projection's padded rows.
+        static_assert(scratch_width >= 768);
+        mm(common + n * (H - common), 768, D, v.h.data(), qkv, v.hidden.data());
+        if (common == 2)
+            return attend<2>(v, n, layer);
+        if (common == 1)
+            return attend<1>(v, n, layer);
+        attend<0>(v, n, layer);
     }
     static void mlp(int n, const float *x, affine up, affine down, float *hidden, float *out) {
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -106,6 +114,7 @@ std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int worker
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
                 if (share_prefix && workers == 4) {
 #if defined(__aarch64__) && defined(__ARM_NEON)
+                    std::fprintf(stderr, "jepa: apple qkv_rows=18,33\n");
                     std::fprintf(stderr, "jepa: apple condition_rows=4\n");
 #endif
                     std::fprintf(stderr, "jepa: apple prefix_rows=18,33 padded=20,36\n");
