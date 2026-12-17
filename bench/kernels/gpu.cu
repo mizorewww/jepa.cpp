@@ -3,10 +3,27 @@
 #include "product.h"
 #include <cstring>
 #include <random>
+#include <string>
+
+#ifdef __HIPCC__
+#include <hipblas/hipblas.h>
+#define BLAS(name) hipblas##name
+#define TRANS HIPBLAS_OP_T
+#define NORMAL HIPBLAS_OP_N
+#else
+#include <cublas_v2.h>
+#define BLAS(name) cublas##name
+#define TRANS CUBLAS_OP_T
+#define NORMAL CUBLAS_OP_N
+#endif
 
 namespace {
 using namespace jepa::product;
 using jepa::kernels::gpu::check;
+inline void check(BLAS(Status_t) err) {
+    if (int(err))
+        throw std::runtime_error("GPU BLAS error " + std::to_string(int(err)));
+}
 constexpr size_t bytes = count * sizeof(float);
 struct inputs {
     float *x, *weight, *out;
