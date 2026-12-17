@@ -54,6 +54,46 @@ bool check_case(const shape &s, const float *x, const float *panel, const float 
     }
     return worst <= 5e-5;
 }
+
+bool check_mlp(uint64_t &seed, double &worst) {
+    constexpr size_t width = 64, hidden = 2048;
+    auto up = fill(hidden * width, .1, seed), down = fill(width * hidden, .03, seed);
+    auto bias = fill(hidden, .5, seed), db = fill(width, .25, seed);
+    std::vector<float> p(up.size()), q(down.size());
+    jepa::avx512::pack(up.data(), p.data(), hidden, width);
+    jepa::avx512::pack(down.data(), q.data(), width, hidden);
+    for (size_t rows : {8, 24, 64, 192}) {
+        std::vector<float> scratch(rows * jepa::avx512::mlp_tile + 2, kMark);
+        std::vector<float> output(rows * width + 2, kMark);
+        for (double scale : {.25, 1.5}) {
+            const auto x = fill(rows * width, scale, seed);
+            jepa::avx512::mlp(rows, x.data(), p.data(), bias.data(), q.data(), db.data(),
+                              scratch.data() + 1, output.data() + 1);
+            if (scratch.front() != kMark || scratch.back() != kMark || output.front() != kMark ||
+                output.back() != kMark)
+                return false;
+            for (size_t r = 0; r < rows; ++r) {
+                double mid[hidden];
+                for (size_t h = 0; h < hidden; ++h) {
+                    double v = bias[h];
+                    for (size_t d = 0; d < width; ++d)
+                        v += double(x[r * width + d]) * up[h * width + d];
+                    mid[h] = .5 * v * std::erfc(-v / std::sqrt(2.));
+                }
+                for (size_t d = 0; d < width; ++d) {
+                    double ref = db[d];
+                    for (size_t h = 0; h < hidden; ++h)
+                        ref += mid[h] * down[d * hidden + h];
+                    const float got = output[1 + r * width + d];
+                    if (!std::isfinite(got))
+                        return false;
+                    worst = std::max(worst, std::abs(ref - got));
+                }
+            }
+        }
+    }
+    return worst <= 5e-5;
+}
 } // namespace
 
 int check_projection() {
@@ -77,6 +117,8 @@ int check_projection() {
                 !check_case<true>(s, x.data(), panel.data(), b, dot.data(), worst))
                 return 1;
     }
+    if (!check_mlp(state, worst))
+        return 1;
     std::printf("max_abs=%.9g\n", worst);
     return 0;
 }
