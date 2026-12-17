@@ -113,7 +113,7 @@ inline constexpr size_t mlp_tile = 64;
 template <bool expand, int Rows>
 inline void mlp_panel(size_t rows, const float *x, const float *w, const float *bias, float *out,
                       bool add) {
-    static_assert(Rows == 4 || Rows == 6);
+    static_assert(Rows >= 4 && Rows <= 6);
     constexpr size_t stride = (expand ? 64 : 2048) * 32;
     for (size_t r = 0; r < rows; r += Rows) {
         __m512 sum[Rows][4];
@@ -149,22 +149,33 @@ inline void mlp_panel(size_t rows, const float *x, const float *w, const float *
     }
 }
 
-// Contiguous [rows,64] FP32 input, scratch and output, rows divisible
-// by four or six. Buffers are disjoint and need no extra alignment. Biases
+// Contiguous [rows,64] FP32 input, scratch and output. Use a five-row
+// tail only after complete six-row panels in a 17-row prefix window.
+// Buffers are disjoint and need no extra alignment. Biases
 // have 2048 and 64 entries. Preserve the full packed weight strides and
 // contraction order across tiles, adding the output bias just once.
-template <int Rows>
+template <int Rows, bool Tail = false>
 inline void mlp_rows(size_t rows, const float *x, const float *up, const float *bias,
                      const float *down, const float *down_bias, float *hidden, float *out) {
+    const size_t full = Tail ? rows - 5 : rows;
     for (size_t h = 0; h < 2048; h += mlp_tile) {
-        mlp_panel<true, Rows>(rows, x, up + h * 64, bias + h, hidden, false);
-        mlp_panel<false, Rows>(rows, hidden, down + h * 32, down_bias, out, h != 0);
+        mlp_panel<true, Rows>(full, x, up + h * 64, bias + h, hidden, false);
+        if constexpr (Tail)
+            mlp_panel<true, 5>(5, x + full * 64, up + h * 64, bias + h, hidden + full * 64, false);
+        mlp_panel<false, Rows>(full, hidden, down + h * 32, down_bias, out, h != 0);
+        if constexpr (Tail)
+            mlp_panel<false, 5>(5, hidden + full * 64, down + h * 32, down_bias, out + full * 64,
+                                h != 0);
     }
 }
 
 inline void mlp(size_t rows, const float *x, const float *up, const float *bias, const float *down,
                 const float *down_bias, float *hidden, float *out) {
-    if (rows % 6 == 0)
+    if (rows == 10)
+        mlp_rows<5>(rows, x, up, bias, down, down_bias, hidden, out);
+    else if (rows == 17)
+        mlp_rows<6, true>(rows, x, up, bias, down, down_bias, hidden, out);
+    else if (rows % 6 == 0)
         mlp_rows<6>(rows, x, up, bias, down, down_bias, hidden, out);
     else
         mlp_rows<4>(rows, x, up, bias, down, down_bias, hidden, out);

@@ -138,16 +138,29 @@ bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
     std::vector<float> a, b;
     const float *up_panel = profile ? aligned(p, a) : nullptr;
     const float *down_panel = profile ? aligned(q, b) : nullptr;
-    // The two compact prefix MLPs end on six-row boundaries, independently
-    // of the preceding eight-row projections.
-    for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192, 12, 18}) {
+    // Retain the padded shapes as controls for both exact prefix sizes.
+    for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192, 12, 18, 10, 17}) {
         std::vector<float> scratch(rows * jepa::avx512::mlp_tile + 2, kMark);
         std::vector<float> output(rows * width + 2, kMark);
         for (double scale : {.25, 1.5}) {
             const auto x = fill(rows * width, scale, seed);
             jepa::avx512::mlp(rows, x.data(), p.data(), bias.data(), q.data(), db.data(),
                               scratch.data() + 1, output.data() + 1);
-            if (profile && scale == 1.5 && (rows == 8 || rows == 12 || rows == 18 || rows == 24)) {
+            if (rows == 10 || rows == 17) {
+                // Poison the padded rows so any dependence on them is visible.
+                const size_t padded = rows == 10 ? 12 : 18;
+                auto extended = x;
+                extended.resize(padded * width, kNan);
+                std::vector<float> temp(padded * width), control(padded * width);
+                jepa::avx512::mlp(padded, extended.data(), p.data(), bias.data(), q.data(),
+                                  db.data(), temp.data(), control.data());
+                if (!std::equal(output.begin() + 1, output.end() - 1, control.begin())) {
+                    std::fprintf(stderr, "prefix MLP differs from padded control rows=%zu\n", rows);
+                    return false;
+                }
+            }
+            if (profile && scale == 1.5 &&
+                (rows == 8 || rows == 10 || rows == 12 || rows == 17 || rows == 18 || rows == 24)) {
                 const auto expected = output;
                 std::fill(output.begin() + 1, output.end() - 1, kNan);
                 auto run = [&] {
