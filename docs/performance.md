@@ -158,3 +158,20 @@ use the resident graph for FP32 pooled models with width 64, two predictor
 layers, three history frames, 64 candidates and eight predictions. Other sizes
 retain the step path on these devices. Set `NVIDIA_TF32_OVERRIDE=0` for strict
 CUDA comparisons. Weight type alone does not determine arithmetic precision.
+
+## Frozen latency profile
+
+Use Python 3.11+ and a build from the indicated revision. The profile checks the
+model and reference digests before running. The CLI permutes candidates once to
+check graph replay, restores the original inputs and warms up three times.
+`JEPA_BENCH_SAMPLES=1` prints individual observations after timing. For example,
+
+```sh
+python bench/latency.py m3-max-cpu build model.gguf reference64.bin \
+    --revision "$(git rev-parse HEAD)" > cpu.json
+```
+
+Record the actual device model, driver and compiler with each result. The target
+name and revision are supplied by the caller. Use `--mode step` for the one-step
+control and `--require-target` to fail on a latency miss. This test checks a
+latency budget independently of the theoretical bound.

@@ -154,7 +154,24 @@ int main(int argc, char **argv) try {
             throw std::runtime_error("winning candidate changed");
         return elapsed;
     };
+    // Replay the same graph with a different candidate order before timed repeats.
+    // Compare against the same permutation of the reference outside the timed interval.
     const double first = run();
+    if (!reference.empty() && s > 1) {
+        auto shifted = candidates;
+        std::rotate(shifted.begin(), shifted.begin() + k * a, shifted.end());
+        check(jepa_score(handle, {states.data(), states.size()},
+                         {past.empty() ? nullptr : past.data(), past.size()},
+                         {shifted.data(), shifted.size()}, {goal.data(), goal.size()},
+                         {costs.data(), costs.size()}));
+        for (size_t i = 0; i < s; ++i) {
+            const float ref = reference[(i + 1) % s];
+            if (!std::isfinite(costs[i]) ||
+                std::abs(costs[i] - ref) > 1e-4f + 1e-4f * std::abs(ref))
+                throw std::runtime_error("changed-input score mismatch at candidate " +
+                                         std::to_string(i));
+        }
+    }
     for (int i = 0; i < 3; ++i)
         run();
     std::vector<double> times(n_runs);
@@ -170,6 +187,10 @@ int main(int argc, char **argv) try {
         std::sort(counts.begin(), counts.end());
         std::printf("median_user_cycles=%.1f\n",
                     0.5 * (double(counts[(n_runs - 1) / 2]) + double(counts[n_runs / 2])));
+    }
+    if (std::getenv("JEPA_BENCH_SAMPLES")) {
+        for (size_t i = 0; i < times.size(); ++i)
+            std::printf("sample=%zu elapsed_ms=%.9f\n", i, times[i]);
     }
     std::sort(times.begin(), times.end());
     const auto median = 0.5 * (times[(n_runs - 1) / 2] + times[n_runs / 2]);
