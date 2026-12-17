@@ -207,6 +207,14 @@ Sixteen partial sums per output partition the 2048-wide reductions. The
 entire score is encoded into one command buffer with shared host input and
 output. Initial pipeline creation is included in first-call latency.
 
+Metal also accepts F16, Q8_0 and Q4_0 matrices. Projections decode packed
+weights into an 8 × 8 threadgroup tile and accumulate in FP32. The two-input
+action projection expands F16 weights once during setup. Other backends
+still require FP32 for specialized execution. Run `ctest -R metal_packed_score`
+in a shared parity build to compare the packed path against weights expanded
+independently by Python GGUF. This isolates kernel error from quantization
+loss. These configurations are excluded from the strict FP32 latency profile.
+
 ### Metal planning
 
 With the specialized MTL0 scorer, set `JEPA_PLAN_MODE=resident` before creating

@@ -17,8 +17,23 @@ kernel void prepare(device const float *input, device float *state, device float
 
 // One SIMD group computes a 16 by 32 output tile. Split the 2048-wide
 // reduction across groups for the narrow output projections.
-kernel void product(device const float *x, device const float *w, device float *out,
-                    constant uint4 &shape, uint3 group [[threadgroup_position_in_grid]]) {
+inline float unpack_value(device const uchar *w, uint idx, uint format) {
+    if (format == 1)
+        return float(reinterpret_cast<device const half *>(w)[idx]);
+    const uint block = idx / 32, j = idx % 32;
+    device const uchar *base = w + block * (format == 2 ? 34 : 18);
+    const float scale = float(*reinterpret_cast<device const half *>(base));
+    if (format == 2)
+        return scale * float(as_type<char>(base[2 + j]));
+    const uint bits = base[2 + j % 16];
+    const int code = int(j < 16 ? bits & 15 : bits >> 4) - 8;
+    return scale * float(code);
+}
+
+template <bool packed>
+inline void multiply(device const float *x, device const uchar *w, device float *out,
+                     constant uint4 &shape, uint3 group, uint lane, uint format,
+                     threadgroup float *tile) {
     const uint m = shape.x, n = shape.y, k = shape.z, splits = shape.w;
     const uint row = group.y * 16, col = group.x * 32;
     simdgroup_float8x8 acc[2][4];
@@ -30,7 +45,19 @@ kernel void product(device const float *x, device const float *w, device float *
         simdgroup_load(a[0], x + row * k + t, k);
         simdgroup_load(a[1], x + (row + 8) * k + t, k);
         for (uint j = 0; j < 4; ++j) {
-            simdgroup_load(b, w + (col + 8 * j) * k + t, k, 0, true);
+            if (packed) {
+                // One SIMD group owns this scratch tile. Decode two entries per lane.
+                for (uint q = lane; q < 64; q += 32) {
+                    const uint idx = (col + 8 * j + q / 8) * k + t + q % 8;
+                    tile[q] = unpack_value(w, idx, format);
+                }
+                simdgroup_barrier(mem_flags::mem_threadgroup);
+                simdgroup_load(b, tile, 8, 0, true);
+                simdgroup_barrier(mem_flags::mem_threadgroup);
+            } else {
+                simdgroup_load(b, reinterpret_cast<device const float *>(w) + (col + 8 * j) * k + t,
+                               k, 0, true);
+            }
             for (uint i = 0; i < 2; ++i)
                 simdgroup_multiply_accumulate(acc[i][j], a[i], b, acc[i][j]);
         }
@@ -38,6 +65,19 @@ kernel void product(device const float *x, device const float *w, device float *
     for (uint i = 0; i < 2; ++i)
         for (uint j = 0; j < 4; ++j)
             simdgroup_store(acc[i][j], out + group.z * m * n + (row + 8 * i) * n + col + 8 * j, n);
+}
+
+kernel void product(device const float *x, device const uchar *w, device float *out,
+                    constant uint4 &shape, uint3 group [[threadgroup_position_in_grid]]) {
+    multiply<false>(x, w, out, shape, group, 0, 0, nullptr);
+}
+
+kernel void packed_product(device const float *x, device const uchar *w, device float *out,
+                           constant uint4 &shape, constant uint &format,
+                           uint3 group [[threadgroup_position_in_grid]],
+                           uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup float tile[64];
+    multiply<true>(x, w, out, shape, group, lane, format, tile);
 }
 
 kernel void activate(device float *x, device const float *bias, constant uint &width,

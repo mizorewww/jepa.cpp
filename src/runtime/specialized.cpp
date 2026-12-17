@@ -11,7 +11,27 @@ using namespace kernels;
         return static_cast<const float *>(v->data);
     };
     auto layer = [&](const std::string &key, bool bias = true) {
-        return affine{ptr(key + ".weight"), bias ? ptr(key + ".bias") : nullptr};
+        const auto *v = tensors.at(key + ".weight");
+        require(ggml_is_contiguous(v), "expected contiguous matrix");
+        encoding format;
+        switch (v->type) {
+        case GGML_TYPE_F32:
+            format = encoding::f32;
+            break;
+        case GGML_TYPE_F16:
+            format = encoding::f16;
+            break;
+        case GGML_TYPE_Q8_0:
+            format = encoding::q8;
+            break;
+        case GGML_TYPE_Q4_0:
+            format = encoding::q4;
+            break;
+        default:
+            throw std::invalid_argument("unsupported weight encoding");
+        }
+        return affine{static_cast<const float *>(v->data), bias ? ptr(key + ".bias") : nullptr,
+                      format};
     };
     predictor64 w{};
     w.position = ptr("predictor.frame_pos");
@@ -37,8 +57,9 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
     require(h == 3 && c.history == 3 && batch == 64 && k == 8 && c.dim == 64 && c.action_dim == 2 &&
-                c.pred_depth == 2 && c.pred_heads == 4 && ctx.fp32 && !m.token && !m.ac &&
-                !m.residual && !m.silu,
+                c.pred_depth == 2 && c.pred_heads == 4 &&
+                (ctx.fp32 || ctx.device == device::metal) && !m.token && !m.ac && !m.residual &&
+                !m.silu,
             "unsupported specialized score shape or model");
     if (ctx.scorer)
         return *ctx.scorer;

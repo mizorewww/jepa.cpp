@@ -147,5 +147,8 @@ if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LI
     add_test(NAME metal_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=resident
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf)
-    set_tests_properties(metal_planning PROPERTIES FIXTURES_REQUIRED score_model)
+    add_test(NAME metal_packed_score COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        JEPA_SCORE_MODE=specialized
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packed_score.py ${special}/bundle)
+    set_tests_properties(metal_planning metal_packed_score PROPERTIES FIXTURES_REQUIRED score_model)
 endif()

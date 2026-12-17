@@ -3,10 +3,12 @@
 #include <memory>
 
 namespace jepa::kernels {
-// All matrices are contiguous [output, input] FP32. Weights are borrowed for
-// the executor lifetime. Device implementations take device-resident weights.
+// Contiguous [output, input] matrices, with FP32 vectors. The loader validates
+// dimensions and encoding. Only Metal currently accepts packed matrix storage.
+enum class encoding : uint32_t { f32, f16, q8, q4 };
 struct affine {
     const float *weight, *bias;
+    encoding format = encoding::f32;
 };
 struct block64 {
     affine modulation, attention_norm, qkv, projection, mlp_norm, up, down;

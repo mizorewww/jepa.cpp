@@ -23,7 +23,8 @@ void fail(NSError *error) {
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    pipeline prepare, product, activate, condition, attention, advance, draw, update;
+    pipeline prepare, product, packed_product, activate, condition, attention, advance, draw,
+        update;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
     predictor64 w;
@@ -43,7 +44,29 @@ struct metal_score final : scorer {
         weights.emplace(ptr, b);
     }
     void layer(affine a, int n, int k) {
-        upload(a.weight, n * k);
+        const size_t count = size_t(n) * k;
+        if (a.format == encoding::f32) {
+            upload(a.weight, count);
+        } else if (k == 2 && a.format == encoding::f16) {
+            // The tiny action input projection is fused with the FP32 state setup.
+            buffer b = alloc(count, true);
+            for (size_t i = 0; i < count; ++i) {
+                _Float16 value;
+                std::memcpy(&value, reinterpret_cast<const char *>(a.weight) + 2 * i, 2);
+                static_cast<float *>(b.contents)[i] = float(value);
+            }
+            weights.emplace(a.weight, b);
+        } else {
+            if (k % 32)
+                throw std::invalid_argument("invalid packed Metal row width");
+            const size_t bytes = count / 32 *
+                                 (a.format == encoding::f16  ? 64
+                                  : a.format == encoding::q8 ? 34
+                                                             : 18);
+            buffer b = alloc((bytes + 3) / 4, true);
+            std::memcpy(b.contents, a.weight, bytes);
+            weights.emplace(a.weight, b);
+        }
         if (a.bias)
             upload(a.bias, n);
     }
@@ -80,6 +103,7 @@ struct metal_score final : scorer {
             };
             prepare = compile(@"prepare");
             product = compile(@"product");
+            packed_product = compile(@"packed_product");
             activate = compile(@"activate");
             condition = compile(@"condition");
             attention = compile(@"attention");
@@ -129,7 +153,11 @@ struct metal_score final : scorer {
     }
     void mm(encoder enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
             unsigned parts = 1) {
-        bind(enc, product, {x, get(a.weight), y});
+        bind(enc, a.format == encoding::f32 ? product : packed_product, {x, get(a.weight), y});
+        if (a.format != encoding::f32) {
+            const auto format = static_cast<uint32_t>(a.format);
+            [enc setBytes:&format length:sizeof(format) atIndex:4];
+        }
         unsigned params[] = {m, n, k, parts};
         [enc setBytes:params length:sizeof(params) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake(n / 32, m / 16, parts)
