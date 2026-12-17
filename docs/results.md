@@ -5,6 +5,46 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CPU projection storage
+
+The [native CPU allocation](performance.md#cpu-projection-storage)
+dropped by **96 KiB per context**. Two [64, 3, 64] FP32 arrays now
+share storage with attention and MLP temporaries. The requested payload
+fell from 3,563,520 to 3,465,216 bytes on four Apple workers and
+from 2,408,448 to 2,310,144 bytes on eight Zen 4 workers. Each test
+also checks the footprint independently from the dimensions.
+
+The [paired runner](performance.md#paired-cpu-measurements) used
+the same executable for both revisions on each machine. Each build ran
+8 × 120 short calls followed by 8 × 1,920 sustained calls, alternating
+builds in both phases. Zen 4 used logical CPUs 0–7. The table gives
+pooled median / p95 in ms for the synchronous 30-epoch LeWM Toy Square
+FP32 S64 H3 K8 D64 score.
+
+| Device and sample set | Original (58be583) | Reused (5ab3f21) | Faster pairs for 5ab3f21 |
+| --- | ---: | ---: | ---: |
+| M3 Max CPU, short | [1.559125 / 1.657000](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-scratch-58be583.json) | [1.563354 / 1.658750](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-scratch-5ab3f21.json) | 3/8 |
+| [M3 Max CPU, sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-scratch.json) | 1.557125 / 1.643417 | 1.557042 / 1.648333 | 3/8 |
+| Zen 4 CPU, short | [2.324428 / 2.374479](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-scratch-58be583.json) | [2.328565 / 2.360313](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-scratch-5ab3f21.json) | 2/8 |
+| [Zen 4 CPU, sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-scratch.json) | 2.742173 / 2.789827 | 2.750292 / 2.794705 | 1/8 |
+
+Short medians increased 0.27% on Apple and 0.18% on Zen 4. Sustained
+Apple median changed by less than 0.01% and Zen 4 rose 0.30%. Both
+builds passed every short median budget and missed all eight sustained
+Zen 4 budgets. The [Apple product control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-scratch-5ab3f21.json)
+excludes 1.5× in all eight new short processes, with a necessary ceiling
+of 1.466720 ms. Zen 4 missed its [conditional threshold](#shared-kv-on-zen-4)
+of 1.830211 ms. A separate [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-scratch-5ab3f21.json)
+used the same Apple library.
+
+All processes verified all 64 costs and chose candidate 26. Maximum
+absolute errors were 0.00006867 on Apple and 0.00006104 on Zen 4.
+Score and planner replays were bitwise identical across the two builds
+on both the trained model and the fixture. This covered 98 Apple and
+56 Zen 4 FP32 arrays, including CEM and MPPI with 1, 3 and 32 iterations.
+Address and undefined behavior checks covered the native scoring kernels
+at all supported worker counts and the compact attention aliasing tests.
+
 ## Five-device recheck after GPU projection changes
 
 At `93c8da1`, 18 of 20 warm processes passed the absolute median

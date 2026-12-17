@@ -848,6 +848,35 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
+def check_paired_duration(label, baseline, candidate):
+    check_sustained(label, baseline, candidate, reverse_repeat=True)
+    comparison = json.loads((bench / "results" / "sustained" / f"{label}.json").read_text())
+    for row in sustained_pair(comparison):
+        origin = baseline if row["revision"] == baseline["revision"] else candidate
+        if schedule(row) != schedule(origin["series"][0]):
+            raise AssertionError("sustained dispatch changed")
+    return comparison
+
+
+def check_cpu_storage(target, records):
+    reference = schedule(records[0]["series"][0])
+    if target == "m3-max-cpu":
+        workers, actions, width = 4, 130, 2048
+        if reference["apple_last_queries"] != [18, 33] + [16] * 6:
+            raise AssertionError("incorrect Apple query schedule")
+    else:
+        workers, actions, width = 8, 66, 512
+        if reference["avx512_kv_rows"] != [10, 17]:
+            raise AssertionError("incorrect Zen 4 KV schedule")
+    # Two modulation tables, history and residual state, attention output
+    # and hidden channels. The original also owned two extra [64,3,64] arrays.
+    payload = 2 * workers * actions * 384 + 64 * 3 * (2 * 64 + 256 + width)
+    for record, elements in zip(records, (payload + 2 * 64 * 3 * 64, payload), strict=True):
+        expected = reference | {"cpu_workspace_bytes": 4 * elements}
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("incorrect CPU workspace footprint or dispatch")
+
+
 def check_cpu_workspace(target, experiment, revisions):
     label = f"{target}-{experiment}"
     results = bench / "results"
@@ -869,6 +898,8 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
+            if experiment == "scratch":
+                continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
@@ -881,7 +912,11 @@ def check_cpu_workspace(target, experiment, revisions):
                 raise AssertionError("incorrect Apple QKV trace")
             if ("apple_last_queries" in row) != (experiment == "lastq" and index == 1):
                 raise AssertionError("incorrect Apple final query trace")
-    check_sustained(label, *records, reverse_repeat=True)
+    if experiment == "scratch":
+        check_cpu_storage(target, records)
+        check_paired_duration(label, *records)
+    else:
+        check_sustained(label, *records, reverse_repeat=True)
     return records[1]
 
 
@@ -1203,14 +1238,8 @@ def check_cuda_stages():
 check_cuda_stages()
 
 
-def check_paired_duration(label, baseline, candidate):
-    check_sustained(label, baseline, candidate, reverse_repeat=True)
-    comparison = json.loads((bench / "results" / "sustained" / f"{label}.json").read_text())
-    for row in sustained_pair(comparison):
-        origin = baseline if row["revision"] == baseline["revision"] else candidate
-        if schedule(row) != schedule(origin["series"][0]):
-            raise AssertionError("sustained dispatch changed")
-    return comparison
+for cpu_target in ("m3-max-cpu", "zen4-cpu"):
+    check_cpu_workspace(cpu_target, "scratch", ("58be583", "5ab3f21"))
 
 
 def check_gpu_scratch(backend, target):

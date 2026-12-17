@@ -436,15 +436,28 @@ into the MLP buffer. The second writes back to the attention output
 buffer. Both modulation products finish reading those values before the
 first attention step. Only the active rows go through SiLU.
 
-AVX-512 gathers query inputs into the idle output projection buffer.
-The resulting queries occupy the end of the attention output buffer.
-For G candidates and zero-based candidate g, the first block reads
-query frame f (1 or 2) from row G + 2g + f − 1 before writing row
-3g + f. The read offset stays at least as large as the write offset.
-In the second block they coincide. Each head finishes reading its own
-query before overwriting it. Keys and values stay in separate storage.
-The [action workspace comparison](results.md#cpu-action-workspace)
-covers both schedules.
+#### CPU projection storage
+
+Since `5ab3f21`, the [native CPU workspace](results.md#cpu-projection-storage)
+uses the beginning of the attention output array for conditioned
+inputs. On Apple silicon the QKV product finishes before attention
+writes any output. AVX-512 gathers query inputs into the unused KV
+array and consumes them before computing KV.
+
+For G candidates the conditioned rows occupy at most 3G × 64 floats.
+AVX-512 queries start at G × 256 floats and consume at most 2G × 256
+more. For candidate g and frame f (1 or 2), full attention reads row
+G + 2g + f − 1 before writing row 3g + f, which cannot be later.
+With a shared prefix, output row i reads its query at G + i − 1
+for i > 0. Last-only attention reads G + g and writes g. All heads
+finish reading their query before writing to overlapping addresses.
+
+Once attention finishes, the projection writes to the former QKV
+array. The residual consumes it before MLP expansion. MLP inputs and
+outputs occupy two disjoint 3G × 64 regions of the idle attention
+output array. The dispatch trace reports the sum of private FP32
+array sizes across workers as `cpu_workspace_bytes`. This excludes
+packed weights, excess vector capacity and allocator metadata.
 
 ### Metal scorer
 
