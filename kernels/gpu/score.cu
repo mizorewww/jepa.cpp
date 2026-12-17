@@ -1,27 +1,12 @@
 #include "../common/score.h"
+#include "backend.cuh"
+#include "plan.h"
+#include "projection.cuh"
 #include <cstddef>
 #include <cstring>
 #include <random>
 #include <stdexcept>
 #include <string>
-#ifdef __HIPCC__
-#include <hip/hip_runtime.h>
-#include <hipblas/hipblas.h>
-#define GPU(name) hip##name
-#define BLAS(name) hipblas##name
-#define TRANS HIPBLAS_OP_T
-#define NORMAL HIPBLAS_OP_N
-#else
-#include <cublas_v2.h>
-#include <cuda_runtime.h>
-#define GPU(name) cuda##name
-#define BLAS(name) cublas##name
-#define TRANS CUBLAS_OP_T
-#define NORMAL CUBLAS_OP_N
-#endif
-
-#include "plan.h"
-#include "projection.cuh"
 
 namespace jepa::kernels {
 namespace {
@@ -191,14 +176,7 @@ __global__ void advance(float *history, const float *next, const float *bias, co
     }
 }
 
-void check(GPU(Error_t) err) {
-    if (err != GPU(Success))
-        throw std::runtime_error(GPU(GetErrorString)(err));
-}
-void check(BLAS(Status_t) err) {
-    if (int(err))
-        throw std::runtime_error("score BLAS error " + std::to_string(int(err)));
-}
+using gpu::check;
 struct device_scope {
     int saved;
     explicit device_scope(int index) {
