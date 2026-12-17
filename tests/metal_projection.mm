@@ -12,8 +12,9 @@ namespace {
 // The scorer stores partial dot products as [partition, row, output]. Check
 // each partition independently so an ordering error cannot cancel in the sum.
 void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsigned rows,
-           unsigned parts) {
-    constexpr unsigned width = 64, inner = 256, guard = 64;
+           unsigned parts, bool compact = false) {
+    constexpr unsigned guard = 64;
+    const unsigned width = compact ? 768 : 64, inner = compact ? 64 : 256;
     constexpr float sentinel = 123456.f;
     unsigned count = parts * rows * width;
     auto allocate = [&](unsigned size) {
@@ -41,10 +42,11 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
         [enc setBuffer:x offset:0 atIndex:0];
         [enc setBuffer:w offset:0 atIndex:1];
         [enc setBuffer:out offset:guard * sizeof(float) atIndex:2];
-        unsigned shape[] = {rows, width, inner, parts};
+        unsigned shape[] = {rows, width, inner, compact ? 0u : parts};
         [enc setBytes:shape length:sizeof(shape) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake(width / 32, rows / 16, parts)
-            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        const auto grid =
+            compact ? MTLSizeMake(16, 14, 1) : MTLSizeMake(width / 32, rows / 16, parts);
+        [enc dispatchThreadgroups:grid threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
         [enc endEncoding];
         [cmd commit];
         [cmd waitUntilCompleted];
@@ -55,6 +57,11 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
                 throw std::runtime_error("projection overwrote guard");
         for (unsigned i = 0; i < count; ++i) {
             unsigned col = i % width, row = i / width % rows, part = i / width / rows;
+            if (compact && row < 128 && col < 256) {
+                if (!std::isnan(result[i]))
+                    throw std::runtime_error("unused Metal query was written");
+                continue;
+            }
             double ref = 0;
             for (unsigned k = part * inner / parts; k < (part + 1) * inner / parts; ++k)
                 ref += double(input[row * inner + k]) * weights[col * inner + k];
@@ -220,6 +227,7 @@ int main() try {
         for (unsigned rows : {64u, 192u})
             for (unsigned parts : {1u, 4u, 8u})
                 check(queue, ps, rows, parts);
+        check(queue, ps, 192, 1, true);
         auto condition = [lib newFunctionWithName:@"condition"];
         if (!condition)
             throw std::runtime_error("missing Metal condition");
