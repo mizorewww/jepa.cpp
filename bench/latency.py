@@ -160,6 +160,11 @@ def main():
         if len(pairs) != 1:
             raise SystemExit("expected one Apple CPU attention schedule")
         record["apple_attention_pairs"] = int(pairs[0])
+    prefix = [line for line in result.stderr.splitlines() if line.startswith("jepa: apple prefix_rows=")]
+    if prefix:
+        if prefix != ["jepa: apple prefix_rows=18,33 padded=20,36"]:
+            raise SystemExit("unexpected Apple prefix schedule")
+        record["apple_prefix_rows"] = [[18, 20], [33, 36]]
     queries = re.findall(r"^jepa: metal qkv_queries=(\d+)$", result.stderr, re.MULTILINE)
     if queries:
         if len(queries) != 1:

@@ -55,6 +55,7 @@ if __name__ == "__main__":
             ("metal-persistent", 6 + 3),
             ("cpu", 5 + 5),
             ("apple", 5 + 3),
+            ("apple-prefix", 5 + 3),
             ("avx512", 5 + 3),
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
@@ -68,6 +69,8 @@ if __name__ == "__main__":
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
+            if mode == "apple-prefix":
+                expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
             assert dense_flops(full, 64, 8, specialized=mode) == expected
             try:
                 dense_flops(full, 16, 8, specialized=mode)

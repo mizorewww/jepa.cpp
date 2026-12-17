@@ -94,6 +94,13 @@ def limits(product_record, score_record):
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
+    prefix = {"apple_prefix_rows" in r for r in runs}
+    if len(prefix) != 1:
+        raise ValueError("mixed prefix schedules require separate bounds")
+    if prefix.pop():
+        # Each worker saves 15 copies of two rows, then 15 copies of one.
+        # Exclude SIMD padding from useful projection and MLP work.
+        work -= 4 * 15 * (2 + 1) * 2 * (256 * 64 + 2 * 64 * 2048)
     upper_ms = work / (1e6 * rates[kind])
     return 1.5 * upper_ms, [r["median_ms"] / upper_ms for r in runs]
 

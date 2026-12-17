@@ -8,6 +8,15 @@ from pathlib import Path
 from gguf import GGMLQuantizationType, GGUFReader
 
 
+def prefix_row_flops(reader):
+    """First block output projection plus both MLP matrices for one row."""
+    expected = {"to_out.0": (256, 64), "mlp.1": (64, 2048), "mlp.4": (2048, 64)}
+    matrices = {t.name: tuple(t.shape) for t in reader.tensors}
+    if any(matrices.get(f"predictor.layers.0.{k}.weight") != v for k, v in expected.items()):
+        raise ValueError("Unsupported prefix projection shapes")
+    return 2 * sum(n * k for n, k in expected.values())
+
+
 def dense_flops(
     reader,
     samples: int,
@@ -27,6 +36,9 @@ def dense_flops(
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
+    prefix = specialized == "apple-prefix"
+    if prefix:
+        specialized = "apple"
     if specialized is not None:
         dims = tuple(
             int(reader.fields[f"jepa.{name}"].contents())
@@ -103,6 +115,11 @@ def dense_flops(
             work += steps * 4 * pairs * inner
     if not work:
         raise ValueError("Missing predictor matrices")
+    if prefix:
+        # Four workers each keep one common prefix per step. Charge only
+        # useful rows. Extra SIMD lanes cannot raise the compute bound.
+        removed = 4 * (2 * 48 - 18 - 33)
+        return samples * work - removed * prefix_row_flops(reader)
     return samples * work
 
 
@@ -155,7 +172,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "avx512", "gpu", "metal", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "metal", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -191,6 +208,9 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
+    if args.specialized == "apple-prefix":
+        padding = 4 * ((20 - 18) + (36 - 33)) * prefix_row_flops(reader)
+        print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.packed_gelu:
         extra = packed_gelu_flops(reader, args.samples, args.horizon)
         total = work + extra

@@ -76,6 +76,14 @@ def audit(record):
                 or pairs != 8
             ):
                 raise ValueError("unexpected Apple CPU attention schedule")
+        if "apple_prefix_rows" in run:
+            rows = run["apple_prefix_rows"]
+            if (
+                run.get("apple_attention_pairs") != 8
+                or rows != [[18, 20], [33, 36]]
+                or any(type(n) is not int for step in rows for n in step)
+            ):
+                raise ValueError("unexpected Apple prefix schedule")
         if "metal_qkv_queries" in run:
             queries = run["metal_qkv_queries"]
             if (
