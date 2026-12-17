@@ -1,4 +1,7 @@
 #pragma once
+#ifdef __HIPCC__
+#include "qkv.cuh"
+#endif
 
 namespace jepa::kernels::gpu {
 // Keep enough blocks in flight for small batches. A larger CUDA tile
@@ -26,8 +29,23 @@ inline constexpr int qkv_tile = 64;
 template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
 __global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
                                  float *__restrict__ out, int rows, const float *bias = nullptr) {
-    constexpr int width = Wide ? 128 : (SkipQueries ? qkv_tile : 32);
-    constexpr int depth = Wide ? 16 : step, tile = Wide || SkipQueries ? 8 : 4;
+    if constexpr (SkipQueries) {
+        static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
+                      Parts == 1 && !Gelu && !Wide);
+#ifdef __HIPCC__
+        static_assert(qkv_tile == qkv::width);
+        const int row0 = blockIdx.y * qkv_tile, col0 = blockIdx.x * qkv_tile;
+        // Retire whole query blocks before the first barrier.
+        if (blockIdx.y < SkipQueries && col0 < 256)
+            return;
+        qkv::project(input, weight, out, row0, col0);
+        return;
+#else
+        static_assert(!SkipQueries, "compact QKV uses the HIP path");
+#endif
+    }
+    constexpr int width = Wide ? 128 : 32;
+    constexpr int depth = Wide ? 16 : step, tile = Wide ? 8 : 4;
     constexpr int side = width / tile, threads = side * side;
     constexpr int unroll_depth = Wide ? 4 : depth;
     static_assert(!Gelu || Parts == 1);
@@ -35,13 +53,6 @@ __global__ void tiled_projection(const float *__restrict__ input, const float *_
     static_assert(width * depth % (4 * threads) == 0);
     __shared__ float a[depth][width + 4], b[depth][width + 4];
     const int row0 = blockIdx.y * width, col0 = blockIdx.x * width;
-    if constexpr (SkipQueries) {
-        static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
-                      Parts == 1 && !Gelu && !Wide);
-        // Retire whole query blocks before the first barrier.
-        if (blockIdx.y < SkipQueries && col0 < 256)
-            return;
-    }
     const int r = threadIdx.x / side * tile, c = threadIdx.x % side * tile;
     float acc[tile][tile] = {};
     const int first = blockIdx.z * (Inner / Parts);
