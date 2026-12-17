@@ -2204,6 +2204,31 @@ GPU. CUDA clocks varied between trials. ROCm met the 2.70 ms median target
 but both p95 values exceeded it. The 0.35 ms CUDA target and both 1.5×
 theoretical checks remain open.
 
+### Zen 4 shared prefixes
+
+On the Z1 Extreme, eight workers ran under `taskset -c 0-7` with the
+frozen LeWM FP32 profile. `e620b4a` shares both history actions across
+eight candidates per worker and packs the common frames into six-row
+MLP panels. In AB BA BA AB order, all four pairs improved over 120
+warm calls per process. Short-run columns are medians of four process
+statistics. The [sustained columns](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-prefix.json)
+pool 7,680 calls per build.
+
+| Revision | Short median (ms) | Short p95 (ms) | Sustained median (ms) | Sustained p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| [A · ba7b43a](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-prefix-ba7b43a.json) | 2.508838 | 2.535258 | 2.960823 | 3.000046 |
+| [B · e620b4a](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-prefix-e620b4a.json) | 2.405124 | 2.504209 | 2.825905 | 2.870845 |
+
+Short median fell 4.13% and sustained median fell 4.56%. Only the short
+runs met 2.60 ms on the new build. Three of four sustained pairs improved.
+The first baseline process changed from 2.521 ms over its first 480 calls
+to 2.883 ms over its last 480. No concurrent frequency samples were
+recorded for this comparison. Median first call rose from 7.080 to
+7.469 ms. All 64 costs passed with candidate 26 best and maximum absolute
+error 0.000061035156. The [revised count](performance.md#eight-worker-avx-512-prefix-reuse)
+requires 1.857563 ms or less under the conditional eight-core ceiling.
+Neither run length reached it.
+
 ### Compact Zen 4 queries
 
 On the Z1 Extreme, `97d7d8c` used 64-byte aligned weight panels and

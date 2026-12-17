@@ -737,6 +737,24 @@ def audit_sustained_runs(label, sustained, expected):
             raise AssertionError(f"invalid sustained {label} run {index}")
 
 
+def check_zen_prefix():
+    label = "zen4-cpu-prefix"
+    old = json.loads((bench / f"results/{label}-ba7b43a.json").read_text())
+    new = check_pairs("zen4-cpu", "prefix", "ba7b43a", "e620b4a")
+    for source, enabled in ((old, False), (new, True)):
+        if source["affinity"] != "0-7":
+            raise AssertionError("unexpected Zen prefix affinity")
+        for run in audit(source):
+            rows = [[10, 16, 12], [17, 24, 18]] if enabled else None
+            actions = [66, 72] if enabled else None
+            if run.get("avx512_prefix_rows") != rows or run.get("avx512_action_rows") != actions:
+                raise AssertionError("unexpected Zen prefix schedule")
+    check_sustained(label, old, new)
+
+
+check_zen_prefix()
+
+
 def check_linux_sequence():
     results = bench / "results"
     for target in ("4090-laptop", "z1-extreme", "zen4-cpu"):
