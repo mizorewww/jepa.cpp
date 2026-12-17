@@ -3,6 +3,7 @@
 #include "jepa-metal-source.h"
 #import <Metal/Metal.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -311,6 +312,137 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
     if (!profile.enabled)
         std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
+// Branch zero advances the three-frame history ring. Branches one and two
+// add a gated residual in place. Give every timed residual a fresh state.
+void check_condition(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel,
+                     const char *name, unsigned branch, unsigned layer, unsigned step) {
+    constexpr unsigned d = 64, batch = 64, frame = batch * d, total = 3 * frame, guard = 64;
+    constexpr unsigned pitch = total + 2 * guard;
+    constexpr float sentinel = 123456.f;
+    const unsigned rows = layer ? batch : 3 * batch;
+    const unsigned parts = branch == 1 ? (layer ? 8 : 4) : 16;
+    const unsigned common = branch == 2 && !layer && step < 2 ? 2 - step : 0;
+    const unsigned cfg[] = {branch, layer, step, parts, common};
+    std::mt19937 rng(2029);
+    auto sample = [&] { return float(rng() >> 8) * 0x1p-24f - .5f; };
+    auto data = [](id<MTLBuffer> b) { return static_cast<float *>(b.contents); };
+    auto allocate = [&](unsigned count) {
+        auto b = [queue.device newBufferWithLength:count * sizeof(float)
+                                           options:MTLResourceStorageModeShared];
+        if (!b)
+            throw std::runtime_error("Metal condition allocation failed");
+        std::generate_n(data(b), count, sample);
+        return b;
+    };
+    const unsigned copies = profile.enabled && branch ? profile.launches : 1;
+    auto state = allocate(copies * pitch), history = allocate(pitch), out = allocate(pitch);
+    auto proj = allocate(parts * rows * d), bias = allocate(d), pos = allocate(3 * d);
+    auto mod = allocate(10 * batch * 6 * d), mb = allocate(6 * d);
+    auto next = allocate(10 * batch * 6 * d), nb = allocate(6 * d);
+    auto gain = allocate(d), offset = allocate(d);
+    std::vector<float> initial(pitch, sentinel), past(pitch, sentinel);
+    double worst = 0;
+    auto check = [&](float got, double ref) {
+        const double error = std::abs(got - ref);
+        if (!std::isfinite(got) || !std::isfinite(ref) || error > 1e-5)
+            throw std::runtime_error(std::string("incorrect Metal ") + name);
+        worst = std::max(worst, error);
+    };
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        std::generate_n(initial.data() + guard, total, sample);
+        std::generate_n(past.data() + guard, total, sample);
+        std::generate_n(data(proj), parts * rows * d, sample);
+        // Shared frames only produce one eight-row tile.
+        for (unsigned j = 0; j < parts; ++j)
+            for (unsigned f = 0; f < common; ++f)
+                std::fill_n(data(proj) + j * total + f * frame + 8 * d, frame - 8 * d, NAN);
+        std::fill_n(data(out), pitch, sentinel);
+        std::fill_n(data(out) + guard, rows * d, NAN);
+        std::copy(past.begin(), past.end(), data(history));
+        const unsigned active = pass ? copies : 1;
+        profile.run(
+            queue, pass, name, rows, parts, MTLSizeMake(rows / 4, 1, 1), 128,
+            [&](id<MTLComputeCommandEncoder> enc) {
+                for (unsigned i = 0; i < active; ++i)
+                    std::copy(initial.begin(), initial.end(), data(state) + i * pitch);
+                [enc setComputePipelineState:kernel];
+                unsigned index = 0;
+                for (auto b :
+                     {state, out, proj, bias, mod, mb, gain, offset, pos, history, next, nb}) {
+                    const unsigned start = b == state || b == out || b == history ? guard : 0;
+                    [enc setBuffer:b offset:start * sizeof(float) atIndex:index++];
+                }
+                [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
+            },
+            [&](id<MTLComputeCommandEncoder> enc, unsigned j) {
+                if (branch && j)
+                    [enc setBufferOffset:(j * pitch + guard) * sizeof(float) atIndex:0];
+            });
+
+        std::vector<double> expected(initial.begin(), initial.end()),
+            ring(past.begin(), past.end());
+        for (unsigned r = 0; r < rows; ++r) {
+            const unsigned f = layer ? 2 : r / batch, candidate = r % batch;
+            const unsigned row = f * batch + candidate;
+            const unsigned action = ((step + f) * batch + candidate) * 6 * d;
+            std::array<double, d> a{};
+            for (unsigned c = 0; c < d; ++c) {
+                auto sum = [&](unsigned index, unsigned stride) {
+                    double value = data(bias)[c];
+                    for (unsigned part = 0; part < parts; ++part)
+                        value += data(proj)[index + part * stride];
+                    return value;
+                };
+                const unsigned index = guard + row * d + c;
+                if (!branch) {
+                    const unsigned slot = guard + ((step + f) % 3 * batch + candidate) * d + c;
+                    if (step && f == 2)
+                        ring[slot] = sum(candidate * d + c, frame);
+                    a[c] = ring[slot] + data(pos)[f * d + c];
+                } else {
+                    const unsigned src = f < common ? f * batch + candidate % 8 : r;
+                    const unsigned gate = (3 * branch - 1) * d + c;
+                    const double scale = double(data(mod)[action + gate]) + data(mb)[gate];
+                    a[c] = initial[index] + sum(src * d + c, rows * d) * scale;
+                }
+                expected[index] = a[c];
+            }
+            auto normalize = [&](double eps) {
+                double mean = 0, var = 0;
+                for (double x : a)
+                    mean += x / d;
+                for (double x : a)
+                    var += (x - mean) * (x - mean) / d;
+                for (double &x : a)
+                    x = (x - mean) / std::sqrt(var + eps);
+            };
+            if (branch != 2 || !layer) {
+                normalize(1e-6);
+                auto modulation = [&](unsigned channel) {
+                    const unsigned idx = (branch == 1 ? 3 * d : 0) + channel;
+                    return double(data(branch == 2 ? next : mod)[action + idx]) +
+                           data(branch == 2 ? nb : mb)[idx];
+                };
+                for (unsigned c = 0; c < d; ++c)
+                    a[c] = a[c] * (1 + modulation(c + d)) + modulation(c);
+            }
+            normalize(1e-5);
+            for (unsigned c = 0; c < d; ++c)
+                check(data(out)[guard + r * d + c], a[c] * data(gain)[c] + data(offset)[c]);
+        }
+        for (unsigned i = 0; i < pitch; ++i) {
+            if ((i < guard || i >= guard + rows * d) && data(out)[i] != sentinel)
+                throw std::runtime_error("Metal condition overwrote guard");
+            check(data(history)[i], ring[i]);
+            for (unsigned j = 0; j < active; ++j)
+                check(data(state)[j * pitch + i], expected[i]);
+        }
+    }
+    profile.checked(worst);
+    if (!profile.enabled)
+        std::printf("%s rows=%u parts=%u max_abs=%.9g\n", name, rows, parts, worst);
+}
+
 // Observe the residual before normalization. Zero state and modulation plus
 // unit modulation bias leave exactly the ordered FP32 sum in the state buffer.
 void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition) {
@@ -448,6 +580,18 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         if (!reduction || reduction.threadExecutionWidth != 32)
             throw std::runtime_error("Metal reduction unavailable");
         check_sums(queue, reduction);
+        check_condition(queue, reduction, "history_initial", 0, 0, 0);
+        // Exercise every destination slot and wraparound, timing only the final step.
+        if (!profile.enabled)
+            for (unsigned step = 1; step < 7; ++step)
+                check_condition(queue, reduction, "history_rotate", 0, 0, step);
+        check_condition(queue, reduction, "history_rotate", 0, 0, 7);
+        check_condition(queue, reduction, "attention_residual", 1, 0, 7);
+        check_condition(queue, reduction, "attention_residual", 1, 1, 7);
+        check_condition(queue, reduction, "mlp_shared_two", 2, 0, 0);
+        check_condition(queue, reduction, "mlp_shared_one", 2, 0, 1);
+        check_condition(queue, reduction, "mlp_residual", 2, 0, 7);
+        check_condition(queue, reduction, "mlp_residual", 2, 1, 7);
         auto mlp = [lib newFunctionWithName:@"fused_mlp"];
         if (!mlp)
             throw std::runtime_error("missing Metal MLP");

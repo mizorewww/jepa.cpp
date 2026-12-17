@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace jepa::bench {
 // One serial encoder per command buffer. The same input, weights and
 // guarded output stay resident across all dispatches in a sample.
+// An optional selector can rebind disjoint slices for in-place updates.
 struct metal_profile {
     static constexpr unsigned launches = 32, samples = 120;
     struct result {
@@ -21,9 +24,9 @@ struct metal_profile {
     bool enabled = false;
     std::vector<result> results;
 
-    template <class Bind>
+    template <class Bind, class Select = std::nullptr_t>
     void run(id<MTLCommandQueue> queue, bool changed, const char *name, unsigned rows,
-             unsigned parts, MTLSize grid, unsigned threads, Bind bind) {
+             unsigned parts, MTLSize grid, unsigned threads, Bind bind, Select select = nullptr) {
         const bool measure = enabled && changed;
         if (measure)
             results.push_back({name, rows, parts, {}, 0});
@@ -33,9 +36,12 @@ struct metal_profile {
                 auto cmd = [queue commandBuffer];
                 auto enc = [cmd computeCommandEncoder];
                 bind(enc);
-                for (unsigned j = 0; j < (measure ? launches : 1); ++j)
+                for (unsigned j = 0; j < (measure ? launches : 1); ++j) {
+                    if constexpr (!std::is_same_v<Select, std::nullptr_t>)
+                        select(enc, j);
                     [enc dispatchThreadgroups:grid
                         threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
+                }
                 [enc endEncoding];
                 [cmd commit];
                 [cmd waitUntilCompleted];
