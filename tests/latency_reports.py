@@ -812,35 +812,43 @@ def check_cpu_workspace(target, experiment, revisions):
                     raise AssertionError("unexpected Zen 4 workspace schedule")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
                 raise AssertionError("unexpected Apple workspace schedule")
-            shared = experiment == "qkvshare" and index == 1
+            shared = experiment == "lastq" or (experiment == "qkvshare" and index == 1)
             if ("apple_qkv_rows" in row) != shared:
                 raise AssertionError("incorrect Apple QKV trace")
+            if ("apple_last_queries" in row) != (experiment == "lastq" and index == 1):
+                raise AssertionError("incorrect Apple final query trace")
     check_sustained(label, *records, reverse_repeat=True)
     return records[1]
 
 
-def check_shared_qkv():
-    score = check_cpu_workspace("m3-max-cpu", "qkvshare", ("982aea4", "5ce226c"))
-    products = json.loads((bench / "results/apple-products-qkvshare-5ce226c.json").read_text())
+def check_apple_schedule(label, revisions, field, error_name, work_ratio):
+    score = check_cpu_workspace("m3-max-cpu", label, revisions)
+    path = bench / f"results/apple-products-{label}-{revisions[1]}.json"
+    products = json.loads(path.read_text())
     previous = deepcopy(score)
-    del previous["series"][0]["apple_qkv_rows"]
+    del previous["series"][0][field]
     try:
         limits(products, previous)
     except ValueError as error:
-        if "mixed Apple QKV" not in str(error):
+        if error_name not in str(error):
             raise
     else:
-        raise AssertionError("mixed QKV schedules accepted")
+        raise AssertionError("mixed Apple schedules accepted")
     for row in previous["series"][1:]:
-        del row["apple_qkv_rows"]
+        del row[field]
     ratio = limits(products, score)[0] / limits(products, previous)[0]
-    if not math.isclose(ratio, 1635198976 / 1670711296):
-        raise AssertionError("incorrect shared QKV bound")
+    if not math.isclose(ratio, work_ratio):
+        raise AssertionError("incorrect Apple schedule bound")
 
 
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
-check_shared_qkv()
+check_apple_schedule(
+    "qkvshare", ("982aea4", "5ce226c"), "apple_qkv_rows", "mixed Apple QKV", 1635198976 / 1670711296
+)
+check_apple_schedule(
+    "lastq", ("5ce226c", "45029b9"), "apple_last_queries", "mixed Apple final query", 1610033152 / 1635198976
+)
 
 
 def check_zen_schedule(label, revisions, condition_rows, prefix_rows, *, repeat=False):

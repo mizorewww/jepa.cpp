@@ -531,8 +531,9 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized apple-qkv` for the
-four-worker Apple silicon path from `5ce226c`, `--specialized apple-actions`
+Use `bench/bound.py MODEL 64 8 --specialized apple-last` for the
+four-worker Apple silicon path from `45029b9`, `--specialized apple-qkv`
+from `5ce226c`, `--specialized apple-actions`
 for the path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
@@ -590,6 +591,13 @@ each of two projections, saving 180 × 2 × 2 × 64 × 768 = 35,389,440 FLOPs.
 The 60 duplicate middle queries each save two pairs, another
 60 × 2 × 4 × 256 = 122,880 FLOPs. This leaves 1,635,198,976 useful
 and 1,646,340,096 executed dense FLOPs including projection and MLP padding.
+
+From `45029b9` the final block projects only the newest query on
+the six dense steps. Each worker still projects K and V on every input.
+The trace `apple last_queries=18,33,16x6` records query rows per worker.
+Subtract 6 × 64 × 2 × 2 × 64 × 256 = 25,165,824 FLOPs for the two
+skipped queries per candidate. The [final query schedule](results.md#final-queries-on-apple-cpu)
+uses 1,610,033,152 useful and 1,621,174,272 executed dense FLOPs.
 
 The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and

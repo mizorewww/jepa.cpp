@@ -1764,6 +1764,37 @@ python bench/compute_gap.py bench/results/apple-products-split-9ee6603.json \
     bench/results/m3-max-metal-split-9ee6603.json bench/results/m3-max-cpu-split-9ee6603.json
 ```
 
+## Final queries on Apple CPU
+
+In the second block, only the newest query contributes to the score.
+On M3 Max with four workers, [45029b9](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastq-45029b9.json)
+splits Q from K/V for the six dense steps. The first two compact
+steps keep the combined product from [5ce226c](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-lastq-5ce226c.json).
+The [work count](performance.md#native-scorer-work-counts) drops by
+25,165,824 FLOPs. The saved products have to offset six extra SGEMM
+calls per worker.
+
+We repeated AB BA BA AB then BA AB AB BA on the synchronous FP32 LeWM
+30-epoch S64 H3 K8 D64 profile. Each revision has 960 short samples and
+15,360 sustained samples. Each process recorded its first call separately.
+
+| Score, ms | Median before | Median after | p95 before | p95 after | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 1.579875 | 1.567896 | 1.674292 | 1.658875 | 5/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-lastq.json) | 1.573000 | 1.562458 | 1.660458 | 1.647917 | 8/8 |
+
+The sustained median fell 0.67%. All CPU processes verified 64 costs,
+chose candidate 26 and had maximum absolute error 0.00006867.
+The two-model score, CEM and MPPI replay matched across 98 FP32 arrays.
+
+The [throughput probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-lastq-45029b9.json) reached
+1,817.34 GFLOP/s on four CPU workers. This higher observed rate
+tightens the necessary threshold for 1.5× to 1.328889 ms. All eight
+CPU series missed it. The [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-lastq-45029b9.json)
+had a pooled median of 0.723500 ms over four 120-call runs. Each
+series exceeded its own 0.653290 ms necessary threshold. Both backends
+met their absolute median targets.
+
 ## Shared QKV on Apple CPU
 
 On M3 Max, four CPU workers now [project the common history once per worker](performance.md#native-scorer-work-counts)
