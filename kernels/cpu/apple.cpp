@@ -5,6 +5,8 @@
 #endif
 #include "score.h"
 #include <Accelerate/Accelerate.h>
+#include <cstdio>
+#include <cstdlib>
 #include <dispatch/dispatch.h>
 #include <stdexcept>
 
@@ -29,11 +31,12 @@ struct accelerate {
         // QKV is dead before the MLP needs the same per-worker storage.
         static_assert(scratch_width >= 768);
         mm(n * H, 768, D, v.h.data(), qkv, v.hidden.data());
-        short_attention(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
-        if (layer) {
-            for (int i = 0; i < n; ++i)
-                std::copy_n(v.mixed.data() + (i * H + H - 1) * 256, 256, v.mixed.data() + i * 256);
-        }
+        // Block two consumes only the newest output. Write it directly to
+        // [n,256] while keeping the same Accelerate projection and dot order.
+        if (layer)
+            short_attention<true>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+        else
+            short_attention(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
     }
     static void mlp(int n, const float *x, affine up, affine down, float *hidden, float *out) {
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -80,8 +83,12 @@ struct apple_score final : cpu_score<accelerate> {
 } // namespace
 std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int workers) {
     if (__builtin_available(macOS 15.0, *)) {
-        if (workers > 0 && 64 % workers == 0)
-            return std::make_unique<apple_score>(weights, workers);
+        if (workers > 0 && 64 % workers == 0) {
+            auto result = std::make_unique<apple_score>(weights, workers);
+            if (std::getenv("JEPA_TRACE_DISPATCH"))
+                std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
+            return result;
+        }
     }
     throw std::invalid_argument("Apple scoring requires macOS 15 and a worker count dividing 64");
 }
