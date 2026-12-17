@@ -287,7 +287,7 @@ def check_cuda_schedules():
 check_cuda_schedules()
 
 
-def check_pairs(target, experiment, before, after):
+def check_pairs(target, experiment, before, after, mode="specialized"):
     results = bench / "results"
     records = [
         json.loads((results / f"{target}-{experiment}-{rev}.json").read_text())
@@ -296,7 +296,7 @@ def check_pairs(target, experiment, before, after):
     for data, revision in zip(records, (before, after)):
         if data["target"] != target or data["revision"] != revision:
             raise AssertionError(f"mislabeled {experiment} comparison")
-        if any(run["mode"] != "specialized" for run in audit(data)):
+        if any(run["mode"] != mode for run in audit(data)):
             raise AssertionError(f"unexpected {experiment} dispatch")
     if records[0]["libjepa_sha256"] == records[1]["libjepa_sha256"]:
         raise AssertionError(f"duplicate {experiment} comparison library")
@@ -499,9 +499,9 @@ for label in ("split-9ee6603", "icb-4d6c224"):
     if [run["target"] for run in products["series"]] != ["cpu-4", "metal"] * 4:
         raise AssertionError("expected one product round per Metal pair")
 
-def check_metal_transition(label, before, after, count, previous_count=125):
+def check_metal_transition(label, before, after, count, previous_count=125, mode="specialized"):
     results = bench / "results"
-    candidate = check_pairs("m3-max-metal", label, before, after)
+    candidate = check_pairs("m3-max-metal", label, before, after, mode)
     baseline = json.loads((results / f"m3-max-metal-{label}-{before}.json").read_text())
     control = json.loads((results / f"m3-max-cpu-{label}-{after}.json").read_text())
     products = json.loads((results / f"apple-products-{label}-{after}.json").read_text())
@@ -561,6 +561,41 @@ def check_query_schedules():
 
 
 check_query_schedules()
+
+
+def check_persistent_tiles():
+    before = "d9d97f9"
+    results = bench / "results"
+    for label, rev, queries in (("ptiles", "13f5093", 4), ("causal", "5ae508a", 3)):
+        old, new = check_metal_transition(label, before, rev, None, None, "persistent")
+        check_pairs("m3-max-metal", label + "rev", rev, before, "persistent")
+        labels = [label, label + "rev"]
+        if queries == 3:
+            labels.append("causaltimed")
+            check_pairs("m3-max-metal", "causaltimed", before, rev, "persistent")
+        for run_label in labels:
+            timed = run_label == "causaltimed"
+            for ref, count in ((old, None), (new, queries)):
+                path = results / f"m3-max-metal-{run_label}-{ref['revision']}.json"
+                data = json.loads(path.read_text())
+                if (data["libjepa_sha256"] == ref["libjepa_sha256"]) == timed:
+                    raise AssertionError("incorrect persistent timing binary")
+                for run in audit(data):
+                    if run.get("metal_qkv_queries") != count:
+                        raise AssertionError("wrong persistent Metal projection count")
+                    if ("metal_timing_ms" in run) != timed:
+                        raise AssertionError("incorrect persistent timing mode")
+        product = json.loads((results / f"apple-products-{label}-{rev}.json").read_text())
+        full = deepcopy(new)
+        for run in full["series"]:
+            del run["metal_qkv_queries"]
+        work = 1_733_984_256 if queries == 3 else 1_752_334_336
+        ratio = limits(product, new)[0] / limits(product, full)[0]
+        if not math.isclose(ratio, work / 1_785_888_768):
+            raise AssertionError("incorrect persistent work ratio")
+
+
+check_persistent_tiles()
 
 
 def check_apple_cpu_pair(label, old, new, previous):
