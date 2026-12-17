@@ -80,6 +80,37 @@ for path in sorted((bench / "results").glob("*-products-*.json")):
             raise AssertionError("invalid product rate accepted")
     print("checked", path.name)
 
+
+def check_wide_product(backend, target):
+    results = bench / "results"
+    product = json.loads((results / f"{backend}-products-ecd0e95.json").read_text())
+    score = json.loads((results / f"{target}-ecd0e95.json").read_text())
+    expected = [backend, backend + "-packed", backend + "-tiled"] * 2 + [backend + "-wide"] * 2
+    if [run["target"] for run in product["series"]] != expected:
+        raise AssertionError("incorrect wide product schedule")
+    if len(audit(score)) != 4 or not all(r["met_latency_target"] for r in score["series"]):
+        raise AssertionError("wide product comparison requires four passing score processes")
+    original = product | {"series": product["series"][:-2]}
+    old_threshold, old_ratios = limits(original, score)
+    threshold, ratios = limits(product, score)
+    if min(ratios) <= 1.5:
+        raise AssertionError("archived products no longer exclude the 1.5x claim")
+    if backend == "hip" and (max(old_ratios) > 1.5 or threshold >= old_threshold):
+        raise AssertionError("wide HIP product should change the verdict")
+    if backend == "cuda" and threshold != old_threshold:
+        raise AssertionError("packed BLAS should remain the fastest CUDA product")
+    unknown = product["series"][-1] | {"target": backend + "-unknown"}
+    for bad in (product["series"][-2:], product["series"] + [unknown]):
+        try:
+            limits(product | {"series": bad}, score)
+        except ValueError:
+            continue
+        raise AssertionError("accepted incomplete or unrecognized product family")
+
+
+check_wide_product("cuda", "4090-laptop")
+check_wide_product("hip", "z1-extreme")
+
 paired = set()
 for path in sorted((bench / "results").glob("*-4904593.json")):
     baseline = json.loads(path.read_text())
