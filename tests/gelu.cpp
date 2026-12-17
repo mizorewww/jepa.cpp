@@ -89,6 +89,14 @@ int main() {
     jepa::neon::gelu_bias<4>(edges, zeros);
     if (edges[0] != 0.f || edges[1] != inf || !std::isnan(edges[2]) || edges[3] != 0.f)
         return 1;
+    const float cutoff = std::nextafter(6.f, 0.f);
+    float tails[] = {-inf, inf, -6.f, 6.f, -cutoff, cutoff, -0.f, 0.f,
+                     -7.f, 7.f, -1.f, 1.f, -2.f,    2.f,    -3.f, 3.f};
+    jepa::neon::gelu_bias<16, true>(tails, zeros);
+    if (tails[0] != 0.f || tails[1] != inf || tails[2] != 0.f || tails[3] != 6.f ||
+        !(tails[4] < 0.f) || tails[5] != cutoff || tails[6] != 0.f || tails[7] != 0.f ||
+        tails[8] != 0.f || tails[9] != 7.f)
+        return 1;
     std::printf("neon_bias_max_abs=%.9g\n", neon_error);
 #endif
     jepa::gelu_rows(x.data(), x.data(), x.size(), y.data());
