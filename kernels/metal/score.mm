@@ -266,12 +266,17 @@ struct metal_score final : scorer {
             for (unsigned l = 0; l < 2; ++l) {
                 auto &b = w.block[l];
                 unsigned rows = l ? B : H * B;
+                // Without splitting K the 64-channel projection would launch
+                // just 24 or 8 SIMD groups. The residual already reduces the
+                // partial rows, using the same workspace as the wider MLP.
+                constexpr unsigned projection_parts[] = {4, 8};
+                static_assert(projection_parts[0] <= splits && projection_parts[1] <= splits);
                 auto norm = [&](unsigned branch, affine weights, const float *bias) {
                     bind(enc, condition,
                          {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
                           get(weights.weight), get(weights.bias), get(w.position), history, mod[1],
                           get(w.block[1].modulation.bias)});
-                    unsigned cfg[] = {branch, l, t, branch == 2 ? splits : 1u};
+                    unsigned cfg[] = {branch, l, t, branch == 2 ? splits : projection_parts[l]};
                     [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
                     run(enc, (branch ? rows : H * B) * 32);
                 };
@@ -281,7 +286,7 @@ struct metal_score final : scorer {
                 bind(enc, attention, {qkv, mixed});
                 [enc setBytes:&l length:sizeof(l) atIndex:2];
                 run(enc, rows * 128);
-                mm(enc, rows, D, 256, mixed, b.projection, proj);
+                mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);
                 norm(1, b.mlp_norm, b.projection.bias);
                 mlp(enc, rows, b.up, b.down);
                 norm(2, l ? w.norm : w.block[1].attention_norm, b.down.bias);
