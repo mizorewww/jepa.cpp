@@ -516,7 +516,8 @@ Use `bench/bound.py MODEL 64 8 --specialized apple-actions` for the
 four-worker Apple silicon path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
-`--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
+`--specialized avx512-prefix` for eight AVX-512 workers from `e620b4a`,
+`--specialized avx512` for the earlier compact AVX-512 scorer or `--specialized gpu`
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.
 Use `--specialized gpu-prefix` for HIP from `e323592` until `95b8716` and CUDA at `e323592`.
 Use `--specialized cuda-compact` for CUDA from `c196d26` and
@@ -620,6 +621,31 @@ These are conditional dense schedules. A defensible ceiling
 for the active execution units is still necessary to convert work into a
 latency bound. In particular, a CPU scalar peak alone cannot bound a run
 that also uses matrix accelerators.
+
+### Eight-worker AVX-512 prefix reuse
+
+At `e620b4a` each worker has eight candidates. It encodes two past
+actions once and 64 planned actions. It packs the first block's
+shared history rows before the output projection and MLP at steps
+zero and one. The trace reports these per-worker row counts.
+
+| Stage | Useful rows | Executed rows |
+| --- | ---: | ---: |
+| Action encoding and modulation | 66 | 72 |
+| Output projection, steps 0 and 1 | 10 and 17 | 16 and 24 |
+| MLP, steps 0 and 1 | 10 and 17 | 12 and 18 |
+
+Both MLP projections use six-row panels independently of the eight-row
+attention output projection. This saves 8 × 7 × 3 copies of the
+557,056-FLOP projection and MLP pair and 8 × 7 × 2 copies of a
+106,752-FLOP action row. Starting from 1,733,459,968, this leaves
+**1,627,918,336 useful FLOPs**. Padding adds 21,114,880 for
+1,649,033,216 scheduled dense FLOPs. At the conditional 1,314.56
+GFLOP/s ceiling the 1.5× threshold is 1.857563 ms.
+
+Use this count only for the eight-worker trace. Other supported worker
+counts share past actions but retain full per-candidate projection
+and MLP rows.
 
 ## Audit recorded timings
 
