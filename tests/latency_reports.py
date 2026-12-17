@@ -200,9 +200,14 @@ check_gpu_events("cuda", "4090-laptop")
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")
 check_pairs("m3-max-metal", "split", "14b9bab", "9ee6603")
-split = json.loads((bench / "results" / "apple-products-split-9ee6603.json").read_text())
-if [run["target"] for run in split["series"]] != ["cpu-4", "metal"] * 4:
-    raise AssertionError("expected one product round per Metal pair")
+recorded = check_pairs("m3-max-metal", "icb", "9ee6603", "4d6c224")
+if any(run.get("metal_indirect_commands") != 125 for run in recorded["series"]):
+    raise AssertionError("missing Metal replay evidence")
+for label in ("split-9ee6603", "icb-4d6c224"):
+    path = bench / "results" / f"apple-products-{label}.json"
+    products = json.loads(path.read_text())
+    if [run["target"] for run in products["series"]] != ["cpu-4", "metal"] * 4:
+        raise AssertionError("expected one product round per Metal pair")
 
 for revision in ("08890c9", "f9e32bd"):
     challenge = []
