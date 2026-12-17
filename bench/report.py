@@ -93,6 +93,10 @@ def audit(record):
                 or any(type(n) is not int for group in [*rows, actions] for n in group)
             ):
                 raise ValueError("unexpected AVX-512 prefix schedule")
+        if "avx512_condition_rows" in run:
+            rows = run["avx512_condition_rows"]
+            if "avx512_prefix_rows" not in run or type(rows) is not int or rows != 4:
+                raise ValueError("unexpected AVX-512 conditioning schedule")
         if "apple_action_rows" in run:
             rows = run["apple_action_rows"]
             if "apple_prefix_rows" not in run or type(rows) is not int or rows != 130:
