@@ -3,7 +3,7 @@
 Use a C++17 compiler and CMake 3.24 or newer. The first configure downloads the pinned
 ggml source archive and checks its SHA-256. For offline builds, pass
 `-DFETCHCONTENT_SOURCE_DIR_GGML=/path/to/ggml` with the revision from
-[CMakeLists.txt](https://github.com/mizorewww/jepa.cpp/blob/main/CMakeLists.txt).
+[cmake/ggml.cmake](https://github.com/mizorewww/jepa.cpp/blob/main/cmake/ggml.cmake).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -79,5 +79,18 @@ tar xzf *.tar.gz
 ```
 
 Keep the extracted directory tree intact so binaries can find their libraries. Archives
-contain the inference tools, headers, shared libraries, CMake files and ggml license.
+contain the inference tools, headers, shared libraries, CMake files, jepa.cpp MIT
+license and ggml license.
 Supply the model separately. CI builds are development snapshots tied to a Git revision.
+
+With the parity fixtures generated, run the package check from the extracted
+archive's parent directory under `build/packages`.
+
+```sh
+python ../../tests/check_package.py jepa-*/ ../sample/model.gguf
+```
+
+This checks both license files, copies the package to a new location,
+links the C ABI 1 suite against the installed target, loads a model and
+runs the CLI. CI also runs the Python and Rust bindings against the
+extracted library on macOS and Linux, plus Swift on macOS.
