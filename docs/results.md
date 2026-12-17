@@ -121,6 +121,39 @@ a complete score at or below 0.668617 ms for 1.5×. The
 [faster earlier product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-sums-fb58013.json) tightens
 this to 0.607600 ms. Both exclude a 1.5× result.
 
+## Metal queue residency
+
+On M3 Max, `9239b8a` registers the indirect command list and its buffers
+once per scoring context on macOS 15 or newer. The context requests
+residency until destruction, including while idle. This can increase
+memory pressure when many contexts coexist. Older systems and failed
+set allocations retain per-encoder declarations. Direct submission and
+persistent rollouts do not use this set.
+
+Both revisions replay 118 commands per synchronous FP32 score. Every
+process verified all 64 costs, selected candidate 26 and recorded a
+maximum absolute error of 0.00008392334. The last two columns summarize
+the median of each statistic over eight processes of 120 warm calls.
+
+| Policy | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Encoder | [0.886292](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queue-957c09e.json) | [0.854458](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuerev-957c09e.json) | 0.876302 | 1.105751 |
+| Queue | [0.861010](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queue-9239b8a.json) | [0.860323](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuerev-9239b8a.json) | 0.860323 | 1.068583 |
+
+Five of eight pairs improved. Separate instrumented runs measured
+[15.34 µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuetimed-957c09e.json)
+and [7.94 µs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-queuetimed-9239b8a.json)
+for encoding. Median GPU time changed from 0.607292 to 0.604719 ms.
+In a separate exploratory AB BA BA AB run of 1,920 scores per process,
+pooled median latency rose from 0.837855 to 0.843667 ms while pooled
+p95 fell from 1.381458 to 1.157541 ms. These measurements show lower
+encoding cost with mixed end-to-end results.
+
+The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-queuetimed-9239b8a.json)
+reached 4033.08 GFLOP/s. The useful work remains 1,653,243,904 FLOPs,
+so 0.614882 ms is a necessary threshold for 1.5× on this evidence.
+All eight candidate medians exceed it.
+
 ## Shared history in the Metal MLP
 
 On M3 Max, `7531558` reduces first-block MLP work on the first two
