@@ -11,9 +11,9 @@ fixtures. The examples below use the same directory layout.
 | V-JEPA | Mean of space-time tubelets with absolute positions | Meta ViT-L/16 and a generated encoder |
 | V-JEPA 2 | Mean of space-time tubelets with 3D RoPE | Meta ViT-L/16 and a generated encoder |
 | LeWM | Projected CLS per frame | Trained Toy Square and generated models |
-| Token WM | Flattened patch grid after spatial pooling | Generated joint and factorized predictors |
-| V-JEPA 2-AC | Flattened frame tokens | Generated action-only models with both RoPE layouts |
-| H-JEPA | One vector per time step at the selected level | Generated three-level hierarchy |
+| Token WM | Flattened patch grid after spatial pooling | Trained factorized predictor and generated joint and factorized predictors |
+| V-JEPA 2-AC | Flattened frame tokens | Trained action-only predictor with a frozen ViT and generated models with both RoPE layouts |
+| H-JEPA | One vector per time step at the selected level | Trained two-level and generated three-level hierarchies |
 
 The video encoder uses the clip length and square grid recorded at conversion. An
 action-conditioned video encoder repeats each still image over one tubelet. The converter
@@ -21,6 +21,53 @@ sums the corresponding kernel taps once. Register tokens, auxiliary heads and st
 conditioning in AC are outside the current format. These tests establish numerical
 compatibility for the listed configurations. They do not measure prediction quality
 on other datasets.
+
+## Trained world model checks
+
+At `bfec1ae`, three small models each trained for one epoch on Toy Square
+with CleanJepa `0f7dcd4` and PyTorch 2.15.0. The AC experiment froze the
+ViT from the 30-epoch LeWM run. It is a CleanJepa training recipe, separate
+from Meta's released video encoder weights. The [full results](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/worlds-bfec1ae.json)
+include checkpoint hashes and all five cost pairs for each device and level.
+
+On the M3 Max, `bench/check_world.py` compared GGUF execution to the original
+checkpoint on fixed Gaussian inputs. Each test encoded frames, rolled out
+all five eight-step trajectories from three initial frames, and scored the
+same five candidates. The hierarchy also checked learned action embeddings,
+state windows and macro-actions. Every value passed with both absolute and
+relative tolerance set to 1e-4. The table shows maximum absolute errors
+across CPU and Metal, rounded up. Cost scales vary by model.
+
+| Model | Trajectory | Cost | Best candidate (zero-based) |
+| --- | ---: | ---: | ---: |
+| Token WM | 5.01e-6 | 1.71e-3 | 2 |
+| V-JEPA 2-AC | 1.67e-6 | 7.16e-7 | 2 |
+| H-JEPA level 1 | 7.63e-6 | 7.33e-4 | 2 |
+| H-JEPA level 2 | 3.64e-6 | 1.15e-5 | 1 |
+
+Run these commands from the jepa.cpp root with a local CleanJepa checkout
+and the 30-epoch checkpoint. Each recipe uses the full Toy Square dataset.
+The AC test reads the complete epoch checkpoint because the recipe's
+pretrained bundle contains only the predictor.
+
+```sh
+data=CleanJepa/toy-square/toy.h5
+python ../CleanJepa/recipes/train_wm.py --preset toy --rep patches --pool 2 --factorized \
+  --data "$data" --epochs 1 --num-workers 0 --save-dir build/token
+python ../CleanJepa/recipes/train_hjepa.py --preset toy --data "$data" \
+  --epochs 1 --num-workers 0 --save-dir build/hjepa
+python ../CleanJepa/recipes/train_vjepa2_ac.py --data "$data" --frameskip 1 --encoder vit \
+  --encoder-ckpt build/trained/epoch_30.pt --pred-dim 64 --pred-depth 2 --pred-heads 4 \
+  --epochs 1 --num-workers 0 --save-dir build/ac
+export JEPA_LIB="$PWD/build/libjepa.dylib"
+for name in token hjepa ac; do
+  python bench/check_world.py "build/$name/epoch_01.pt" --devices CPU MTL0
+done
+```
+
+These checks use the resident ggml trajectory and stepwise ggml scoring.
+Use the separate [latency profile](performance.md) for the specialized LeWM
+scorers.
 
 ## Convert a local checkpoint
 
