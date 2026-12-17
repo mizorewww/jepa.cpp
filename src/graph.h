@@ -49,12 +49,14 @@ struct jepa_context {
     jepa::runtime::device device;
     jepa::runtime::policy score_mode = jepa::runtime::policy::automatic;
     bool reuse_actions = false;
+    bool resident_rollout = false;
     bool fp32 = true;
     bool trace = false;
     bool device_plan = false, replay_noise = false;
     int threads = 1;
     std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;
+    std::unique_ptr<jepa::graph> rollout;
     std::unique_ptr<jepa::kernels::scorer> scorer;
 
     jepa_context(const jepa_model &m, const char *name, int threads);

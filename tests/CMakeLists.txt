@@ -81,6 +81,16 @@ if(JEPA_PARITY)
             list(APPEND binding_env
                 "DYLD_INSERT_LIBRARIES=${clang_resource}/lib/darwin/libclang_rt.asan_osx_dynamic.dylib")
         endif()
+        function(check_trajectory device name folder fixture)
+            add_test(NAME trajectory_${device}_${name} COMMAND ${CMAKE_COMMAND} -E env
+                ${binding_env} JEPA_TRACE_DISPATCH=1 NVIDIA_TF32_OVERRIDE=0 ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/resident_rollout.py ${folder}/model.gguf ${device})
+            set_tests_properties(trajectory_${device}_${name} PROPERTIES FIXTURES_REQUIRED ${fixture})
+        endfunction()
+        check_trajectory(CPU lewm ${sample} reference)
+        if(JEPA_METAL_SCORE)
+            check_trajectory(MTL0 lewm ${sample} reference)
+        endif()
         add_test(NAME hierarchy COMMAND ${CMAKE_COMMAND} -E env
             ${binding_env} ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/tests/hierarchy.py ${sample}/hjepa)

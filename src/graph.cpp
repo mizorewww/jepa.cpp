@@ -24,6 +24,11 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         ggml_backend_dev_backend_reg(ggml_backend_get_device(backend.get()))));
     if (const auto *mode = std::getenv("JEPA_SCORE_MODE"))
         score_mode = jepa::runtime::parse_policy(mode);
+    if (const auto *mode = std::getenv("JEPA_ROLLOUT_MODE")) {
+        resident_rollout = std::string_view(mode) == "resident";
+        require(resident_rollout || std::string_view(mode) == "step",
+                "JEPA_ROLLOUT_MODE must be step or resident");
+    }
     if (const auto *plan = std::getenv("JEPA_PLAN_MODE")) {
         replay_noise = std::string_view(plan) == "replay";
         device_plan = replay_noise || std::string_view(plan) == "resident";

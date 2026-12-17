@@ -161,7 +161,7 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
 }
 
 std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t batch,
-                                       int64_t horizon = 1) {
+                                       int64_t horizon = 1, bool trajectory = false) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
     const int64_t rows = t * batch, n = m.patches;
@@ -188,8 +188,21 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     for (uint32_t i = 0; i < c.pred_depth; ++i)
         modulation.push_back(f.linear("predictor.layers." + std::to_string(i) + ".ada.1", cond));
     auto *input = f.input;
+    auto *sequence = input;
     for (int64_t step = 0; step < horizon; ++step) {
         auto *next = predict(f, m, input, modulation, step);
+        if (trajectory) {
+            // Single-candidate trajectory. Keep every prefix in the graph and
+            // view its final t frames as the next predictor input.
+            sequence = ggml_concat(g, sequence, next, 1);
+            if (step + 1 == horizon) {
+                f.finish(sequence);
+                break;
+            }
+            input =
+                ggml_view_2d(g, sequence, c.dim, t, sequence->nb[1], (step + 1) * sequence->nb[1]);
+            continue;
+        }
         if (step + 1 == horizon) {
             f.finish(next);
             break;
@@ -287,6 +300,22 @@ int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_
         require(actions.data && trajectory.data && n >= h && actions.size % c.action_dim == 0 &&
                     n < SIZE_MAX && trajectory.size == product(n + 1, c.dim),
                 "invalid rollout buffer size");
+        const size_t horizon = n + 1 - h;
+        if (ctx->resident_rollout && horizon > 1) {
+            const auto steps =
+                runtime::graph_steps(runtime::policy::resident, ctx->device, false,
+                                     {1, h, c.history, horizon, c.pred_depth, c.dim,
+                                      !ctx->model.ac && !ctx->model.token, ctx->fp32});
+            auto &graph = ctx->rollout;
+            if (!graph || size_t(graph->horizon) != steps) {
+                graph = build_predictor(*ctx, h, 1, steps, true);
+                if (ctx->trace)
+                    std::fprintf(stderr, "jepa: executor=ggml rollout_steps=%zu history=%zu\n",
+                                 steps, h);
+            }
+            graph->run(states.data, trajectory.data, actions.data);
+            return;
+        }
         simulate(*ctx, states.data, h, actions.data, actions.data + (h - 1) * c.action_dim, 1,
                  n + 1 - h, trajectory.data, nullptr, nullptr);
     });
