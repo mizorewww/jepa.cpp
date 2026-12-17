@@ -312,8 +312,15 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
 int main(int argc, char **argv) {
     try {
         profile.enabled = argc == 2 && std::string(argv[1]) == "--profile";
+#ifdef __HIPCC__
+        const bool compare_qkv = argc == 2 && std::string(argv[1]) == "--profile-qkv";
+        profile.enabled = profile.enabled || compare_qkv;
+        constexpr auto usage = "usage: test-gpu-projection [--profile|--profile-qkv]";
+#else
+        constexpr auto usage = "usage: test-gpu-projection [--profile]";
+#endif
         if (argc != 1 && !profile.enabled)
-            throw std::invalid_argument("usage: test-gpu-projection [--profile]");
+            throw std::invalid_argument(usage);
         int devices = 0;
         check(GPU(GetDeviceCount)(&devices), "GetDeviceCount");
         if (devices <= 0) {
@@ -324,6 +331,27 @@ int main(int argc, char **argv) {
 
         std::uint64_t state = 0x4a455041475055ULL;
         double worst = 0.0;
+#ifdef __HIPCC__
+        if (compare_qkv) {
+            // Balance every position and every ordered transition within a
+            // triplet. Reset the RNG so all kernels see the same inputs.
+            int order[] = {0, 1, 2};
+            do {
+                for (int skip : order) {
+                    auto seed = state;
+                    const bool ok =
+                        skip == 0   ? check_case<768, D, 1>(H * B, seed, worst)
+                        : skip == 1 ? check_case<768, D, 1, false, false, 1>(H * B, seed, worst)
+                                    : check_case<768, D, 1, false, false, 2>(H * B, seed, worst);
+                    if (!ok)
+                        return 1;
+                }
+            } while (std::next_permutation(order, order + 3));
+            profile.report();
+            std::fprintf(stderr, "max_abs=%.9g\n", worst);
+            return 0;
+        }
+#endif
 #ifndef __HIPCC__
         std::uint64_t attention_state = 0x4a4550414154544eULL;
         if (!check_attention<false>(attention_state, worst) ||
