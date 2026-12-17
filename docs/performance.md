@@ -257,11 +257,14 @@ On Linux x86-64, build with `JEPA_AVX512=ON` and select the specialized CPU
 scorer on a processor with AVX-512F and FMA. Use 1, 2, 4 or 8 workers. Each
 owns a multiple of eight candidates, a private activation workspace and a
 complete eight-step loop. All workers share read-only FP32 weights packed in
-32-channel panels. Each worker expands 128 MLP channels, applies GELU and
+32-channel panels. Each worker reads two panels together so that each input
+broadcast feeds four 16-lane FMAs. The first block uses groups of six rows.
+The second block and prediction head use four. Each worker expands 64 MLP
+channels, applies the same degree-five GELU polynomial and
 contracts those channels before moving on. The contraction retains the full
 2048-channel weight stride and adds its bias once. Attention reuses the same
 scratch allocation for its 512 key and value channels. See the [paired and
-continuous measurements](results.md#tiled-zen-4-mlp).
+continuous measurements](results.md#zen-4-panel-pairs).
 Workers sleep between calls. The default ggml scorer still
 works on processors without AVX-512. The parity test skips unsupported CPUs.
 

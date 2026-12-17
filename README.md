@@ -115,6 +115,11 @@ projecting three attention frames in parallel reduced the warm median
 from 0.3240 to 0.3143 ms. All four paired medians improved. The slowest
 p95 was 0.338 ms with the new kernel.
 
+On [Zen 4 with eight workers](https://mizorewww.github.io/jepa.cpp/results/#zen-4-panel-pairs),
+processing two weight panels together reduced the warm median from
+2.5623 to 2.4965 ms. A separate 7,680-call run had a median of 2.9477 ms
+as reported clock speeds fell. Sustained latency can exceed the budget.
+
 In a [later comparison on Z1 Extreme](https://mizorewww.github.io/jepa.cpp/results/#eight-row-hip-mlp),
 letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require

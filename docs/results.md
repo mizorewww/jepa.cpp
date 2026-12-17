@@ -81,6 +81,64 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Zen 4 panel pairs
+
+At `d44d971` the AVX-512 MLP reuses a broadcast across two packed
+32-channel weight panels. This halves the number of input broadcasts
+for each row. It preserves the dense work count, FP32 accumulation order
+and GELU polynomial. All eight supported MLP row counts passed the
+FP64 comparison. The largest error across the projection tests was
+0.000003773.
+
+On a Z1 Extreme with eight workers pinned to CPUs 0–7, the warm median
+fell **2.57%** from 2.562271 to 2.496503 ms. All four pairs improved.
+Each process scored 120 batches of the frozen workload. The largest
+absolute cost error was 0.00006104. The [conditional Zen 4
+ceiling](#compact-zen-4-queries) still gives a 1.318662 ms floor
+and a 1.977993 ms target. The new median is 1.893× that floor.
+
+| Library and samples | Four medians (ms) | p95 range (ms) | Passed |
+| --- | --- | --- | --- |
+| [A · beadd36](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-panels-beadd36.json) | 2.5717 / 2.5625 / 2.5621 / 2.5579 | 2.573–2.701 | 4/4 |
+| [B · d44d971](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-panels-d44d971.json) | 2.4995 / 2.4935 / 2.5004 / 2.4907 | 2.521–2.546 | 4/4 |
+
+### Sustained scoring on Zen 4
+
+An initial 1,920-call run of B had a 2.4972 ms median and a 2.9388 ms
+p95. We then ran two groups of four processes, each with 1,920 calls.
+The first process in each group ran faster than later processes,
+regardless of which version started. The [nine raw
+traces](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-panels.json)
+include the initial diagnostic. Each row below follows launch order.
+
+| Group | First median (ms) | Second | Third | Fourth |
+| --- | ---: | ---: | ---: | ---: |
+| A B B A | 2.5591 | 2.9191 | 2.9532 | 3.0288 |
+| B A A B | 2.5286 | 3.0432 | 3.0399 | 2.9860 |
+
+A [separate 7,680-call B run](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-clocks.json)
+had a 2.9477 ms median and a 2.9852 ms p95. A sampler on CPU 15 read
+Linux `scaling_cur_freq` for CPUs 0–7 and the `k10temp` temperature
+sensor about every 100 ms. Across the first and last 960-call windows
+the median reported frequency fell from 3,219 to 2,715 MHz while latency
+rose from 2.4955 to 2.9741 ms. The clocks help explain the timing change.
+They cannot identify the cause of the frequency drop or establish a
+hardware ceiling. We left power and clock settings unchanged.
+
+The sampler starts at process launch. We estimate the window boundaries
+by summing call times and exclude 100 ms at each edge when aggregating
+clock readings. The report tests print all eight windows. To reproduce
+the warm score check and the sustained workload, use the same FP32 model
+and reference as the [latency profile](performance.md#frozen-latency-profile).
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/zen4-cpu-panels-*.json
+JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1 JEPA_BENCH_SAMPLES=1 \
+  JEPA_BENCH_EXPECT_LIBRARY="$PWD/build/libjepa.so" LD_LIBRARY_PATH="$PWD/build" \
+  taskset -c 0-7 build/jepa-bench model.gguf CPU 8 64 8 7680 reference64.bin
+```
+
 ## Parallel CUDA frame projections
 
 At `0c03bd3` the CUDA scorer projects all three frames of an attention head
