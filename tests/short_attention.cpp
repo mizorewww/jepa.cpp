@@ -249,7 +249,7 @@ bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
 }
 
 bool check_compact(rng &gen) {
-    for (int groups : {1, 8, 24, 64}) {
+    for (int groups : {1, 2, 8, 16, 24, 32, 64}) {
         for (float scale : {0.f, 1.f, 40.f}) {
             std::vector<float> qkv(groups * 3 * 768);
             for (auto &x : qkv)
@@ -267,6 +267,15 @@ bool check_compact(rng &gen) {
                 std::vector<float> out(groups * (last ? 1 : 3) * 256,
                                        std::numeric_limits<float>::quiet_NaN());
                 jepa::compact_attention(q.data(), kv.data(), out.data(), groups, last);
+                // Right-align queries in a guarded, deliberately unaligned output.
+                std::vector<float> shared(out.size() + 2, std::numeric_limits<float>::quiet_NaN());
+                auto *dst = shared.data() + 1;
+                auto *queries = dst + out.size() - q.size();
+                std::copy(q.begin(), q.end(), queries);
+                jepa::compact_attention(queries, kv.data(), dst, groups, last);
+                if (!std::isnan(shared.front()) || !std::isnan(shared.back()) ||
+                    std::memcmp(out.data(), dst, out.size() * sizeof(float)) != 0)
+                    return false;
                 for (size_t i = 0; i < out.size(); ++i) {
                     double expected = ref[last ? (3 * (i / 256) + 2) * 256 + i % 256 : i];
                     if (!std::isfinite(out[i]) ||

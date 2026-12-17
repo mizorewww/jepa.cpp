@@ -69,7 +69,11 @@ inline void short_attention(const float *qkv, float *out, size_t groups, size_t 
 
 // Three causal frames, four heads of 64 channels. Q contains only the
 // last one or two queries per candidate. KV holds all [group,3,2,256]
-// rows. Output is [group,1 or 3,256]. Buffers are contiguous and disjoint.
+// rows. Output is [group,1 or 3,256]. KV is disjoint. Queries may occupy
+// the tail of the output buffer. For G groups, query 2g + f - 1 resides
+// at row G + 2g + f - 1 >= 3g + f for frame f in {1,2}. Last-only rows
+// coincide with their queries. Process rows in order and finish reading
+// each head before writing it. No other overlap is supported.
 inline void compact_attention(const float *queries, const float *keys_values, float *out,
                               int groups, bool last) {
     for (int i = 0; i < (last ? groups : groups * 3); ++i) {
