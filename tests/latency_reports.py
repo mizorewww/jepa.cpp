@@ -1133,9 +1133,12 @@ def check_clock_windows(label, source):
         or not math.isclose(sorted(times)[7295], data["p95_ms"], abs_tol=1e-6)
     ):
         raise AssertionError("invalid clock diagnostic score summary")
+    pairs = data.get("smt_pairs")
+    if data["revision"] == "a6d8b52" and pairs != [[i, i + 8] for i in range(8)]:
+        raise AssertionError("unexpected SMT topology")
     previous = -1
     for stamp, khz, temperature in data["telemetry"]:
-        if not (previous < stamp < previous + 200 and len(khz) == 8):
+        if not (previous < stamp < previous + 200 and len(khz) == (16 if pairs else 8)):
             raise AssertionError("missing clock sample")
         if not all(math.isfinite(x) and x > 0 for x in khz + [temperature]):
             raise AssertionError("invalid sensor reading")
@@ -1151,12 +1154,13 @@ def check_clock_windows(label, source):
             freq / 1000
             for stamp, khz, _ in data["telemetry"]
             if start + 100 <= stamp < stop - 100
-            for freq in khz
+            for freq in ([max(khz[a], khz[b]) for a, b in pairs] if pairs else khz)
         ]
         print("window", offset, "ms", statistics.median(window), "MHz", statistics.median(rates))
         start = stop
 
 
+check_clock_windows("zen4-clocks-a6d8b52.json", "zen4-cpu-a6d8b52.json")
 check_clock_windows("zen4-clocks.json", "zen4-cpu-panels-d44d971.json")
 check_clock_windows("zen4-clocks-2af37d0.json", "zen4-cpu-short4-2af37d0.json")
 check_zen_panels()
@@ -1543,7 +1547,7 @@ for record in (dynamic, fixed):
         raise AssertionError("unexpected Metal instrumentation")
 
 
-for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
+for revision in ("08890c9", "f9e32bd", "beadd36", "a6d8b52", "af4dd10"):
     challenge = []
     initial_records = []
     for target in PROFILE["targets"]:
@@ -1554,7 +1558,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
         if revision == "beadd36" and target == "m3-max-metal":
             if any(run.get("metal_indirect_commands") != 125 for run in data["series"]):
                 raise AssertionError("challenge skipped Metal replay")
-        if revision == "af4dd10":
+        if revision in ("af4dd10", "a6d8b52"):
             initial = json.loads(path.with_name(f"{target}-initial-{revision}.json").read_text())
             initial_records.append(initial)
             runs = initial["series"] + data["series"]
@@ -1564,12 +1568,27 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
                 "4090-laptop": {"cuda_qkv_queries": 3},
                 "z1-extreme": {"hip_qkv_queries": 3},
             }.get(target, {})
+            if revision == "a6d8b52":
+                expected = {
+                    "m3-max-cpu": {"apple_last_queries": [18, 33] + [16] * 6},
+                    "m3-max-metal": {"metal_indirect_commands": 102, "metal_qkv_queries": 3},
+                    "4090-laptop": {"gpu_modulation_grids": 1, "gpu_action_rows": [514, 544]},
+                    "z1-extreme": {"hip_qkv_queries": 3, "gpu_action_rows": [514, 544]},
+                    "zen4-cpu": {"avx512_action_rows": [66, 66], "avx512_condition_rows": 4},
+                }[target]
             if any(r["mode"] != "specialized" or any(r.get(k) != v for k, v in expected.items()) for r in runs):
                 raise AssertionError("incorrect challenge schedule")
         challenge.append(data)
     check_challenge(challenge, initial_records or None)
-    if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
-        raise AssertionError(f"archived challenge {revision} missed a median")
+    misses = {
+        (data["target"], i)
+        for data in challenge
+        for i, run in enumerate(data["series"], 1)
+        if not run["met_latency_target"]
+    }
+    expected_misses = {("zen4-cpu", 3), ("zen4-cpu", 4)} if revision == "a6d8b52" else set()
+    if misses != expected_misses:
+        raise AssertionError(f"unexpected challenge verdicts for {revision}")
     for backend, order in (
         ("apple", ["cpu-4", "metal"]),
         ("cuda", ["cuda", "cuda-packed", "cuda-tiled"]),
@@ -1577,7 +1596,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
     ):
         path = bench / "results" / f"{backend}-products-{revision}.json"
         products = json.loads(path.read_text())["series"]
-        if revision == "af4dd10" and backend != "apple":
+        if revision in ("af4dd10", "a6d8b52") and backend != "apple":
             order.append(backend + "-wide")
         if [run["target"] for run in products] != order * 2:
             raise AssertionError(f"expected two complete product rounds in {path.name}")

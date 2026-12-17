@@ -39,6 +39,72 @@ python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
     bench/results/m3-max-metal-act16-b7cf673.json
 ```
 
+## Five-device recheck with shared history
+
+We repeated the [earlier protocol](#five-device-recheck) at `a6d8b52`
+with the same FP32 LeWM 30-epoch S64 H3 K8 D64 model and inputs.
+All 25 processes checked 64 costs and chose candidate 26. Initial
+medians exclude the first call. Each warm column reports the median
+of that statistic across four new 120-call processes.
+
+| Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.378693](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-initial-a6d8b52.json) | [0.304885](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-a6d8b52.json) | 0.312783 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.642516](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-initial-a6d8b52.json) | [1.642464](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-a6d8b52.json) | 3.244358 | 2.70 | 4/4 |
+| M3 Max Metal | [0.734374](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-initial-a6d8b52.json) | [0.732240](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-a6d8b52.json) | 2.491146 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.574458](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-initial-a6d8b52.json) | [1.568614](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-a6d8b52.json) | 1.659375 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.354129](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-initial-a6d8b52.json) | [2.592807](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-a6d8b52.json) | 2.775346 | 2.60 | 2/4 |
+
+The warm gate failed. Zen 4 recorded 2.361488, 2.434176, 2.751437 and
+2.759548 ms. Its aggregate median hides the last two misses. The separate
+initial CUDA miss does not enter the warm gate. To reproduce the audit,
+run the following from the repository root. Exit status 1 reports the
+two warm misses.
+
+```sh
+python bench/report.py --challenge \
+    bench/results/4090-laptop-a6d8b52.json bench/results/z1-extreme-a6d8b52.json \
+    bench/results/m3-max-metal-a6d8b52.json bench/results/m3-max-cpu-a6d8b52.json \
+    bench/results/zen4-cpu-a6d8b52.json --initial bench/results/*-initial-a6d8b52.json
+```
+
+We also collected two complete product rounds on
+[Apple silicon](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-a6d8b52.json),
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-a6d8b52.json) and
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-a6d8b52.json).
+Using only these same-revision probes, the necessary ceilings for
+1.5× were 1.464727 ms on Apple CPU, 0.579968 ms on Metal, 0.116788 ms
+on CUDA and 1.417577 ms on ROCm. All four warm processes on each
+device exceeded its ceiling. On Zen 4, the [conditional peak](#a-conditional-ceiling-for-zen-4)
+of 1,314.56 GFLOP/s and 1,627,918,336 useful FLOPs give a compute
+bound of 1.238375 ms and a 1.5× budget of 1.857563 ms.
+
+### Zen 4 frequency during continuous scoring
+
+A separate [7,680-call diagnostic](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-clocks-a6d8b52.json)
+used the same CPU library, eight workers and all 16 logical CPUs.
+We sampled Linux `scaling_cur_freq` and `k10temp` about every 80 ms
+starting at launch. For each pair of SMT siblings we kept the higher
+reported frequency. The table takes the median across cores and samples
+after trimming 100 ms at both ends of each window to allow for setup.
+These readings approximate operating frequency. They do not identify
+the cause of a change.
+
+| Calls | Median score (ms) | Median MHz |
+| --- | ---: | ---: |
+| 1–960 | 2.365288 | 3,192 |
+| 961–1,920 | 2.359252 | 3,193 |
+| 1,921–2,880 | 2.357799 | 3,193 |
+| 2,881–3,840 | 2.760405 | 2,735 |
+| 3,841–4,800 | 2.771855 | 2,715 |
+| 4,801–5,760 | 2.783057 | 2,714 |
+| 5,761–6,720 | 2.773484 | 2,715 |
+| 6,721–7,680 | 2.771811 | 2,715 |
+
+The full median was 2.757529 ms and p95 was 2.812655 ms. The final
+window would need a 6.2% latency reduction to meet the 2.60 ms budget
+at the observed frequency.
+
 ## Five-device recheck
 
 At `af4dd10`, each target ran a separate initial process and then
