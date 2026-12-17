@@ -22,8 +22,10 @@ struct accelerate {
     }
 
     template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {
-        mm(n * H, 768, D, v.h.data(), qkv, v.qkv.data());
-        short_attention(v.qkv.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+        // QKV is dead before the MLP needs the same per-worker storage.
+        static_assert(scratch_width >= 768);
+        mm(n * H, 768, D, v.h.data(), qkv, v.hidden.data());
+        short_attention(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
         if (layer) {
             for (int i = 0; i < n; ++i)
                 std::copy_n(v.mixed.data() + (i * H + H - 1) * 256, 256, v.mixed.data() + i * 256);

@@ -59,11 +59,10 @@ template <class Projection> struct cpu_score : scorer {
     predictor64 w;
     int workers;
     struct workspace {
-        std::vector<float> act, actions, mod[2], history, x, h, qkv, mixed, hidden, proj;
+        std::vector<float> act, actions, mod[2], history, x, h, mixed, hidden, proj;
         explicit workspace(int n)
             : act(n * T * D), actions(n * T * D), history(n * H * D), x(n * H * D), h(n * H * D),
-              qkv(n * H * 768), mixed(n * H * 256), hidden(n * H * Projection::scratch_width),
-              proj(n * H * D) {
+              mixed(n * H * 256), hidden(n * H * Projection::scratch_width), proj(n * H * D) {
             for (auto &m : mod)
                 m.resize(n * T * 384);
         }

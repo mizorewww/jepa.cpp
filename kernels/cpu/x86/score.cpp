@@ -24,10 +24,12 @@ struct packed_projection {
         for (int i = 0; i < n; ++i)
             std::copy_n(v.h.data() + (i * H + H - count) * D, count * D,
                         v.mixed.data() + i * count * D);
-        mm(n * count, 256, D, v.mixed.data(), qkv, v.qkv.data());
+        // Action embedding has finished. Its workspace fits two queries per candidate.
+        static_assert(T * D >= 2 * 256);
+        mm(n * count, 256, D, v.mixed.data(), qkv, v.act.data());
         // The panel boundary at channel 256 separates Q from K and V.
         mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
-        compact_attention(v.qkv.data(), v.hidden.data(), v.mixed.data(), n, layer != 0);
+        compact_attention(v.act.data(), v.hidden.data(), v.mixed.data(), n, layer != 0);
     }
     static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {
         avx512::mlp(rows, x, up.weight, up.bias, down.weight, down.bias, hidden, out);
