@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace jepa::kernels::cpu {
@@ -69,9 +70,14 @@ template <class Projection> struct cpu_score : scorer {
     std::vector<workspace> buffers;
     std::vector<std::vector<float>> packed;
     void pack(affine &a, int n, int k) {
-        auto &v = packed.emplace_back(n * k);
-        Projection::pack(a.weight, v.data(), n, k);
-        a.weight = v.data();
+        // Keep 16-float panel loads within one cache line. Reserve enough
+        // scalar padding to advance to any 64-byte boundary.
+        auto &v = packed.emplace_back(n * k + 15);
+        void *start = v.data();
+        size_t bytes = v.size() * sizeof(float);
+        auto *dst = static_cast<float *>(std::align(64, n * k * sizeof(float), start, bytes));
+        Projection::pack(a.weight, dst, n, k);
+        a.weight = dst;
     }
     cpu_score(predictor64 weights, int n) : w(weights), workers(n) {
         pack(w.action_in, D, 2);
