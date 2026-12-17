@@ -242,15 +242,27 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
     out[i] = norm64(a, 1e-5f) * gain[lane] + offset[lane];
 }
 
-kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
-                      device const float2 *bias, device const float2 *mod, device const float2 *mb,
-                      device const float2 *gain, device const float2 *offset,
-                      device const float2 *pos, device float2 *history,
-                      device const float2 *next_mod, device const float2 *next_bias,
-                      constant uint *cfg, uint i [[thread_position_in_grid]]) {
-    condition_tile(state, out, proj, bias, mod, mb, gain, offset, pos, history, next_mod, next_bias,
-                   uint4(cfg[0], cfg[1], cfg[2], cfg[3]), i, cfg[4]);
-}
+// The recorded schedule fixes the residual source, layer and split count.
+// Only the rollout step and shared prefix vary within a pipeline. Keep the
+// generic entry for independent reduction-order tests with arbitrary splits.
+#define JEPA_CONDITION(NAME, BRANCH, LAYER, PARTS)                                                 \
+    kernel void NAME(device float2 *state, device float2 *out, device const float2 *proj,          \
+                     device const float2 *bias, device const float2 *mod, device const float2 *mb, \
+                     device const float2 *gain, device const float2 *offset,                       \
+                     device const float2 *pos, device float2 *history,                             \
+                     device const float2 *next_mod, device const float2 *next_bias,                \
+                     constant uint *cfg, uint i [[thread_position_in_grid]]) {                     \
+        condition_tile(state, out, proj, bias, mod, mb, gain, offset, pos, history, next_mod,      \
+                       next_bias, uint4(BRANCH, LAYER, cfg[2], PARTS), i, cfg[4]);                 \
+    }
+
+JEPA_CONDITION(condition, cfg[0], cfg[1], cfg[3])
+JEPA_CONDITION(condition_history, 0, 0, 16)
+JEPA_CONDITION(condition_attention_full, 1, 0, 4)
+JEPA_CONDITION(condition_attention_last, 1, 1, 8)
+JEPA_CONDITION(condition_mlp_full, 2, 0, 16)
+JEPA_CONDITION(condition_mlp_last, 2, 1, 16)
+#undef JEPA_CONDITION
 
 inline void attention_tile(device const float2 *qkv, device float2 *out, uint last, uint i) {
     uint row = i / 128, t = last ? 2 : row / B;

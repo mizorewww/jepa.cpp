@@ -178,6 +178,7 @@ for path in sorted((bench / "results").glob("*.json")):
             direct.pop("metal_qkv_queries", None)
             direct.pop("metal_mlp_rows", None)
             direct.pop("metal_residency", None)
+            direct.pop("metal_condition_pipelines", None)
             persistent = direct | {"mode": "persistent", "trace": trace}
             audit(persistent)
             audit(persistent | {"metal_qkv_queries": 4})
@@ -190,6 +191,11 @@ for path in sorted((bench / "results").glob("*.json")):
                 rows = [[66, 80], [129, 136]]
                 shared = compact | {"metal_mlp_rows": rows}
                 audit(shared)
+                audit(shared | {"metal_condition_pipelines": 5})
+                check_rejection(direct, metal_condition_pipelines=5)
+                check_rejection(persistent, metal_qkv_queries=4, metal_condition_pipelines=5)
+                for bad in (True, 5.0, 1, 4, 6):
+                    check_rejection(shared, metal_condition_pipelines=bad)
                 for policy in ("encoder", "queue"):
                     audit(shared | {"metal_residency": policy})
                     check_rejection(shared, metal_residency=policy, metal_indirect_commands=0)

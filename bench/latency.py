@@ -203,6 +203,12 @@ def main():
         if mlp != ["jepa: metal mlp_rows=66,129 padded=80,136"]:
             raise SystemExit("unexpected Metal MLP schedule")
         record["metal_mlp_rows"] = [[66, 80], [129, 136]]
+    conditions = [line for line in result.stderr.splitlines()
+                  if line.startswith("jepa: metal condition_pipelines=")]
+    if conditions:
+        if conditions != ["jepa: metal condition_pipelines=5"]:
+            raise SystemExit("unexpected Metal condition schedule")
+        record["metal_condition_pipelines"] = 5
     queries = re.findall(r"^jepa: metal qkv_queries=(\d+)$", result.stderr, re.MULTILINE)
     if queries:
         if len(queries) != 1:

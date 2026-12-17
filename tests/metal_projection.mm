@@ -580,18 +580,32 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         if (!reduction || reduction.threadExecutionWidth != 32)
             throw std::runtime_error("Metal reduction unavailable");
         check_sums(queue, reduction);
-        check_condition(queue, reduction, "history_initial", 0, 0, 0);
+        auto specialized = [&](NSString *name) {
+            auto function = [lib newFunctionWithName:name];
+            if (!function)
+                throw std::runtime_error("missing Metal condition specialization");
+            NSError *error = nil;
+            auto pipeline = [device newComputePipelineStateWithFunction:function error:&error];
+            if (!pipeline || pipeline.threadExecutionWidth != 32)
+                throw std::runtime_error("Metal condition specialization unavailable");
+            return pipeline;
+        };
+        auto history = specialized(@"condition_history");
+        auto mlp_full = specialized(@"condition_mlp_full");
+        check_condition(queue, history, "history_initial", 0, 0, 0);
         // Exercise every destination slot and wraparound, timing only the final step.
         if (!profile.enabled)
             for (unsigned step = 1; step < 7; ++step)
-                check_condition(queue, reduction, "history_rotate", 0, 0, step);
-        check_condition(queue, reduction, "history_rotate", 0, 0, 7);
-        check_condition(queue, reduction, "attention_residual", 1, 0, 7);
-        check_condition(queue, reduction, "attention_residual", 1, 1, 7);
-        check_condition(queue, reduction, "mlp_shared_two", 2, 0, 0);
-        check_condition(queue, reduction, "mlp_shared_one", 2, 0, 1);
-        check_condition(queue, reduction, "mlp_residual", 2, 0, 7);
-        check_condition(queue, reduction, "mlp_residual", 2, 1, 7);
+                check_condition(queue, history, "history_rotate", 0, 0, step);
+        check_condition(queue, history, "history_rotate", 0, 0, 7);
+        check_condition(queue, specialized(@"condition_attention_full"), "attention_residual", 1, 0,
+                        7);
+        check_condition(queue, specialized(@"condition_attention_last"), "attention_residual", 1, 1,
+                        7);
+        check_condition(queue, mlp_full, "mlp_shared_two", 2, 0, 0);
+        check_condition(queue, mlp_full, "mlp_shared_one", 2, 0, 1);
+        check_condition(queue, mlp_full, "mlp_residual", 2, 0, 7);
+        check_condition(queue, specialized(@"condition_mlp_last"), "mlp_residual", 2, 1, 7);
         auto mlp = [lib newFunctionWithName:@"fused_mlp"];
         if (!mlp)
             throw std::runtime_error("missing Metal MLP");

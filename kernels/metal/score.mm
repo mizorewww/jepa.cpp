@@ -157,8 +157,8 @@ struct recorded_score {
 // Pipeline states depend on the device and shader schedule only. Encoders,
 // command queues, bound resources and all model data stay with the scorer.
 struct score_pipelines {
-    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, finish,
-        draw, update;
+    pipeline prepare, product, packed_product, fused_mlp, activate, attention, finish, draw, update;
+    pipeline history, attention_residual[2], mlp_residual[2];
     pipeline rollout = nil;
     unsigned rollout_threads = 0;
     bool indirect;
@@ -216,7 +216,11 @@ struct score_pipelines {
             // The FP32 persistent kernel executes these stages internally.
             packed_product = compile(@"packed_product");
             fused_mlp = compile(@"fused_mlp");
-            condition = compile(@"condition");
+            history = compile(@"condition_history");
+            attention_residual[0] = compile(@"condition_attention_full");
+            attention_residual[1] = compile(@"condition_attention_last");
+            mlp_residual[0] = compile(@"condition_mlp_full");
+            mlp_residual[1] = compile(@"condition_mlp_last");
             attention = compile(@"attention");
             finish = compile(@"finish");
         }
@@ -419,7 +423,8 @@ struct metal_score final : scorer {
             }
             if (std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr,
-                             "jepa: metal qkv_queries=4\njepa: metal indirect_commands=%u\n",
+                             "jepa: metal condition_pipelines=5\njepa: metal qkv_queries=4\n"
+                             "jepa: metal indirect_commands=%u\n",
                              recording.count);
             if (!hidden && std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr, "jepa: metal mlp_rows=66,129 padded=80,136\n");
@@ -487,12 +492,15 @@ struct metal_score final : scorer {
                 // just 24 or 8 SIMD groups. The residual already reduces the
                 // partial rows, using the same workspace as the wider MLP.
                 constexpr unsigned projection_parts[] = {4, 8};
-                static_assert(projection_parts[0] <= splits && projection_parts[1] <= splits);
+                // Match the fixed split counts of the five condition entry points.
+                static_assert(projection_parts[0] == 4 && projection_parts[1] == 8 && splits == 16);
                 auto norm = [&](unsigned branch, affine weights, const float *bias) {
-                    enc.bind(programs->condition,
-                             {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
-                              get(weights.weight), get(weights.bias), get(w.position), history,
-                              mod[1], get(w.block[1].modulation.bias)});
+                    auto pipeline = branch == 0   ? programs->history
+                                    : branch == 1 ? programs->attention_residual[l]
+                                                  : programs->mlp_residual[l];
+                    enc.bind(pipeline, {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
+                                        get(weights.weight), get(weights.bias), get(w.position),
+                                        history, mod[1], get(w.block[1].modulation.bias)});
                     unsigned cfg[] = {branch, l, t, branch == 1 ? projection_parts[l] : splits,
                                       branch == 2 ? common : 0};
                     enc.constant(12, cfg);
