@@ -89,8 +89,8 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-hip-recheck)
-at `fb44f73`. Each process measures 120 synchronous FP32 calls on the
+All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-grouped-hip-recheck)
+at `6e4afa2`. Each process measures 120 synchronous FP32 calls on the
 same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
 sequences of eight actions from three 64-channel states and returns all
 64 costs. Timing includes transfers and excludes image encoding and
@@ -98,11 +98,11 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.373433](bench/results/4090-laptop-initial-fb44f73.json) | [0.298988](bench/results/4090-laptop-fb44f73.json) | 0.306310 | 0.35 | 4/4 |
-| Z1 Extreme ROCm | [1.551314](bench/results/z1-extreme-initial-fb44f73.json) | [1.553249](bench/results/z1-extreme-fb44f73.json) | 3.092313 | 2.70 | 4/4 |
-| M3 Max Metal | [0.743062](bench/results/m3-max-metal-initial-fb44f73.json) | [0.738271](bench/results/m3-max-metal-fb44f73.json) | 2.252416 | 1.50 | 4/4 |
-| M3 Max CPU, 4 workers | [1.570146](bench/results/m3-max-cpu-initial-fb44f73.json) | [1.565343](bench/results/m3-max-cpu-fb44f73.json) | 1.666583 | 2.70 | 4/4 |
-| Zen 4 CPU, 8 workers | [2.314820](bench/results/zen4-cpu-initial-fb44f73.json) | [2.330675](bench/results/zen4-cpu-fb44f73.json) | 2.365799 | 2.60 | 4/4 |
+| RTX 4090 Laptop CUDA | [0.373086](bench/results/4090-laptop-initial-6e4afa2.json) | [0.299430](bench/results/4090-laptop-6e4afa2.json) | 0.299988 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.512952](bench/results/z1-extreme-initial-6e4afa2.json) | [1.518181](bench/results/z1-extreme-6e4afa2.json) | 3.063198 | 2.70 | 4/4 |
+| M3 Max Metal | [0.747208](bench/results/m3-max-metal-initial-6e4afa2.json) | [0.730771](bench/results/m3-max-metal-6e4afa2.json) | 2.314958 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.554750](bench/results/m3-max-cpu-initial-6e4afa2.json) | [1.565656](bench/results/m3-max-cpu-6e4afa2.json) | 1.646312 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.317287](bench/results/zen4-cpu-initial-6e4afa2.json) | [2.317776](bench/results/zen4-cpu-6e4afa2.json) | 2.340978 | 2.60 | 4/4 |
 
 **20 of 20 warm process medians passed.** The warm columns give the
 median of each statistic across four processes. CUDA missed its target

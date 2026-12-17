@@ -5,6 +5,68 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device grouped HIP recheck
+
+At `6e4afa2`, **20 of 20 warm medians passed** the absolute
+[five-device test](#five-device-recheck). Each of the 25 processes
+including the five initial diagnostics verified 64 costs and selected
+candidate 26. The largest absolute error was 8.392334 × 10⁻⁵.
+The workload was the trained 30-epoch LeWM Toy Square model, synchronous
+FP32 S64 H3 K8 D64. Each process timed 120 calls after the first call
+and three warmups. Warm columns show the median of each statistic
+over four processes. The separate initial column also reports a process
+median, with first-call latency in the linked files.
+
+| Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.373086](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-initial-6e4afa2.json) | [0.299430](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-6e4afa2.json) | 0.299988 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.512952](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-initial-6e4afa2.json) | [1.518181](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-6e4afa2.json) | 3.063198 | 2.70 | 4/4 |
+| M3 Max Metal | [0.747208](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-initial-6e4afa2.json) | [0.730771](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-6e4afa2.json) | 2.314958 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.554750](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-initial-6e4afa2.json) | [1.565656](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-6e4afa2.json) | 1.646312 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.317287](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-initial-6e4afa2.json) | [2.317776](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-6e4afa2.json) | 2.340978 | 2.60 | 4/4 |
+
+On Linux the order was Zen 4, CUDA, ROCm. Zen 4 used CPUs 0–7, one
+thread per core, and 360 additional scores between the initial and
+warm measurements. The GPU paths ran their product probe between
+phases. Apple CPU preceded Metal, each with an Apple product probe
+between phases. CUDA missed the initial budget. Metal and ROCm p95
+exceeded their median targets. This gate measures short runs.
+
+All 20 warm processes missed the independent 1.5× test. Same-revision
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-6e4afa2.json),
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-6e4afa2.json) and
+[Apple](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-6e4afa2.json) product measurements give
+necessary median limits of 0.117101 ms on CUDA, 1.428673 ms on ROCm,
+0.617479 ms on Metal and 1.467798 ms on Apple CPU.
+The [conditional Zen 4 limit](#shared-kv-on-zen-4) is 1.830211 ms.
+These throughput witnesses can exclude the goal but cannot certify it.
+
+The [grouped HIP](#grouped-hip-mlp-blocks) and
+[NEON cutoff](#direct-neon-gelu-cutoff) experiments used these same
+HIP and Apple libraries by digest. Earlier runs of identical product
+executables tighten the limits further. The last column is the reduction
+required from the warm median to reach each necessary limit.
+A faster product probe could increase the required reduction again.
+
+| Device | Strongest necessary limit (ms) | Required reduction |
+| --- | ---: | ---: |
+| CUDA | [0.116774](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-74e0afe.json) | 61.00% |
+| ROCm | [1.401178](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-short4-390cb5b.json) | 7.71% |
+| Metal | [0.562641](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-bias-3343764.json) | 23.01% |
+| Apple CPU | [1.223196](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-bias-3343764.json) | 21.87% |
+| Zen 4 CPU | [1.830211](#shared-kv-on-zen-4) | 21.04% |
+
+Use [compute_gap.py](performance.md#check-compute-gap-evidence) with the
+matching product and score files above and pass the earlier probe as
+`--also-product`. Zen 4 uses the conditional clock calculation instead.
+
+```sh
+python bench/report.py --challenge \
+    bench/results/4090-laptop-6e4afa2.json bench/results/z1-extreme-6e4afa2.json \
+    bench/results/m3-max-metal-6e4afa2.json bench/results/m3-max-cpu-6e4afa2.json \
+    bench/results/zen4-cpu-6e4afa2.json --initial bench/results/*-initial-6e4afa2.json
+```
+
 ## Grouped HIP MLP blocks
 
 Revision `005e8b1` changes the [block mapping](performance.md#experimental-gpu-scorer)
