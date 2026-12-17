@@ -150,10 +150,18 @@ inline float2 norm64(float2 x, float eps) {
     return x * rsqrt(simd_sum(dot(x, x)) / 64 + eps);
 }
 
-inline float2 prediction(device const float2 *proj, device const float2 *bias, uint parts, uint i) {
-    float2 a = proj[i];
+// Each lane owns two contiguous channels in every [part, row, D] projection.
+// Keep the left-to-right FP32 additions while exposing fixed load offsets.
+inline float2 sum_parts(device const float2 *base, uint stride, uint parts) {
+    float2 a = base[0];
     for (uint j = 1; j < parts; ++j)
-        a += proj[i + j * B * 32];
+        a += base[j * stride];
+    return a;
+}
+
+inline float2 prediction(device const float2 *proj, device const float2 *bias, uint parts, uint i) {
+    float2 a = parts == 16 ? sum_parts(proj + i, B * 32, 16)
+                           : sum_parts(proj + i, B * 32, parts);
     return a + bias[i % 32];
 }
 
@@ -186,9 +194,16 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
     }
     if (branch) {
         uint gate = (branch * 3 - 1) * 32;
-        float2 v = proj[i];
-        for (uint j = 1; j < splits; ++j)
-            v += proj[i + j * (layer ? B : H * B) * 32];
+        uint stride = (layer ? B : H * B) * 32;
+        float2 v;
+        if (splits == 16)
+            v = sum_parts(proj + i, stride, 16);
+        else if (splits == 8)
+            v = sum_parts(proj + i, stride, 8);
+        else if (splits == 4)
+            v = sum_parts(proj + i, stride, 4);
+        else
+            v = sum_parts(proj + i, stride, splits);
         a += (v + bias[lane]) * (mod[p + gate] + mb[lane + gate]);
     }
     state[idx] = a;
