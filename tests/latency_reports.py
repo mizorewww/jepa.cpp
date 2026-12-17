@@ -1037,7 +1037,7 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
-            if experiment in ("scratch", "tail", "bias", "facgt"):
+            if experiment in ("scratch", "tail", "bias", "facgt", "finalshift"):
                 continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
@@ -1054,6 +1054,13 @@ def check_cpu_workspace(target, experiment, revisions):
                 raise AssertionError("incorrect Apple final query trace")
     if experiment == "scratch":
         check_cpu_storage(target, records)
+        check_paired_duration(label, *records)
+    elif experiment == "finalshift":
+        source = "scratch-5ab3f21" if target == "m3-max-cpu" else "coordinate-4fee84b"
+        previous = json.loads((results / f"{target}-{source}.json").read_text())
+        reference = schedule(previous["series"][0])
+        if any(schedule(row) != reference for record in records for row in audit(record)):
+            raise AssertionError("final history shift changed CPU dispatch or workspace")
         check_paired_duration(label, *records)
     elif experiment == "coordinate":
         original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
@@ -1126,6 +1133,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
 check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
 check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
+    check_cpu_workspace(cpu_target, "finalshift", ("f4a7906", "2d5de98"))
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
 check_apple_schedule(
     "qkvshare", ("982aea4", "5ce226c"), "apple_qkv_rows", "mixed Apple QKV", 1635198976 / 1670711296

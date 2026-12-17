@@ -5,6 +5,32 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Final history shift on CPU
+
+The scorer reads costs directly from the last prediction. Skipping
+the final history update in `2d5de98` avoided copying 64 × 3 × 64 FP32
+values (48 KiB of logical writes per score). Neither device showed a
+consistent speedup. All eight sustained Apple pairs slowed down, so
+`8170e49` restored the loop from `f4a7906`.
+
+The [paired CPU protocol](performance.md#paired-cpu-measurements)
+used `--name finalshift --before f4a7906 build-before --after 2d5de98 build-after`
+on the strict FP32 30-epoch Toy Square LeWM workload, S64 H3 K8 D64.
+Each cell shows pooled median / p95 milliseconds. The last column counts
+pairs with a lower candidate median out of eight.
+
+| Device | Calls per build | Control | Skip last shift | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| M3 Max, four workers | 960 | [1.557396 / 1.654042](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-finalshift-f4a7906.json) | [1.565021 / 1.650208](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-finalshift-2d5de98.json) | 2 |
+| [M3 Max sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-finalshift.json) | 15,360 | 1.551000 / 1.635792 | 1.564750 / 1.649375 | 0 |
+| Zen 4, eight workers | 960 | [2.313829 / 2.344447](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-finalshift-f4a7906.json) | [2.311752 / 2.348968](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-finalshift-2d5de98.json) | 4 |
+| [Zen 4 sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-finalshift.json) | 15,360 | 2.747816 / 2.794457 | 2.747980 / 2.793590 | 4 |
+
+Two-model FP32 replay matched bit for bit across 98 Apple and 56 Zen 4
+arrays, including scores, CEM and MPPI. Maximum absolute score error on
+the trained reference was 6.87 × 10⁻⁵ on Apple and 6.11 × 10⁻⁵ on Zen 4
+(rounded up). The sustained Zen 4 median exceeded 2.60 ms in both builds.
+
 ## GPU weight reuse
 
 The [shared weights](performance.md#gpu-weight-reuse) in `0b1afd0`
