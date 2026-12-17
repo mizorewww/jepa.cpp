@@ -23,9 +23,9 @@ if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
     endif()
     if(JEPA_AVX512)
         set(jepa_x86_kernels ON)
-        target_sources(jepa PRIVATE src/avx512.cpp)
+        target_sources(jepa PRIVATE src/ggml/avx512.cpp)
         target_compile_definitions(jepa PRIVATE JEPA_AVX512)
-        set_source_files_properties(src/avx512.cpp PROPERTIES
+        set_source_files_properties(src/ggml/avx512.cpp PROPERTIES
             COMPILE_OPTIONS "-mavx512f;-mfma")
     endif()
 endif()

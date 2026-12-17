@@ -1,5 +1,5 @@
-#include "avx512.h"
-#include "dispatch.h"
+#include "../../kernels/cpu/x86/avx512.h"
+#include "../dispatch.h"
 #include <cmath>
 
 namespace jepa {

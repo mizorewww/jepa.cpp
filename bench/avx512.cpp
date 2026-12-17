@@ -1,5 +1,5 @@
 // Build on AVX-512 hosts with -O3 -march=native -fopenmp -std=c++17.
-#include "../src/avx512.h"
+#include "../kernels/cpu/x86/avx512.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>

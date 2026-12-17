@@ -1,4 +1,4 @@
-#include "../src/short_attention.h"
+#include "../kernels/cpu/short_attention.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

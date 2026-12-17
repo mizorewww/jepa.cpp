@@ -1,4 +1,4 @@
-#include "../src/avx512.h"
+#include "../kernels/cpu/x86/avx512.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

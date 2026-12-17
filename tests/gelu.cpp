@@ -1,6 +1,6 @@
-#include "../src/gelu.h"
+#include "../kernels/cpu/gelu.h"
 #ifdef __AVX512F__
-#include "../src/avx512.h"
+#include "../kernels/cpu/x86/avx512.h"
 #endif
 #include <cstdio>
 #include <limits>

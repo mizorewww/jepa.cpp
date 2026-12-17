@@ -1,7 +1,7 @@
 #include "graph.h"
 #include "dispatch.h"
-#include "gelu.h"
-#include "short_attention.h"
+#include "../kernels/cpu/gelu.h"
+#include "../kernels/cpu/short_attention.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
