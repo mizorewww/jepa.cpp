@@ -314,9 +314,16 @@ struct gpu_score final : scorer {
         gpu::tiled_projection<D, D, 1><<<dim3(D / 32, actions / 32), 64, 0, stream>>>(
             v.act[0], w.action_out.weight, v.act[1], actions);
         silu<<<actions * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
+#ifdef __HIPCC__
+        // Separate grids were faster on gfx1103 in both sustained run orders.
+        for (int i = 0; i < 2; ++i)
+            gpu::tiled_projection<384, D, 1><<<dim3(384 / 32, actions / 32), 64, 0, stream>>>(
+                v.act[1], w.block[i].modulation.weight, v.mod[i], actions);
+#else
         gpu::paired_modulation<<<dim3(384 / 32, actions / 32, 2), 64, 0, stream>>>(
             v.act[1], w.block[0].modulation.weight, w.block[1].modulation.weight, v.mod[0],
             v.mod[1], actions);
+#endif
         for (int t = 0; t < K; ++t) {
             block<false>(t, v);
             block<true>(t, v);
@@ -472,7 +479,9 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     result->init();
     static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
     if (std::getenv("JEPA_TRACE_DISPATCH")) {
+#ifndef __HIPCC__
         std::fprintf(stderr, "jepa: gpu modulation_grids=1\n");
+#endif
         std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__

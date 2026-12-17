@@ -26,10 +26,19 @@ inline constexpr int qkv_tile = 64;
 // The optional bias [N] and GELU apply only to an unsplit output.
 // SkipQueries leaves the first 256 channels of the leading 64-row
 // frames untouched. All K/V slots keep their full time-major strides.
+#ifdef __HIPCC__
+// Keep the original HIP kernel entry. Passing the partition through a
+// device helper changes instruction selection on gfx1103.
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
+__global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
+                                 float *__restrict__ out, int rows, const float *bias = nullptr) {
+    const auto part = blockIdx.z;
+#else
 template <int N, int Inner, int Parts, bool Gelu, bool Wide, int SkipQueries>
 __device__ __forceinline__ void
 projection_tile(const float *__restrict__ input, const float *__restrict__ weight,
                 float *__restrict__ out, int rows, const float *bias, int part) {
+#endif
     if constexpr (SkipQueries) {
         static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
                       Parts == 1 && !Gelu && !Wide);
@@ -104,6 +113,7 @@ projection_tile(const float *__restrict__ input, const float *__restrict__ weigh
     }
 }
 
+#ifndef __HIPCC__
 template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
 __global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
                                  float *__restrict__ out, int rows, const float *bias = nullptr) {
@@ -120,5 +130,6 @@ __global__ void paired_modulation(const float *input, const float *first, const 
     projection_tile<384, 64, 1, false, false, 0>(input, layer ? second : first, layer ? out1 : out0,
                                                  rows, nullptr, 0);
 }
+#endif
 
 } // namespace jepa::kernels::gpu

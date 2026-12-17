@@ -135,10 +135,10 @@ variant and keep all 18 event records.
 
 Both backends include the fused MLP and the individual projection tiles.
 The `modulation` case times one 544 × 64 by 64 × 384 product.
-The `paired_modulation` case times both layers in a single grid. Its two
+On CUDA, `paired_modulation` times both layers in a single grid. Its two
 planes share the input and use independent weights. The FP64 oracle checks
 each plane on both inputs. A score trace with `gpu modulation_grids=1`
-uses this paired kernel. The FLOP count and output layout stay unchanged.
+uses this paired kernel. HIP retains two grids after the [paired comparison](../results.md#scheduling-both-gpu-modulation-products-together). The FLOP count and output layout stay unchanged.
 The `wide_product` case checks all outputs of a 256 × 1024 by 1024 × 256
 product with guard regions and two independent inputs. This tests the
 128 × 128 tile used by the larger [throughput probe](../results.md#wide-gpu-product).

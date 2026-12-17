@@ -106,12 +106,14 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
                               : N == 384         ? "modulation"
                                                  : "action";
         profile.run(pass, name, rows, [&](GPU(Stream_t) stream) {
+#ifndef __HIPCC__
             if constexpr (Paired) {
                 jepa::kernels::gpu::paired_modulation<<<grid, 64, 0, stream>>>(
                     d_input.ptr, d_weight.ptr, d_weight.ptr + N * Inner, d_out.ptr + kGuard,
                     d_out.ptr + kGuard + rows * N, rows);
                 return;
             }
+#endif
             jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu, Wide, SkipQueries>
                 <<<grid, Wide ? 256 : 64, 0, stream>>>(d_input.ptr, d_weight.ptr,
                                                        d_out.ptr + kGuard, rows, d_bias.ptr);
@@ -392,9 +394,10 @@ int main(int argc, char **argv) {
         if (!check_case<768, D, 1, false, false, 1>(H * B, state, worst) ||
             !check_case<768, D, 1, false, false, 2>(H * B, state, worst))
             return 1;
-#endif
+#else
         if (!check_case<384, D, 1, false, false, 0, true>(action_rows, state, worst))
             return 1;
+#endif
         profile.report();
         std::fprintf(profile.enabled ? stderr : stdout, "max_abs=%.9g\n", worst);
         return 0;

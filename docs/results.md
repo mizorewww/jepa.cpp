@@ -420,7 +420,14 @@ arrays across two models bit for bit.
 The candidate's device events measured 5.376 µs on CUDA and 41.800 µs
 on ROCm for both planes together. A single plane measured 3.872 and
 23.404 µs respectively. The separate probes do not time two back-to-back
-launches. The full scores above determine the backend choice.
+launches. CUDA keeps the single grid for its lower sustained median. HIP keeps
+the two separate launches, which won five of eight sustained pairs.
+
+These timings compare whole builds. Extracting the common tile helper
+also changed code generation for other projections, so the data cannot
+isolate the cost of a single launch. We retained the original HIP entry
+point. On the final rebuild the gfx1103 device text section matched the
+baseline byte for byte. The CUDA device image matched the candidate.
 Independent FP32 probes put the necessary 1.5× latency thresholds
 at most at 0.116504 ms on CUDA and 1.421019 ms on ROCm.
 
