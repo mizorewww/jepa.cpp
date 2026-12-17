@@ -647,3 +647,28 @@ CEM and MPPI with maximum absolute action error below 0.000003 on either
 GPU. CUDA clocks varied between trials. ROCm met the 2.70 ms median target
 but both p95 values exceeded it. The 0.35 ms CUDA target and both 1.5×
 theoretical checks remain open.
+
+### Compact Zen 4 queries
+
+On the Z1 Extreme, `97d7d8c` used 64-byte aligned weight panels and
+[skipped three redundant queries](performance.md#native-scorer-work-counts).
+Both paths ran under `taskset -c 0-7`, allowing one hardware thread per
+physical core. The first session followed the build. The second reversed
+the order after a break. The [archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-97d7d8c.json)
+retains all eight processes, including the two slower specialized runs.
+All chose 26 with maximum absolute error below 0.000062.
+
+| Session | ggml medians (ms) | AVX-512 medians (ms) | AVX-512 p95 (ms) | Median ≤ 2.60 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 3.198 / 3.518 | 3.055 / 3.058 | 3.075 / 3.088 | 0/2 |
+| 2 | 3.037 / 3.053 | 2.588 / 2.584 | 2.610 / 2.600 | 2/2 |
+
+The [eight-core ceiling](#a-conditional-ceiling-for-zen-4) of 1,314.56
+GFLOP/s gives a new dense floor of 1.318662 ms. The 1.5× threshold is
+1.977993 ms. Including the five GELU polynomial FMAs per hidden element
+increases that threshold to 2.037817 ms. Neither was reached.
+
+```sh
+python bench/bound.py model.gguf 64 8 --specialized avx512 --packed-gelu \\
+  --peak-gflops 1314.56 --median-ms 2.5835095
+```
