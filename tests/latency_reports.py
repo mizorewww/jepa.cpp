@@ -6,6 +6,7 @@ import statistics
 import sys
 import tempfile
 from copy import deepcopy
+from itertools import permutations
 from pathlib import Path
 
 bench = Path(__file__).resolve().parents[1] / "bench"
@@ -347,6 +348,34 @@ def check_pairs(target, experiment, before, after, mode="specialized"):
     return records[1]
 
 
+def check_event_samples(row):
+    values = row["samples_us"]
+    if (
+        row["launches"] != 32
+        or len(values) != 120
+        or not all(math.isfinite(x) and x > 0 for x in values)
+        or not math.isclose(statistics.median(values), row["median_us"], abs_tol=1e-8)
+        or sorted(values)[113] != row["p95_us"]
+    ):
+        raise AssertionError("invalid GPU event timing")
+
+
+def check_hip_projection_order():
+    path = bench / "results" / "hip-kernels-order-9d612cf.json"
+    data = json.loads(path.read_text())
+    if data["revision"] != "9d612cf" or not 0 <= data["max_abs"] <= 1e-4:
+        raise AssertionError("incorrect HIP query profile")
+    variants = ("qkv", "qkv_skip_one", "qkv_skip_two")
+    schedule = [name for order in permutations(variants) for name in order]
+    for name, row in zip(schedule, data["series"], strict=True):
+        if row["kernel"] != name or row["rows"] != 192:
+            raise AssertionError("incorrect HIP projection order")
+        check_event_samples(row)
+
+
+check_hip_projection_order()
+
+
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
     results = bench / "results"
     events = json.loads((results / f"{backend}-kernels-{label}.json").read_text())
@@ -366,15 +395,7 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
         expected.update({("qkv_skip_one", 192), ("qkv_skip_two", 192)})
     for row in events["series"]:
         expected.remove((row["kernel"], row["rows"]))
-        values = row["samples_us"]
-        if (
-            row["launches"] != 32
-            or len(values) != 120
-            or not all(math.isfinite(x) and x > 0 for x in values)
-            or not math.isclose(statistics.median(values), row["median_us"], abs_tol=1e-8)
-            or sorted(values)[113] != row["p95_us"]
-        ):
-            raise AssertionError("invalid GPU event timing")
+        check_event_samples(row)
     if expected:
         raise AssertionError(f"missing GPU event timings {expected}")
 
