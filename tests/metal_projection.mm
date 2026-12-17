@@ -140,6 +140,59 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
     }
     std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
+// Observe the residual before normalization. Zero state and modulation plus
+// unit modulation bias leave exactly the ordered FP32 sum in the state buffer.
+void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition) {
+    constexpr unsigned frame = 64 * 64, total = 3 * frame;
+    auto buffer = [&](unsigned count, float value) {
+        auto b = [queue.device newBufferWithLength:count * sizeof(float)
+                                           options:MTLResourceStorageModeShared];
+        if (!b)
+            throw std::runtime_error("Metal reduction allocation failed");
+        std::fill_n(static_cast<float *>(b.contents), count, value);
+        return b;
+    };
+    auto state = buffer(total, 0), out = buffer(total, 0), proj = buffer(16 * total, 0);
+    auto zero = buffer(10 * 64 * 384, 0), ones = buffer(384, 1), history = buffer(total, 0);
+    auto *partial = static_cast<float *>(proj.contents);
+    auto *result = static_cast<float *>(state.contents);
+    std::mt19937 rng(43);
+    for (unsigned layer : {0u, 1u})
+        for (unsigned parts : {1u, 3u, 4u, 8u, 16u}) {
+            unsigned count = layer ? frame : total;
+            unsigned offset = total - count;
+            std::fill_n(result, total, 0.f);
+            std::generate_n(partial, parts * count, [&] {
+                return std::uniform_real_distribution<float>(-10.f, 10.f)(rng);
+            });
+            auto cmd = [queue commandBuffer];
+            auto enc = [cmd computeCommandEncoder];
+            [enc setComputePipelineState:condition];
+            unsigned slot = 0;
+            for (auto b :
+                 {state, out, proj, zero, zero, ones, ones, zero, zero, history, zero, ones})
+                [enc setBuffer:b offset:0 atIndex:slot++];
+            unsigned cfg[] = {parts == 16 ? 2u : 1u, layer, 0, parts};
+            [enc setBytes:cfg length:sizeof(cfg) atIndex:12];
+            [enc dispatchThreads:MTLSizeMake(count / 2, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc endEncoding];
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted)
+                throw std::runtime_error("Metal reduction failed");
+            for (unsigned i = 0; i < offset; ++i)
+                if (result[i] != 0.f)
+                    throw std::runtime_error("modified earlier frame");
+            for (unsigned i = 0; i < count; ++i) {
+                float sum = partial[i];
+                for (unsigned j = 1; j < parts; ++j)
+                    sum += partial[i + j * count];
+                if (result[offset + i] != sum)
+                    throw std::runtime_error("incorrect Metal reduction order");
+            }
+        }
+}
 } // namespace
 
 int main() try {
@@ -167,6 +220,13 @@ int main() try {
         for (unsigned rows : {64u, 192u})
             for (unsigned parts : {1u, 4u, 8u})
                 check(queue, ps, rows, parts);
+        auto condition = [lib newFunctionWithName:@"condition"];
+        if (!condition)
+            throw std::runtime_error("missing Metal condition");
+        auto reduction = [device newComputePipelineStateWithFunction:condition error:&err];
+        if (!reduction || reduction.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal reduction unavailable");
+        check_sums(queue, reduction);
         auto mlp = [lib newFunctionWithName:@"fused_mlp"];
         if (!mlp)
             throw std::runtime_error("missing Metal MLP");
