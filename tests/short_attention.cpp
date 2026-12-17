@@ -248,6 +248,54 @@ bool check_argmax_and_ties(double &worst_abs, double &worst_rel) {
     return true;
 }
 
+template <size_t Shared> bool check_shared(rng &gen) {
+    constexpr size_t length = 3, inner = 4 * 64, stride = 3 * inner;
+    constexpr float poison = std::numeric_limits<float>::quiet_NaN();
+    for (size_t groups : {1, 2, 16, 17}) {
+        const size_t rows = Shared + groups * (length - Shared);
+        std::vector<float> packed(rows * stride), dense(groups * length * stride);
+        for (float scale : {0.f, 1.f, 40.f}) {
+            for (float &x : packed)
+                x = gen.uniform(scale);
+            for (size_t g = 0; g < groups; ++g) {
+                auto *dst = dense.data() + g * length * stride;
+                std::copy_n(packed.data(), Shared * stride, dst);
+                std::copy_n(packed.data() + (Shared + g * (length - Shared)) * stride,
+                            (length - Shared) * stride, dst + Shared * stride);
+            }
+            std::vector<double> ref(groups * length * inner);
+            ref_short_attention(dense.data(), ref.data(), groups, length, 4, 64);
+            for (bool last : {false, true}) {
+                const size_t count = last ? groups : rows;
+                std::vector<float> out(count * inner + 2, poison);
+                for (int tid = 2; tid >= 0; --tid) {
+                    if (last)
+                        jepa::short_attention<true, Shared>(packed.data(), out.data() + 1, groups,
+                                                            length, 4, 64, tid, 3);
+                    else
+                        jepa::short_attention<false, Shared>(packed.data(), out.data() + 1, groups,
+                                                             length, 4, 64, tid, 3);
+                }
+                if (!std::isnan(out.front()) || !std::isnan(out.back()))
+                    return false;
+                size_t pos = 1;
+                for (size_t r = 0; r < groups * length; ++r) {
+                    if (last ? r % length != length - 1 : r >= length && r % length < Shared)
+                        continue;
+                    for (size_t j = 0; j < inner; ++j) {
+                        const double x = out[pos++], want = ref[r * inner + j];
+                        if (!std::isfinite(x) || std::abs(x - want) > 1e-5 * (1 + std::abs(want)))
+                            return false;
+                    }
+                }
+                if (pos != out.size() - 1)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool check_compact(rng &gen) {
     for (int groups : {1, 2, 8, 16, 24, 32, 64}) {
         for (float scale : {0.f, 1.f, 40.f}) {
@@ -338,8 +386,12 @@ int main() {
     if (std::memcmp(single + 32, copied, sizeof(copied)) != 0)
         return 1;
 
+    if (!check_shared<1>(gen) || !check_shared<2>(gen))
+        return 1;
+
     // No-op edge cases: zero groups or out-of-range thread IDs must not touch output.
     float untouched = 42.0f;
+    jepa::short_attention<true, 2>(nullptr, &untouched, 4, 2, 4, 64, 0, 1);
     jepa::short_attention(nullptr, &untouched, 0, 3, 4, 64, 0, 1);
     jepa::short_attention(nullptr, &untouched, 4, 3, 4, 64, 4, 4);
     jepa::short_attention(nullptr, &untouched, 4, 3, 4, 64, -1, 4);

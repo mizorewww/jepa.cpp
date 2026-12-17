@@ -21,29 +21,34 @@ inline double attention_dot(const float *q, const float *k, size_t width) {
 // No extra alignment or workspace. Logits use double, values accumulate in float.
 // Each worker keeps one head's causal row in registers. The dispatcher
 // restricts length to 1..8 and width to multiples of 16 through 128.
-template <bool LastOnly = false>
+// With Shared > 0 the first Shared frames occur once, followed by each
+// group's remaining frames. Full output follows this same compact order.
+// LastOnly still writes one row per group. Only group zero writes the prefix.
+template <bool LastOnly = false, size_t Shared = 0>
 inline void short_attention(const float *qkv, float *out, size_t groups, size_t length,
                             size_t heads, size_t width, int tid, int threads) {
-    if (tid < 0 || tid >= threads)
+    if (tid < 0 || tid >= threads || Shared >= length)
         return;
     const size_t inner = heads * width, stride = 3 * inner;
     const size_t first = LastOnly ? length - 1 : 0;
     const double scale = 1.0 / std::sqrt(double(width));
+    const size_t suffix = length - Shared;
     for (size_t g = groups * tid / threads; g < groups * (tid + 1) / threads; ++g) {
-        const float *block = qkv + g * length * stride;
-        float *dst = out + g * (length - first) * inner;
+        const float *block = qkv + g * suffix * stride;
+        float *dst = out + g * (LastOnly ? 1 : suffix) * inner;
         // The first row has one allowed key, so its output is exactly V.
-        if (!first)
+        if (!first && (!Shared || !g))
             std::copy_n(block + 2 * inner, inner, dst);
         for (size_t h = 0; h < heads; ++h) {
-            const float *base = block + h * width;
-            for (size_t row = first ? first : 1; row < length; ++row) {
+            auto frame = [&](size_t j) {
+                return (j < Shared ? qkv : block) + j * stride + h * width;
+            };
+            const size_t begin = first ? first : (Shared && g ? Shared : 1);
+            for (size_t row = begin; row < length; ++row) {
                 double logits[8];
                 float scores[8];
                 for (size_t j = 0; j <= row; ++j)
-                    logits[j] =
-                        attention_dot(base + row * stride, base + j * stride + inner, width) *
-                        scale;
+                    logits[j] = attention_dot(frame(row), frame(j) + inner, width) * scale;
                 const double peak = *std::max_element(logits, logits + row + 1);
                 float sum = 0;
                 for (size_t j = 0; j <= row; ++j) {
@@ -56,7 +61,7 @@ inline void short_attention(const float *qkv, float *out, size_t groups, size_t 
                 for (size_t start = 0; start < width; start += 16) {
                     float acc[16]{};
                     for (size_t j = 0; j <= row; ++j) {
-                        auto *v = base + j * stride + 2 * inner + start;
+                        auto *v = frame(j) + 2 * inner + start;
                         for (size_t i = 0; i < 16; ++i)
                             acc[i] += scores[j] * v[i];
                     }
