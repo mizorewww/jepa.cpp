@@ -983,7 +983,7 @@ for record in (dynamic, fixed):
         raise AssertionError("unexpected Metal instrumentation")
 
 
-for revision in ("08890c9", "f9e32bd", "beadd36"):
+for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
     challenge = []
     for target in PROFILE["targets"]:
         path = bench / "results" / f"{target}-{revision}.json"
@@ -993,6 +993,23 @@ for revision in ("08890c9", "f9e32bd", "beadd36"):
         if revision == "beadd36" and target == "m3-max-metal":
             if any(run.get("metal_indirect_commands") != 125 for run in data["series"]):
                 raise AssertionError("challenge skipped Metal replay")
+        if revision == "af4dd10":
+            initial = json.loads(path.with_name(f"{target}-initial-{revision}.json").read_text())
+            if len(audit(initial)) != 1 or any(
+                initial.get(k) != data[k] for k in data.keys() - {"series"}
+            ):
+                raise AssertionError("unmatched initial process")
+            runs = initial["series"] + data["series"]
+            if len({tuple(r["samples_ms"]) for r in runs}) != 5:
+                raise AssertionError("repeated initial or warm process")
+            expected = {
+                "m3-max-cpu": {"apple_action_rows": 130},
+                "m3-max-metal": {"metal_indirect_commands": 118, "metal_qkv_queries": 4},
+                "4090-laptop": {"cuda_qkv_queries": 3},
+                "z1-extreme": {"hip_qkv_queries": 3},
+            }.get(target, {})
+            if any(r["mode"] != "specialized" or any(r.get(k) != v for k, v in expected.items()) for r in runs):
+                raise AssertionError("incorrect challenge schedule")
         challenge.append(data)
     check_challenge(challenge)
     if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
@@ -1004,6 +1021,8 @@ for revision in ("08890c9", "f9e32bd", "beadd36"):
     ):
         path = bench / "results" / f"{backend}-products-{revision}.json"
         products = json.loads(path.read_text())["series"]
+        if revision == "af4dd10" and backend != "apple":
+            order.append(backend + "-wide")
         if [run["target"] for run in products] != order * 2:
             raise AssertionError(f"expected two complete product rounds in {path.name}")
 
