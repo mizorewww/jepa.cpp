@@ -87,10 +87,13 @@ The guarded projection test checks the four-row path against FP64,
 including constant and low-variance inputs.
 
 On x86 with AVX-512F and FMA, enable `JEPA_AVX512` and `JEPA_TESTS`.
-Run `build/test-projection --profile > mlp.jsonl`. The four single-threaded
+Run `build/test-projection --profile > mlp.jsonl`. Four single-threaded
 cases match the eight-worker scorer. The last block and head use 8 rows,
-the first two compact windows use 12 and 18 padded rows, and a full
-window uses 24. Each timed call includes both projections, biases and GELU.
+the first two compact windows use 10 and 17 rows, and a full window uses
+24. Two additional cases time the old 12- and 18-row panels. The test
+fills the extra input rows with NaNs in a separate correctness check
+and requires identical finite outputs for every useful row.
+Each timed call includes both projections, biases and GELU.
 Packing and 64-byte weight alignment take place before the 20 warmups.
 Each JSON line contains 201 samples in microseconds, median and p95.
 The test checks guarded buffers and compares the final output against

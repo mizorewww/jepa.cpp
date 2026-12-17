@@ -157,9 +157,12 @@ def main():
     }
     avx = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 prefix_rows=")]
     if avx:
-        if avx != ["jepa: avx512 prefix_rows=10,17 projection=16,24 mlp=12,18 actions=66,72"]:
+        if avx == ["jepa: avx512 prefix_rows=10,17 projection=16,24 mlp=12,18 actions=66,72"]:
+            record["avx512_prefix_rows"] = [[10, 16, 12], [17, 24, 18]]
+        elif avx == ["jepa: avx512 prefix_rows=10,17 projection=16,24 mlp=10,17 actions=66,72"]:
+            record["avx512_prefix_rows"] = [[10, 16, 10], [17, 24, 17]]
+        else:
             raise SystemExit("unexpected AVX-512 schedule")
-        record["avx512_prefix_rows"] = [[10, 16, 12], [17, 24, 18]]
         record["avx512_action_rows"] = [66, 72]
     conditioning = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 condition_rows=")]
     if conditioning:

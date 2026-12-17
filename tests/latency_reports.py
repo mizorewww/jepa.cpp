@@ -151,6 +151,8 @@ for path in sorted((bench / "results").glob("*.json")):
                 "avx512_prefix_rows": [[10, 16, 12], [17, 24, 18]],
             }
             audit(prefix)
+            audit(prefix | {"avx512_prefix_rows": [[10, 16, 10], [17, 24, 17]]})
+            check_rejection(prefix, avx512_prefix_rows=[[10, 16, 10], [17, 24, 18]])
             for bad in (66, [66, 66], [66.0, 72], [72, 72], None):
                 check_rejection(prefix, avx512_action_rows=bad)
             for bad in ([[10, 12, 16], [17, 18, 24]], [[10, 16, 12], [17, 24, 18.0]], None):

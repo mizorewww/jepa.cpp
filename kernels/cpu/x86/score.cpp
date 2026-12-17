@@ -17,8 +17,8 @@ struct packed_projection {
     static constexpr int prefix_candidates = 8;
     static constexpr int projection_rows(int n) { return (n + 7) & ~7; }
     static constexpr int action_rows(int n) { return projection_rows(H - 1 + n * K); }
-    // Ten and seventeen distinct rows fit two and three six-row MLP panels.
-    static constexpr int mlp_rows(int n) { return (n + 5) / 6 * 6; }
+    // Five-row panels let the MLP consume the two prefix windows without padding.
+    static constexpr int mlp_rows(int n) { return n; }
     static_assert(avx512::mlp_tile <= scratch_width);
     static void pack(const float *weight, float *out, int n, int k) {
         avx512::pack(weight, out, n, k);
