@@ -53,6 +53,31 @@ product runs together with [earlier matching probes](#five-device-grouped-hip-re
 still exclude 1.5× the dense compute floor. Even the necessary limits of
 0.116774 ms on CUDA and 1.401178 ms on HIP are below the short medians.
 
+### ROCm repeat after background work ended
+
+Once the two CPU jobs had exited, the Z1 Extreme repeated the same
+comparison on AC power with the balanced profile. Both library digests,
+the benchmark executable, model and reference match the loaded run.
+Every process met the 2.70 ms median budget. The short-run p95 still
+exceeded 3 ms on both builds.
+
+| Sample | 20609f2 median | 6f9e418 median | 20609f2 p95 | 6f9e418 p95 | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | [1.519086](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-quiet-20609f2.json) | [1.585220](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-quiet-6f9e418.json) | 3.186862 | 3.597683 | 3/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-quiet.json) | 2.145188 | 2.146394 | 2.207490 | 2.196168 | 4/8 |
+
+The new build's short process medians were 1.498, 1.962, 1.518 and
+1.503 ms. Pooling all 480 calls raised the median 4.35% relative to the
+baseline. Over 15,360 calls per build, median latency rose 0.06% and p95
+fell 0.51%. The data show no consistent HIP speedup from the pointer
+annotations. The two load conditions were measured at different times,
+so the gap between them cannot be attributed to CPU contention alone.
+
+The [repeat product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-quiet-6f9e418.json)
+gives a necessary limit of 1.435086 ms. The earlier matching executable
+still tightens it to 1.401178 ms. Even the fastest new process missed
+that threshold. Maximum absolute score error was 6.1035156 × 10⁻⁵.
+
 ## Continuous scoring on five devices
 
 One specialized process per device at `20609f2` ran 7,680 synchronous

@@ -1445,24 +1445,46 @@ check_hip_mlp("grouped", "fb44f73", "005e8b1", {"hip_mlp_split_group": 8})
 check_hip_mlp("bias4", "6e4afa2", "0d2256f", {})
 
 
-def check_gpu_disjoint(backend, target):
+def check_gpu_disjoint(backend, target, name="disjoint"):
     results = bench / "results"
-    label = target + "-disjoint"
+    label = target + "-" + name
     original = json.loads((results / "continuous" / f"{target}-20609f2.json").read_text())
     old = json.loads((results / f"{label}-20609f2.json").read_text())
-    new = check_pairs(target, "disjoint", "20609f2", "6f9e418")
+    new = check_pairs(target, name, "20609f2", "6f9e418")
     for field in ("libjepa_sha256", "executable_sha256"):
         if old[field] != original[field]:
             raise AssertionError(f"{backend} conditioning comparison changed its baseline")
     for record in (old, new):
         if any(schedule(row) != schedule(original) for row in audit(record)):
             raise AssertionError(f"{backend} conditioning comparison changed its schedule")
-        check_gpu_events(backend, "disjoint-" + record["revision"], record, True, True, True)
+        check_gpu_events(backend, name + "-" + record["revision"], record, True, True, True)
     check_paired_duration(label, old, new)
+    product = json.loads((results / f"{backend}-products-{name}-6f9e418.json").read_text())
+    probe, expected = {
+        "hip": ("short4-390cb5b", 1.401178),
+        "cuda": ("74e0afe", 0.116774),
+    }[backend]
+    earlier = json.loads((results / f"{backend}-products-{probe}.json").read_text())
+    threshold, _ = limits(product, new, additional=[earlier])
+    if round(threshold, 6) != expected:
+        raise AssertionError(f"incorrect {backend} conditioning compute limit")
+    return old, new
+
+
+def check_hip_load_repeat():
+    loaded = check_gpu_disjoint("hip", "z1-extreme")
+    quiet = check_gpu_disjoint("hip", "z1-extreme", "quiet")
+    for before, repeat in zip(loaded, quiet):
+        for field in ("libjepa_sha256", "executable_sha256", "build", "compiler", "platform",
+                      "model_sha256", "reference_sha256"):
+            if before[field] != repeat[field]:
+                raise AssertionError(f"HIP load repeat changed {field}")
+        if before["series"] == repeat["series"]:
+            raise AssertionError("HIP load repeat reused the first measurements")
 
 
 check_gpu_disjoint("cuda", "4090-laptop")
-check_gpu_disjoint("hip", "z1-extreme")
+check_hip_load_repeat()
 
 
 def check_cuda_vectors():
