@@ -48,7 +48,8 @@ def dense_flops(
     gpu_prefix = compact_gpu or specialized == "gpu-prefix"
     if gpu_prefix:
         specialized = "gpu"
-    metal_prefix = specialized == "metal-prefix"
+    fused_attention = specialized == "metal-fused"
+    metal_prefix = fused_attention or specialized == "metal-prefix"
     if metal_prefix:
         specialized = "metal"
     if prefix:
@@ -101,13 +102,13 @@ def dense_flops(
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
-            if compact_gpu or specialized in ("avx512", "metal-persistent"):
+            if compact_gpu or fused_attention or specialized in ("avx512", "metal-persistent"):
                 # Both blocks project every K/V. Q at frame zero is
                 # redundant, and only the final query survives block two.
                 last = tensor.name.startswith(f"predictor.layers.{final}.")
                 skipped = history - 1 if last else 1
                 work -= 2 * steps * skipped * inner * int(tensor.shape[0])
-                # Compact GPUs and persistent Metal evaluate the masked third key
+                # Three-query GPU paths evaluate the masked third key
                 # of the middle row. AVX-512 stops at the causal boundary.
                 pairs = 3 if last else (5 if specialized == "avx512" else 6)
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
@@ -123,7 +124,7 @@ def dense_flops(
                 f"predictor.layers.{final}."
             ):
                 # The compact Metal grid also omits the two unread Q projections.
-                if specialized == "metal":
+                if specialized == "metal" and not fused_attention:
                     work -= 2 * steps * (history - 1) * inner * int(tensor.shape[0])
                 pairs = history
             work += steps * 4 * pairs * inner
@@ -210,7 +211,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(

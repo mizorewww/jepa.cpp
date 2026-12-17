@@ -525,7 +525,9 @@ Use `--specialized cuda-compact` for CUDA from `c196d26` and
 `--specialized gpu-actions` for both CUDA and HIP.
 Use `--specialized metal`
 for four-query Metal scores before MLP sharing (specialized from `5486c2d`, persistent at
-`13f5093`). Use `--specialized metal-prefix` for specialized FP32 Metal from `7531558`. Use `--specialized metal-persistent` for persistent scores
+`13f5093`). Use `--specialized metal-fused` for recorded FP32 Metal with
+`metal fused_attention=16` from `2bc3961`. Use `--specialized metal-prefix`
+for the four-query schedule from `7531558`. Use `--specialized metal-persistent` for persistent scores
 from `5ae508a`. Supply the
 `--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
@@ -611,6 +613,14 @@ The first causal row copies V and each remaining query evaluates all three
 keys, including the masked future key for the middle frame. Replace
 `6 × 64 × 768` in P by `(6 × 2 + 3) × 64 × 256` and use Q = 6 + 3.
 This gives F = 1,733,984,256.
+
+Fused Metal at `2bc3961` uses the same three queries and nine pairs as
+persistent Metal and shares the first block's MLP across common frames.
+Subtract 99,090,432 from 1,733,984,256 for **1,634,893,824 useful FLOPs**.
+The 21 padding rows bring the executed dense count to 1,645,903,872.
+The 16 fused attention dispatches replace 16 QKV products and 16 attention
+dispatches. The command count drops from 118 to 102. Direct encoding has
+no command list and uses the same arithmetic when fusion is enabled.
 
 From `97d7d8c` the AVX-512 scorer projects K and V for all six frame rows
 but only three Q rows. The first frame always copies V. Only the newest

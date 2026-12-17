@@ -58,6 +58,7 @@ if __name__ == "__main__":
             ("metal", 9 + 3),
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
+            ("metal-fused", 6 + 3),
             ("cpu", 5 + 5),
             ("apple", 5 + 3),
             ("apple-prefix", 5 + 3),
@@ -72,11 +73,11 @@ if __name__ == "__main__":
             qkv = (3 + 2 * 6) * 64 * 256 if mode.startswith("avx512") else 6 * 64 * 768
             if mode in ("metal", "metal-prefix"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
-            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent"):
+            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent", "metal-fused"):
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix"):
+            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix", "metal-fused"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
