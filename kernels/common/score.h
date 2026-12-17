@@ -23,6 +23,7 @@ struct scorer {
     virtual void score(const float *states, const float *past, const float *candidates,
                        const float *goal, float *costs) = 0;
 };
+std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights);
 std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int workers);
 std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights);
 } // namespace jepa::kernels

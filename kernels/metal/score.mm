@@ -1,0 +1,202 @@
+#include "../common/score.h"
+#include "jepa-metal-source.h"
+#import <Metal/Metal.h>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
+namespace jepa::kernels {
+namespace {
+using buffer = id<MTLBuffer>;
+using pipeline = id<MTLComputePipelineState>;
+using encoder = id<MTLComputeCommandEncoder>;
+constexpr unsigned B = 64, D = 64, H = 3, T = 10, W = 2048;
+constexpr unsigned splits = 16;
+
+void fail(NSError *error) {
+    throw std::runtime_error(error ? error.localizedDescription.UTF8String
+                                   : "Metal scorer initialization failed");
+}
+
+struct metal_score final : scorer {
+    id<MTLDevice> device;
+    id<MTLCommandQueue> queue;
+    pipeline prepare, product, activate, condition, attention, advance;
+    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj;
+    predictor64 w;
+    std::unordered_map<const float *, buffer> weights;
+
+    buffer alloc(size_t count, bool shared = false) {
+        buffer b = [device newBufferWithLength:count * sizeof(float)
+                                       options:shared ? MTLResourceStorageModeShared
+                                                      : MTLResourceStorageModePrivate];
+        if (!b)
+            throw std::runtime_error("Metal score buffer allocation failed");
+        return b;
+    }
+    void upload(const float *ptr, size_t count) {
+        buffer b = alloc(count, true);
+        std::memcpy(b.contents, ptr, count * sizeof(float));
+        weights.emplace(ptr, b);
+    }
+    void layer(affine a, int n, int k) {
+        upload(a.weight, n * k);
+        if (a.bias)
+            upload(a.bias, n);
+    }
+    buffer get(const float *p) { return weights.at(p); }
+    explicit metal_score(const predictor64 &weights) : w(weights) {
+        @autoreleasepool {
+            device = MTLCreateSystemDefaultDevice();
+            queue = [device newCommandQueue];
+            if (!queue || ![device supportsFamily:MTLGPUFamilyApple7])
+                throw std::runtime_error("Metal score requires Apple GPU family 7 or later");
+            MTLCompileOptions *options = [MTLCompileOptions new];
+            if (@available(macOS 15.0, *)) {
+                options.mathMode = MTLMathModeSafe;
+                options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+            } else {
+                options.fastMathEnabled = NO;
+            }
+            NSError *error = nil;
+            auto lib =
+                [device newLibraryWithSource:[NSString stringWithUTF8String:jepa_metal_source]
+                                     options:options
+                                       error:&error];
+            if (!lib)
+                fail(error);
+            auto compile = [&](NSString *name) {
+                auto fn = [lib newFunctionWithName:name];
+                if (!fn)
+                    fail(nil);
+                NSError *err = nil;
+                auto ps = [device newComputePipelineStateWithFunction:fn error:&err];
+                if (!ps || ps.threadExecutionWidth != 32)
+                    fail(err);
+                return ps;
+            };
+            prepare = compile(@"prepare");
+            product = compile(@"product");
+            activate = compile(@"activate");
+            condition = compile(@"condition");
+            attention = compile(@"attention");
+            advance = compile(@"advance");
+            input = alloc(H * D + 4 + B * 8 * 2 + D, true);
+            cost = alloc(B, true);
+            history = alloc(H * B * D);
+            actions = alloc(T * B * D);
+            act = alloc(T * B * D);
+            state = alloc(H * B * D);
+            h = alloc(H * B * D);
+            qkv = alloc(H * B * 768);
+            mixed = alloc(H * B * 256);
+            hidden = alloc(H * B * W);
+            proj = alloc(H * B * D * splits);
+            upload(w.position, H * D);
+            layer(w.action_in, D, 2);
+            layer(w.action_out, D, D);
+            for (unsigned l = 0; l < 2; ++l) {
+                const auto &b = w.block[l];
+                mod[l] = alloc(T * B * 384);
+                layer(b.modulation, 384, D);
+                layer(b.attention_norm, D, 1);
+                layer(b.qkv, 768, D);
+                layer(b.projection, D, 256);
+                layer(b.mlp_norm, D, 1);
+                layer(b.up, W, D);
+                layer(b.down, D, W);
+            }
+            layer(w.norm, D, 1);
+            layer(w.up, W, D);
+            layer(w.down, D, W);
+        }
+    }
+    static void bind(encoder enc, pipeline ps, std::initializer_list<buffer> args) {
+        [enc setComputePipelineState:ps];
+        unsigned i = 0;
+        for (auto b : args)
+            [enc setBuffer:b offset:0 atIndex:i++];
+    }
+    static void run(encoder enc, unsigned count) {
+        [enc dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    }
+    void mm(encoder enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
+            unsigned parts = 1) {
+        bind(enc, product, {x, get(a.weight), y});
+        unsigned params[] = {m, n, k, parts};
+        [enc setBytes:params length:sizeof(params) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(n / 32, m / 16, parts)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    }
+    void bias(encoder enc, buffer x, affine w, unsigned rows, unsigned width) {
+        bind(enc, activate, {x, get(w.bias)});
+        [enc setBytes:&width length:sizeof(width) atIndex:2];
+        run(enc, rows * width);
+    }
+    void mlp(encoder enc, unsigned rows, affine up, affine down) {
+        mm(enc, rows, W, D, h, up, hidden);
+        bias(enc, hidden, up, rows, W);
+        mm(enc, rows, D, W, hidden, down, proj, splits);
+    }
+    void score(const float *states, const float *past, const float *plans, const float *goal,
+               float *costs) override {
+        @autoreleasepool {
+            auto *data = static_cast<float *>(input.contents);
+            std::memcpy(data, states, H * D * sizeof(float));
+            std::memcpy(data + H * D, past, 4 * sizeof(float));
+            std::memcpy(data + H * D + 4, plans, B * 8 * 2 * sizeof(float));
+            std::memcpy(data + H * D + 4 + B * 8 * 2, goal, D * sizeof(float));
+            auto cmd = [queue commandBuffer];
+            auto enc = [cmd computeCommandEncoder];
+            if (!enc)
+                fail(nil);
+            bind(enc, prepare,
+                 {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
+            run(enc, T * B * D);
+            mm(enc, T * B, D, D, actions, w.action_out, act);
+            bias(enc, act, w.action_out, T * B, D);
+            for (int l = 0; l < 2; ++l)
+                mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
+            for (unsigned t = 0; t < 8; ++t) {
+                for (unsigned l = 0; l < 2; ++l) {
+                    auto &b = w.block[l];
+                    unsigned rows = l ? B : H * B;
+                    auto norm = [&](unsigned branch, affine weights, const float *bias) {
+                        bind(enc, condition,
+                             {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
+                              get(weights.weight), get(weights.bias), get(w.position), history});
+                        unsigned cfg[] = {branch, l, t, branch == 2 ? splits : 1u};
+                        [enc setBytes:cfg length:sizeof(cfg) atIndex:10];
+                        run(enc, (branch ? rows : H * B) * 32);
+                    };
+                    norm(0, b.attention_norm, b.projection.bias);
+                    mm(enc, H * B, 768, D, h, b.qkv, qkv);
+                    bind(enc, attention, {qkv, mixed});
+                    [enc setBytes:&l length:sizeof(l) atIndex:2];
+                    run(enc, rows * 128);
+                    mm(enc, rows, D, 256, mixed, b.projection, proj);
+                    norm(1, b.mlp_norm, b.projection.bias);
+                    mlp(enc, rows, b.up, b.down);
+                    norm(2, w.norm, b.down.bias);
+                }
+                mlp(enc, B, w.up, w.down);
+                bind(enc, advance, {history, proj, get(w.down.bias), input, cost});
+                unsigned cfg[] = {t == 7, splits};
+                [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
+                run(enc, B * 32);
+            }
+            [enc endEncoding];
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted)
+                fail(cmd.error);
+            std::memcpy(costs, cost.contents, B * sizeof(float));
+        }
+    }
+};
+} // namespace
+std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights) {
+    return std::make_unique<metal_score>(weights);
+}
+} // namespace jepa::kernels

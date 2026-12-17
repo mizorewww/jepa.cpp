@@ -1,0 +1,135 @@
+#include <metal_simdgroup_matrix>
+#include <metal_stdlib>
+using namespace metal;
+
+constant uint D = 64, B = 64, H = 3, W = 2048;
+
+kernel void prepare(device const float *input, device float *state, device float *actions,
+                    device const float *w, device const float *bias,
+                    uint i [[thread_position_in_grid]]) {
+    if (i < H * B * D)
+        state[i] = input[i / (B * D) * D + i % D];
+    uint t = i / (B * D), b = i / D % B, c = i % D;
+    uint offset = H * D + (t < 2 ? t * 2 : 4 + (b * 8 + t - 2) * 2);
+    float x = input[offset] * w[2 * c] + input[offset + 1] * w[2 * c + 1] + bias[c];
+    actions[i] = x / (1 + exp(-x));
+}
+
+// One SIMD group computes a 16 by 32 output tile. Split the 2048-wide
+// reduction across groups for the narrow output projections.
+kernel void product(device const float *x, device const float *w, device float *out,
+                    constant uint4 &shape, uint3 group [[threadgroup_position_in_grid]]) {
+    const uint m = shape.x, n = shape.y, k = shape.z, splits = shape.w;
+    const uint row = group.y * 16, col = group.x * 32;
+    simdgroup_float8x8 acc[2][4];
+    for (uint i = 0; i < 2; ++i)
+        for (uint j = 0; j < 4; ++j)
+            acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
+    for (uint t = group.z * k / splits; t < (group.z + 1) * k / splits; t += 8) {
+        simdgroup_float8x8 a[2], b;
+        simdgroup_load(a[0], x + row * k + t, k);
+        simdgroup_load(a[1], x + (row + 8) * k + t, k);
+        for (uint j = 0; j < 4; ++j) {
+            simdgroup_load(b, w + (col + 8 * j) * k + t, k, 0, true);
+            for (uint i = 0; i < 2; ++i)
+                simdgroup_multiply_accumulate(acc[i][j], a[i], b, acc[i][j]);
+        }
+    }
+    for (uint i = 0; i < 2; ++i)
+        for (uint j = 0; j < 4; ++j)
+            simdgroup_store(acc[i][j], out + group.z * m * n + (row + 8 * i) * n + col + 8 * j, n);
+}
+
+kernel void activate(device float *x, device const float *bias, constant uint &width,
+                     uint i [[thread_position_in_grid]]) {
+    float v = x[i] + bias[i % width];
+    if (width == D) {
+        x[i] = v / (1 + exp(-v));
+        return;
+    }
+    float a = abs(v), t = min(a, 6.f) - 3.f;
+    float p = -3.2656277084e-07f;
+    p = fma(p, t, 3.3354543133e-07f);
+    p = fma(p, t, 2.3814584498e-05f);
+    p = fma(p, t, -9.2619301254e-05f);
+    p = fma(p, t, -7.9123967946e-04f);
+    p = fma(p, t, 5.5701084993e-03f);
+    p = fma(p, t, 1.2472216038e-02f);
+    p = fma(p, t, -1.9593372666e-01f);
+    p = fma(p, t, 4.7743712577e-01f);
+    p *= p;
+    p *= p;
+    p *= p;
+    x[i] = max(v, 0.f) - (a < 6 ? .5f * a * p : 0.f);
+}
+
+inline float2 norm64(float2 x, float eps) {
+    float mean = simd_sum(x.x + x.y) / 64;
+    x -= mean;
+    return x * rsqrt(simd_sum(dot(x, x)) / 64 + eps);
+}
+
+kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
+                      device const float2 *bias, device const float2 *mod, device const float2 *mb,
+                      device const float2 *gain, device const float2 *offset,
+                      device const float2 *pos, device const float2 *history, constant uint4 &cfg,
+                      uint i [[thread_position_in_grid]]) {
+    uint branch = cfg.x, layer = cfg.y, step = cfg.z, splits = cfg.w;
+    uint lane = i % 32, r = i / 32;
+    uint frame = layer && branch ? 2 : r / B;
+    uint row = frame * B + r % B;
+    uint idx = row * 32 + lane;
+    uint p = ((frame + step) * B + r % B) * 192 + lane;
+    float2 a = branch == 0 && layer == 0 ? history[idx] + pos[frame * 32 + lane] : state[idx];
+    if (branch) {
+        uint gate = (branch * 3 - 1) * 32;
+        float2 v = proj[i];
+        for (uint j = 1; j < splits; ++j)
+            v += proj[i + j * (layer ? B : H * B) * 32];
+        a += (v + bias[lane]) * (mod[p + gate] + mb[lane + gate]);
+    }
+    state[idx] = a;
+    if (branch == 2 && !layer)
+        return;
+    if (branch != 2) {
+        a = norm64(a, 1e-6f);
+        uint shift = branch * 3 * 32;
+        a = a * (1 + (mod[p + shift + 32] + mb[lane + shift + 32])) +
+            (mod[p + shift] + mb[lane + shift]);
+    }
+    out[i] = norm64(a, 1e-5f) * gain[lane] + offset[lane];
+}
+
+kernel void attention(device const float2 *qkv, device float2 *out, constant uint &last,
+                      uint i [[thread_position_in_grid]]) {
+    uint row = i / 128, t = last ? 2 : row / B;
+    device const float2 *base = qkv + row % B * 384 + i % 128;
+    float2 q = base[t * B * 384];
+    float3 logits;
+    for (uint j = 0; j < 3; ++j) {
+        float logit = simd_sum(dot(q, base[j * B * 384 + 128])) * .125f;
+        logits[j] = j <= t ? logit : -INFINITY;
+    }
+    float3 p = exp(logits - max(logits.x, max(logits.y, logits.z)));
+    p /= p.x + p.y + p.z;
+    out[i] = base[256] * p.x + base[B * 384 + 256] * p.y + base[2 * B * 384 + 256] * p.z;
+}
+
+kernel void advance(device float2 *history, device const float2 *proj, device const float2 *bias,
+                    device const float2 *input, device float *cost, constant uint2 &cfg,
+                    uint i [[thread_position_in_grid]]) {
+    float2 a = proj[i];
+    for (uint j = 1; j < cfg.y; ++j)
+        a += proj[i + j * B * 32];
+    a += bias[i % 32];
+    if (cfg.x) {
+        float2 d = a - input[(3 * 64 + 4 + 64 * 8 * 2) / 2 + i % 32];
+        float s = simd_sum(dot(d, d));
+        if (i % 32 == 0)
+            cost[i / 32] = s;
+    } else {
+        history[i] = history[i + B * 32];
+        history[i + B * 32] = history[i + 2 * B * 32];
+        history[i + 2 * B * 32] = a;
+    }
+}

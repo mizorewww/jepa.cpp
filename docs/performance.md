@@ -197,3 +197,11 @@ For the same specialized workload on macOS 15+ with a recent SDK, configure
 divide 64. Each worker scores an independent group of candidates with
 single-threaded Accelerate projections and its own scratch space. The scorer
 transposes weights once at initialization. This is separate from Metal.
+
+On Apple Silicon enable `GGML_METAL` and `JEPA_METAL_SCORE` to test
+`--mode specialized` on `m3-max-metal`. The scorer compiles the embedded
+Metal source at runtime. It targets MTL0 on Apple GPU family 7 and newer
+with 32-lane SIMD groups. Projections use FP32 SIMD-group matrix products.
+Sixteen partial sums per output partition the 2048-wide reductions. The
+entire score is encoded into one command buffer with shared host input and
+output. Initial pipeline creation is included in first-call latency.

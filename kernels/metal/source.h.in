@@ -1,0 +1,2 @@
+#pragma once
+static constexpr char jepa_metal_source[] = R"JEPA(@JEPA_METAL_SOURCE@)JEPA";
