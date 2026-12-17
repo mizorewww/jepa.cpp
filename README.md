@@ -90,7 +90,7 @@ for the trained checkpoint, Linux builds and device-side planning.
 ## Results and limitations
 
 All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-latency-challenge)
-at `f9e32bd`. Each process measures 120 synchronous FP32 calls on the
+at `beadd36`. Each process measures 120 synchronous FP32 calls on the
 same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
 sequences of eight actions from three 64-channel states and returns all
 64 costs. Timing includes transfers and excludes image encoding and
@@ -98,18 +98,18 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Median latency (ms) | Challenge (ms) | Passing runs |
 | --- | ---: | ---: | ---: |
-| [RTX 4090 Laptop CUDA](bench/results/4090-laptop-f9e32bd.json) | 0.324199 / 0.324154 / 0.324275 / 0.324485 | 0.35 | 4/4 |
-| [Z1 Extreme ROCm](bench/results/z1-extreme-f9e32bd.json) | 1.942 / 1.943 / 1.944 / 1.943 | 2.70 | 4/4 |
-| [M3 Max Metal](bench/results/m3-max-metal-f9e32bd.json) | 1.052 / 1.047 / 1.051 / 1.276 | 1.50 | 4/4 |
-| [M3 Max CPU, 4 workers](bench/results/m3-max-cpu-f9e32bd.json) | 2.165 / 2.148 / 2.151 / 2.146 | 2.70 | 4/4 |
-| [Z1 Extreme CPU, 8 workers](bench/results/zen4-cpu-f9e32bd.json) | 2.566 / 2.561 / 2.559 / 2.560 | 2.60 | 4/4 |
+| [RTX 4090 Laptop CUDA](bench/results/4090-laptop-beadd36.json) | 0.323964 / 0.323949 / 0.324004 / 0.323908 | 0.35 | 4/4 |
+| [Z1 Extreme ROCm](bench/results/z1-extreme-beadd36.json) | 1.939 / 1.939 / 1.940 / 1.943 | 2.70 | 4/4 |
+| [M3 Max Metal](bench/results/m3-max-metal-beadd36.json) | 0.986000 / 0.977854 / 0.981000 / 0.979438 | 1.50 | 4/4 |
+| [M3 Max CPU, 4 workers](bench/results/m3-max-cpu-beadd36.json) | 2.167 / 2.143 / 2.134 / 2.142 | 2.70 | 4/4 |
+| [Z1 Extreme CPU, 8 workers](bench/results/zen4-cpu-beadd36.json) | 2.558 / 2.561 / 2.560 / 2.566 | 2.60 | 4/4 |
 
-All 20 medians passed. The slowest p95 reached 3.483 ms on ROCm,
-1.904 ms on Metal and 2.711 ms on Zen 4. These budgets apply to warm medians only.
+All 20 medians passed. The slowest p95 reached 3.473 ms on ROCm,
+1.563 ms on Metal and 2.614 ms on Zen 4. These budgets apply to warm medians only.
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on CUDA, Metal and both CPUs. ROCm is inconclusive.
 
-In a [later Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
+In a [paired Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
 recording 125 dispatches per context reduced the median from 1.1600 to
 0.9769 ms. All four warm medians were below 1 ms. The first score
 including setup took 4.287–6.752 ms.

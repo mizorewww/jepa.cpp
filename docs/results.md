@@ -7,7 +7,7 @@ eight-worker run had lower absolute latency but missed its own theoretical targe
 
 ## Five-device latency challenge
 
-At [`f9e32bd`](https://github.com/mizorewww/jepa.cpp/tree/f9e32bd), all
+At [`beadd36`](https://github.com/mizorewww/jepa.cpp/tree/beadd36), all
 20 process medians passed the [frozen latency budgets](performance.md#check-the-five-device-challenge).
 Each process timed 120 synchronous FP32 calls after warmup. Each call scored
 64 eight-step sequences from a three-frame history using the 30-epoch
@@ -16,20 +16,20 @@ Image encoding and outer planning are excluded. All runs selected candidate 26.
 
 | Device and samples | Median of four medians (ms) | p95 range (ms) | Median budget (ms) | Maximum absolute error |
 | --- | ---: | ---: | ---: | ---: |
-| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-f9e32bd.json) | 0.324237 | 0.325–0.346 | 0.35 | 0.00008393 |
-| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-f9e32bd.json) | 1.942641 | 3.440–3.483 | 2.70 | 0.00006104 |
-| [M3 Max Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-f9e32bd.json) | 1.051521 | 1.166–1.904 | 1.50 | 0.00009919 |
-| [M3 Max CPU, 4 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-f9e32bd.json) | 2.149240 | 2.231–2.311 | 2.70 | 0.00006104 |
-| [Zen 4 CPU, 8 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-f9e32bd.json) | 2.560763 | 2.612–2.711 | 2.60 | 0.00006104 |
+| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-beadd36.json) | 0.323956 | 0.324–0.339 | 0.35 | 0.00008392334 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-beadd36.json) | 1.939833 | 3.445–3.473 | 2.70 | 0.00006104 |
+| [M3 Max Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-beadd36.json) | 0.980219 | 1.119–1.563 | 1.50 | 0.00008392334 |
+| [M3 Max CPU, 4 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-beadd36.json) | 2.142594 | 2.226–2.478 | 2.70 | 0.00006104 |
+| [Zen 4 CPU, 8 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-beadd36.json) | 2.560561 | 2.571–2.614 | 2.60 | 0.00006104 |
 
 The Linux builds ran four CPU processes under `taskset -c 0-7`, then CUDA
 and ROCm. Each GPU ran two rounds of independent FP32 products followed
 by two score processes per round. Each Apple round ran the products,
 CPU, Metal, Metal and CPU. CUDA used `NVIDIA_TF32_OVERRIDE=0`.
-All five targets used the opt-in specialized path. The CUDA clock read
-2340 MHz after each process. The fourth Metal median reached 1.276 ms,
-compared with 1.047–1.052 ms for the first three processes. All four
-ROCm and Zen 4 p95 values exceeded their respective median budgets.
+All five targets used the opt-in specialized path. All four Metal
+processes replayed 125 commands per score. Their first calls took
+4.434–6.298 ms. The two slowest Metal p95 values exceeded 1.50 ms.
+The CUDA clock read 2340 MHz after each process.
 
 The separate [compute audit](performance.md#check-compute-gap-evidence)
 gives necessary thresholds for reaching 1.5× the dense compute floor.
@@ -39,11 +39,22 @@ architectural peak of 1,314.56 GFLOP/s.
 
 | Evidence | Required median (ms) | Result for 1.5× |
 | --- | ---: | --- |
-| [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-f9e32bd.json) | ≤ 0.129004 | Excluded |
-| [ROCm products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-f9e32bd.json) | ≤ 2.553407 | Inconclusive |
-| [Metal products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-f9e32bd.json) | ≤ 0.658341 | Excluded |
-| [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-f9e32bd.json) | ≤ 1.609595 | Excluded |
+| [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-beadd36.json) | ≤ 0.128889 | Excluded |
+| [ROCm products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-beadd36.json) | ≤ 2.555063 | Inconclusive |
+| [Metal products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-beadd36.json) | ≤ 0.722952 | Excluded |
+| [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-beadd36.json) | ≤ 1.606114 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.942× |
+
+These thresholds use the product rounds from this run. The separate
+[Metal replay comparison](#metal-command-replay) measured a higher product
+rate and gives a tighter necessary threshold of 0.658184 ms. Neither
+measurement supports a 1.5× result on Metal.
+
+For the earlier `f9e32bd` measurements, see the
+[previous five-device report](https://github.com/mizorewww/jepa.cpp/blob/beadd36/docs/results.md#five-device-latency-challenge).
+It predates [CPU workspace reuse](#cpu-workspace-reuse),
+[split Metal projections](#metal-output-projections) and
+[Metal command replay](#metal-command-replay).
 
 ### Earlier five-device run
 
@@ -124,7 +135,7 @@ loaded. Each process measured 120 synchronous calls and chose candidate 26.
 
 The median of process medians fell 13.1%, from 1.3057 to 1.1349 ms.
 All four pairs improved. Both medians were slower than the earlier
-[five-device run](#five-device-latency-challenge). The measured gain
+[`f9e32bd` run](https://github.com/mizorewww/jepa.cpp/blob/beadd36/docs/results.md#five-device-latency-challenge). The measured gain
 applies to this comparison only. The product rate still excludes the
 1.5× compute goal, which would require at most 0.704570 ms here.
 Four [CPU control processes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-split-9ee6603.json)
