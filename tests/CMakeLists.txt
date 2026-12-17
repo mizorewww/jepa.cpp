@@ -118,6 +118,9 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
     add_test(NAME score_model COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tests/reference.py ${special} --width 64 --heads 4)
     set_tests_properties(score_model PROPERTIES FIXTURES_SETUP score_model)
+    add_test(NAME specialized_work COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/bound.py ${sample}/model.gguf ${special}/model.gguf)
+    set_tests_properties(specialized_work PROPERTIES FIXTURES_REQUIRED "reference;score_model")
     add_test(NAME score_oracle COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/bench/score_reference.py ${special}/bundle 64 8 ${special}/oracle.bin)
     set_tests_properties(score_oracle PROPERTIES FIXTURES_REQUIRED score_model FIXTURES_SETUP score_oracle)

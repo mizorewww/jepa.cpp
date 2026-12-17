@@ -9,10 +9,17 @@ from gguf import GGMLQuantizationType, GGUFReader
 
 
 def dense_flops(
-    reader, samples: int, steps: int, *, metal=False, cpu=False, avx512_single=False
+    reader,
+    samples: int,
+    steps: int,
+    *,
+    metal=False,
+    cpu=False,
+    avx512_single=False,
+    specialized=None,
 ) -> int:
     """Count multiply-adds as two FLOPs, excluding activations and normalization."""
-    if sum((metal, cpu, avx512_single)) > 1:
+    if sum((metal, cpu, avx512_single, specialized is not None)) > 1:
         raise ValueError("Choose only one backend")
     if samples <= 0 or steps <= 0:
         raise ValueError("Samples and horizon must be positive")
@@ -20,8 +27,31 @@ def dense_flops(
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
+    if specialized is not None:
+        dims = tuple(
+            int(reader.fields[f"jepa.{name}"].contents())
+            for name in ("dim", "action_dim", "pred_heads")
+        )
+        matrices = {t.name: tuple(t.shape) for t in reader.tensors}
+        if (
+            specialized not in ("cpu", "gpu")
+            or (samples, steps, history, final) != (64, 8, 3, 1)
+            or dims != (64, 2, 4)
+            or reader.fields["jepa.activation"].contents() != "gelu"
+            or matrices.get("pred_head.net.0.weight") != (64, 2048)
+            or any(
+                matrices.get(f"predictor.layers.{i}.{name}.weight") != (64, width)
+                for i in (0, 1)
+                for name, width in (("to_qkv", 768), ("mlp.1", 2048))
+            )
+        ):
+            raise ValueError("Unsupported specialized score workload")
     packed = avx512_single and samples >= 16 and samples % 8 == 0
-    reuse = (metal or packed) and 1 < steps <= 16 and steps * (final + 1) <= 128
+    reuse = (
+        (metal or packed or specialized is not None)
+        and 1 < steps <= 16
+        and steps * (final + 1) <= 128
+    )
     work = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
@@ -37,16 +67,28 @@ def dense_flops(
         )
         rows = 1 if tensor.name.startswith(last_frame) else history
         positions = rows * steps
-        if reuse and (tensor.name.startswith("action_encoder.") or ".ada." in tensor.name):
+        if reuse and (
+            tensor.name.startswith("action_encoder.") or ".ada." in tensor.name
+        ):
             positions = history + steps - 1
         work += 2 * positions * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
-            if (cpu or avx512_single) and history <= 8 and width <= 128 and width % 16 == 0:
+            if (
+                (cpu or avx512_single or specialized == "cpu")
+                and history <= 8
+                and width <= 128
+                and width % 16 == 0
+            ):
                 # The first causal row is copied directly. Count both QK and weighted V.
                 pairs = history * (history + 1) // 2 - 1
+            if specialized == "gpu" and tensor.name.startswith(
+                f"predictor.layers.{final}."
+            ):
+                # The final block projects all QKV but only evaluates the newest query.
+                pairs = history
             work += steps * 4 * pairs * inner
     if not work:
         raise ValueError("Missing predictor matrices")
@@ -91,16 +133,28 @@ def main():
     backend.add_argument(
         "--avx512-single", action="store_true", help="AVX-512, one CPU worker"
     )
-    backend.add_argument("--cpu", action="store_true", help="Count short causal CPU attention")
     backend.add_argument(
-        "--metal", action="store_true", help="Account for device-resident action reuse"
+        "--cpu", action="store_true", help="Count short causal CPU attention"
+    )
+    backend.add_argument(
+        "--metal",
+        "--resident",
+        action="store_true",
+        help="Account for device-resident action reuse",
+    )
+    backend.add_argument(
+        "--specialized",
+        choices=("cpu", "gpu"),
+        help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
         "--packed-gelu",
         action="store_true",
         help="Also report a separate implementation bound for the AVX-512 polynomial",
     )
-    parser.add_argument("--peak-gflops", type=float, required=True, help="FP32 upper bound")
+    parser.add_argument(
+        "--peak-gflops", type=float, required=True, help="FP32 upper bound"
+    )
     parser.add_argument("--median-ms", type=float, required=True)
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
@@ -115,6 +169,7 @@ def main():
         metal=args.metal,
         cpu=args.cpu,
         avx512_single=args.avx512_single,
+        specialized=args.specialized,
     )
     lower_ms = work / (args.peak_gflops * 1e6)
     ratio = args.median_ms / lower_ms

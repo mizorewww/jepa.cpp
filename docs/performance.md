@@ -86,8 +86,9 @@ subtract `2 × S × (H × K − (H + K − 1)) × A` from F. Pass `--metal` to a
 AVX-512 builds with one worker also reuse these projections for at least 16
 candidates in multiples of eight. Use `--avx512-single` to combine this rule with
 the causal CPU count. Use a single core's peak for that configuration.
-Other devices, short histories, larger graphs and full trajectory calls retain sliding-window
-execution. Mixing FP16, TF32 or packed products requires separate throughput ceilings.
+For CUDA or HIP with an eight-step ggml graph, use the equivalent
+`--resident` flag. Check the dispatch trace. Short histories and full trajectory
+calls retain sliding-window execution. Mixing FP16, TF32 or packed products requires separate throughput ceilings.
 
 The bound omits normalization, activation and memory costs, so the achievable latency can be
 higher. This count applies only to the full-history dense FP32 algorithm. Recompute it when
@@ -220,3 +221,27 @@ host planner. The update uses FP32 with sample variance for CEM and a
 concentration correction for MPPI. Run `ctest --test-dir build -R metal_planning`
 with parity and shared libraries enabled to check it against NumPy using the
 same samples and public scorer. Assess control quality separately.
+
+## Native scorer work counts
+
+Use `bench/bound.py MODEL 64 8 --specialized cpu` for the Accelerate scorer
+or `--specialized gpu` for the CUDA, HIP and Metal scorers, with the
+`--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
+action projections and eight predictor evaluations. Let Q count query-key
+pairs across both layers per evaluation. The first block produces three
+frames and the second one. Both still project QKV on all three frames.
+
+```text
+A = 10 × (2 × 64 + 64² + 2 × 64 × 384)
+P = 6 × 64 × 768 + 4 × 256 × 64 + 5 × 2 × 64 × 2048
+F = 2 × 64 × (A + 8 × (P + 2 × Q × 256))
+```
+
+The CPU kernel skips the first causal row and computes five pairs per
+block, giving Q = 10 and F = 1,784,840,192. The native GPU computes nine
+pairs in the first block and three in the second, giving Q = 12 and
+F = 1,785,888,768. These are conditional dense schedules. A schedule
+that elides redundant projections needs a new count. A defensible ceiling
+for the active execution units is still necessary to convert work into a
+latency bound. In particular, a CPU scalar peak alone cannot bound a run
+that also uses matrix accelerators.
