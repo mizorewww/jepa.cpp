@@ -43,10 +43,20 @@ struct metal_score final : scorer {
         std::memcpy(b.contents, ptr, count * sizeof(float));
         weights.emplace(ptr, b);
     }
-    void layer(affine a, int n, int k) {
+    void layer(affine a, int n, int k, bool transpose = false) {
         const size_t count = size_t(n) * k;
         if (a.format == encoding::f32) {
-            upload(a.weight, count);
+            // The fused MLP consumes its second matrix as [hidden, output].
+            // Only paired FP32 projections use this layout.
+            if (transpose) {
+                buffer b = alloc(count, true);
+                auto *out = static_cast<float *>(b.contents);
+                for (int i = 0; i < k; ++i)
+                    for (int j = 0; j < n; ++j)
+                        out[i * n + j] = a.weight[j * k + i];
+                weights.emplace(a.weight, b);
+            } else
+                upload(a.weight, count);
         } else if (k == 2 && a.format == encoding::f16) {
             // The tiny action input projection is fused with the FP32 state setup.
             buffer b = alloc(count, true);
@@ -139,11 +149,11 @@ struct metal_score final : scorer {
                 if (!hidden && (b.up.format != encoding::f32 || b.down.format != encoding::f32))
                     hidden = alloc(H * B * W);
                 layer(b.up, W, D);
-                layer(b.down, D, W);
+                layer(b.down, D, W, b.up.format == encoding::f32);
             }
             layer(w.norm, D, 1);
             layer(w.up, W, D);
-            layer(w.down, D, W);
+            layer(w.down, D, W, w.up.format == encoding::f32);
         }
     }
     static void bind(encoder enc, pipeline ps, std::initializer_list<buffer> args) {

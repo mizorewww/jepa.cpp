@@ -130,7 +130,7 @@ kernel void fused_mlp(device const float *x, device const float *up, device cons
             hidden.thread_elements()[i] =
                 gelu(hidden.thread_elements()[i] + offset.thread_elements()[i]);
         for (uint j = 0; j < 8; ++j) {
-            simdgroup_load(weights, down + j * 8 * W + t, W, 0, true);
+            simdgroup_load(weights, down + t * D + 8 * j, D);
             simdgroup_multiply_accumulate(acc[j], hidden, weights, acc[j]);
         }
     }
