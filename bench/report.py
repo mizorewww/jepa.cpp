@@ -109,6 +109,13 @@ def check_challenge(records):
             raise ValueError("duplicate challenge sample series")
 
 
+def metal_medians(run):
+    rows = run["metal_timing_ms"][5:]
+    encode, wait, gpu = zip(*rows)
+    outside = [a - b for a, b in zip(run["samples_ms"], gpu, strict=True)]
+    return tuple(statistics.median(col) for col in (encode, wait, gpu, outside))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
@@ -130,7 +137,8 @@ def main():
             report = json.loads(path.read_text())
             records.append(report)
             for run in audit(report):
-                groups[report["target"], report["revision"], run["mode"]].append(run)
+                mode = run["mode"] + (" (timed)" if "metal_timing_ms" in run else "")
+                groups[report["target"], report["revision"], mode].append(run)
         except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(f"{path} {e}")
     if args.challenge:
@@ -149,6 +157,15 @@ def main():
         print(
             f"| {device} | {revision} | {mode} | {medians} | {tails} | {count}/{len(runs)} |"
         )
+    timed = [(key, runs) for key, runs in groups.items() if "metal_timing_ms" in runs[0]]
+    if timed:
+        print("\nMetal diagnostics in ms, median of process medians")
+        print("\n| Revision | Mode | Encode | Commit and wait | GPU | Wall minus GPU |")
+        print("| --- | --- | ---: | ---: | ---: | ---: |")
+        for (_, revision, mode), runs in timed:
+            columns = zip(*(metal_medians(run) for run in runs))
+            values = " | ".join(f"{statistics.median(c):.6f}" for c in columns)
+            print(f"| {revision} | {mode} | {values} |")
     if (args.require_target or args.challenge) and not passed:
         raise SystemExit(1)
 
