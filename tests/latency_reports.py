@@ -142,7 +142,8 @@ for path in sorted((bench / "results").glob("*.json")):
             persistent = direct | {"mode": "persistent", "trace": trace}
             audit(persistent)
             audit(persistent | {"metal_qkv_queries": 4})
-            check_rejection(persistent, metal_qkv_queries=3)
+            audit(persistent | {"metal_qkv_queries": 3})
+            check_rejection(persistent, metal_qkv_queries=2)
             check_rejection(persistent, metal_qkv_queries=4, metal_indirect_commands=0)
             if record["mode"] == "specialized":
                 compact = direct | {"metal_indirect_commands": 118, "metal_qkv_queries": 4}

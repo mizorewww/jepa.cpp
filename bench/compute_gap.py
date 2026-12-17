@@ -82,7 +82,11 @@ def limits(product_record, score_record):
     queries = {r.get("metal_qkv_queries", 6) for r in runs}
     if len(queries) != 1:
         raise ValueError("mixed projection schedules require separate bounds")
-    qkv = (queries.pop() + 2 * 6) * 64 * 256
+    projected = queries.pop()
+    if projected == 3:
+        # The persistent kernel copies the first causal value directly.
+        pairs = 6 + 3
+    qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
     upper_ms = work / (1e6 * rates[kind])

@@ -73,7 +73,7 @@ def audit(record):
                 record["target"] != "m3-max-metal"
                 or mode not in {"specialized", "persistent"}
                 or type(queries) is not int
-                or queries != 4
+                or queries not in ((3, 4) if mode == "persistent" else (4,))
                 or (
                     mode == "specialized"
                     and run.get("metal_indirect_commands") not in (0, 118)

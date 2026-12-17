@@ -34,7 +34,7 @@ def dense_flops(
         )
         matrices = {t.name: tuple(t.shape) for t in reader.tensors}
         if (
-            specialized not in ("cpu", "avx512", "gpu", "metal")
+            specialized not in ("cpu", "avx512", "gpu", "metal", "metal-persistent")
             or (samples, steps, history, final) != (64, 8, 3, 1)
             or dims != (64, 2, 4)
             or reader.fields["jepa.activation"].contents() != "gelu"
@@ -75,13 +75,15 @@ def dense_flops(
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
-            if specialized == "avx512":
+            if specialized in ("avx512", "metal-persistent"):
                 # Both blocks project every K/V. Q at frame zero is
                 # redundant, and only the final query survives block two.
                 last = tensor.name.startswith(f"predictor.layers.{final}.")
                 skipped = history - 1 if last else 1
                 work -= 2 * steps * skipped * inner * int(tensor.shape[0])
-                pairs = 3 if last else 5
+                # Persistent attention still evaluates the masked third key
+                # of the middle row. AVX-512 stops at the causal boundary.
+                pairs = 3 if last else (6 if specialized == "metal-persistent" else 5)
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
             if (
                 (cpu or avx512_single or specialized == "cpu")
@@ -153,7 +155,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "avx512", "gpu", "metal"),
+        choices=("cpu", "avx512", "gpu", "metal", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
