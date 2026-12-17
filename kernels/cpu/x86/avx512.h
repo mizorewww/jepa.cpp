@@ -57,10 +57,12 @@ inline void activate4(__m512 *values) {
 
 // The dispatcher guarantees complete 8 x 32 tiles. Each worker owns disjoint
 // output tiles and retains its partial sums across contiguous K panels.
-template <bool activate, size_t K>
+template <bool activate, size_t K, size_t PanelK = K>
 inline void project_impl(const float *x, const float *panels, const float *bias, float *y, size_t m,
-                         size_t n, size_t inner, int tid, int threads) {
+                         size_t n, size_t inner, int tid, int threads, bool accumulate = false) {
+    static_assert(PanelK >= K);
     const size_t k = K ? K : inner;
+    const size_t panel_k = PanelK ? PanelK : inner;
     const size_t tiles = m / 8, total = tiles * (n / 32), end = total * (tid + 1) / threads;
     for (size_t tile = total * tid / threads; tile < end;) {
         const size_t col = (tile / tiles) * 32, first = tile % tiles;
@@ -71,15 +73,15 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
                 auto *dst = y + b * 8 * n + col;
                 __m512 lo[8], hi[8];
                 for (int r = 0; r < 8; ++r) {
-                    lo[r] = start  ? _mm512_loadu_ps(dst + r * n)
-                            : bias ? _mm512_loadu_ps(bias + col)
-                                   : _mm512_setzero_ps();
-                    hi[r] = start  ? _mm512_loadu_ps(dst + r * n + 16)
-                            : bias ? _mm512_loadu_ps(bias + col + 16)
-                                   : _mm512_setzero_ps();
+                    lo[r] = start || accumulate ? _mm512_loadu_ps(dst + r * n)
+                            : bias              ? _mm512_loadu_ps(bias + col)
+                                                : _mm512_setzero_ps();
+                    hi[r] = start || accumulate ? _mm512_loadu_ps(dst + r * n + 16)
+                            : bias              ? _mm512_loadu_ps(bias + col + 16)
+                                                : _mm512_setzero_ps();
                 }
                 for (size_t i = start; i < stop; ++i) {
-                    const float *w = panels + col * k + i * 32;
+                    const float *w = panels + col * panel_k + i * 32;
                     const auto w0 = _mm512_loadu_ps(w), w1 = _mm512_loadu_ps(w + 16);
 #pragma GCC unroll 8
                     for (int r = 0; r < 8; ++r) {
@@ -103,6 +105,20 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
             }
         }
         tile += blocks;
+    }
+}
+
+// Contiguous [rows,64] FP32 input and output, rows divisible by eight.
+// Consume one [rows,128] scratch tile before expanding the next. All
+// buffers are disjoint. Both weights use pack() with their full strides.
+// Keep the contraction order across tiles and add its bias only once.
+inline constexpr size_t mlp_tile = 128;
+inline void mlp(size_t rows, const float *x, const float *up, const float *bias, const float *down,
+                const float *down_bias, float *hidden, float *out) {
+    for (size_t h = 0; h < 2048; h += mlp_tile) {
+        project_impl<true, 64>(x, up + h * 64, bias + h, hidden, rows, mlp_tile, 64, 0, 1);
+        project_impl<false, mlp_tile, 2048>(hidden, down + h * 32, down_bias, out, rows, 64,
+                                            mlp_tile, 0, 1, h != 0);
     }
 }
 
