@@ -49,12 +49,16 @@ if __name__ == "__main__":
 
     if len(sys.argv) > 2:
         full = GGUFReader(sys.argv[2])
-        for mode, pairs in (("gpu", 9 + 3), ("cpu", 5 + 5), ("avx512", 5 + 3)):
+        for mode, pairs in (
+            ("gpu", 9 + 3), ("metal", 9 + 3), ("cpu", 5 + 5), ("avx512", 5 + 3)
+        ):
             # Ten unique actions, three frames per layer, four MLP frame rows
             # and one additional pair of projections in the prediction head.
             actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             # The AVX-512 schedule projects three Q rows and six K/V pairs.
             qkv = (3 + 2 * 6) * 64 * 256 if mode == "avx512" else 6 * 64 * 768
+            if mode == "metal":
+                qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
             assert dense_flops(full, 64, 8, specialized=mode) == expected

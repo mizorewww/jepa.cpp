@@ -67,6 +67,16 @@ def audit(record):
                 wall = run["first_ms"] if i == 0 else samples[i - 5] if i >= 5 else None
                 if wall is not None and encode + wait > wall + 1e-5:
                     raise ValueError("Metal intervals exceed synchronous score")
+        if "metal_qkv_queries" in run:
+            queries = run["metal_qkv_queries"]
+            if (
+                record["target"] != "m3-max-metal"
+                or mode != "specialized"
+                or type(queries) is not int
+                or queries != 4
+                or run.get("metal_indirect_commands") not in (0, 118)
+            ):
+                raise ValueError("unexpected compact Metal QKV schedule")
         if "metal_indirect_commands" in run:
             count = run["metal_indirect_commands"]
             if (

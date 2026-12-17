@@ -155,6 +155,11 @@ def main():
         "met_latency_target": passed,
         "samples_ms": samples,
     }
+    queries = re.findall(r"^jepa: metal qkv_queries=(\d+)$", result.stderr, re.MULTILINE)
+    if queries:
+        if len(queries) != 1:
+            raise SystemExit("expected one Metal QKV schedule")
+        record["metal_qkv_queries"] = int(queries[0])
     recorded = re.findall(r"^jepa: metal indirect_commands=(\d+)$", result.stderr, re.MULTILINE)
     if recorded:
         if len(recorded) != 1:

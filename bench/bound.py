@@ -34,7 +34,7 @@ def dense_flops(
         )
         matrices = {t.name: tuple(t.shape) for t in reader.tensors}
         if (
-            specialized not in ("cpu", "avx512", "gpu")
+            specialized not in ("cpu", "avx512", "gpu", "metal")
             or (samples, steps, history, final) != (64, 8, 3, 1)
             or dims != (64, 2, 4)
             or reader.fields["jepa.activation"].contents() != "gelu"
@@ -91,10 +91,12 @@ def dense_flops(
             ):
                 # The first causal row is copied directly. Count both QK and weighted V.
                 pairs = history * (history + 1) // 2 - 1
-            if specialized == "gpu" and tensor.name.startswith(
+            if specialized in ("gpu", "metal") and tensor.name.startswith(
                 f"predictor.layers.{final}."
             ):
-                # The final block projects all QKV but only evaluates the newest query.
+                # The compact Metal grid also omits the two unread Q projections.
+                if specialized == "metal":
+                    work -= 2 * steps * (history - 1) * inner * int(tensor.shape[0])
                 pairs = history
             work += steps * 4 * pairs * inner
     if not work:
@@ -151,7 +153,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "avx512", "gpu"),
+        choices=("cpu", "avx512", "gpu", "metal"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(

@@ -75,11 +75,16 @@ def limits(product_record, score_record):
         raise ValueError("product and score hardware differ")
     # Independent count for the frozen 64-candidate full-history predictor.
     actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
-    blocks = 6 * 64 * 768 + 4 * 256 * 64 + 5 * 2 * 64 * 2048
-    work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
     runs = audit(score_record)
     if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
+    # Historical Metal scores and persistent rollouts project all six Q rows.
+    queries = {r.get("metal_qkv_queries", 6) for r in runs}
+    if len(queries) != 1:
+        raise ValueError("mixed projection schedules require separate bounds")
+    qkv = (queries.pop() + 2 * 6) * 64 * 256
+    blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
+    work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
     upper_ms = work / (1e6 * rates[kind])
     return 1.5 * upper_ms, [r["median_ms"] / upper_ms for r in runs]
 
