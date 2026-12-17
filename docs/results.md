@@ -406,3 +406,31 @@ f689f6820ac5ebf7997b2ca717ce2bb8ef8b64caec584708e4361fe9886983b1
 95ce67a148253351ff00584da3704f46b78fddd99c93c080072a610e8db42e98
 652e61cac42edfd04532edf9a1a53aaeb93fa9b0ac3401b1ca191fa3c394fe3a
 ```
+
+## Metal weight precision
+
+At `9b7fe07`, M3 Max ran the specialized scorer with four GGUF encodings
+of the same 30-epoch checkpoint. The first three error columns compare with
+F32 on one seeded batch (41). Encoding and trajectory use the public ggml
+paths. The final costs use specialized scoring. Top-1 reports agreement on
+the winning candidate. Agreement compares all 2,016 pairs.
+
+| Weights | Encoder L2 (rel.) | Trajectory L2 (rel.) | Cost L2 (rel.) | Top-1 | Agreement | CEM solved | MPPI solved |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| F32 | 0 | 0 | 0 | yes | 100% | 41/96 | 28/96 |
+| F16 | 0.000467 | 0.000610 | 0.000073 | yes | 100% | 39/96 | 30/96 |
+| Q8_0 | 0.008398 | 0.011418 | 0.000335 | yes | 99.65% | 32/96 | 32/96 |
+| Q4_0 | 0.132927 | 0.197644 | 0.008334 | no | 94.44% | 18/96 | 23/96 |
+
+Use `JEPA_SCORE_MODE=specialized python bench/quantize.py BUNDLE OUT --device MTL0 --threads 1 --steps 8 --candidates 64`.
+For the [closed-loop runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-precision-9b7fe07.json),
+repeat the replay comparison above for each GGUF with seeds 0, 1 and 2.
+The 24 runs cover 768 episodes. Per-run planning medians ranged from 3.63 to
+3.78 ms for F32, 7.30 to 7.56 ms for F16 and 9.01 to 9.84 ms for Q8_0 and
+Q4_0. Packed weights saved storage but decoding them inside each product
+increased latency. Q4_0 also lost 23 CEM successes. A small cost error on
+a single batch cannot establish closed-loop equivalence.
+
+Two consecutive [strict FP32 series](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-9b7fe07.json)
+on this revision took 1.536 and 1.401 ms median with p95 of 2.352 and 2.462 ms.
+One missed the median gate. Both passed the cost and winner checks.
