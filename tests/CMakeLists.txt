@@ -8,6 +8,13 @@ add_executable(test-device-plan device_plan.cpp)
 target_compile_features(test-device-plan PRIVATE cxx_std_17)
 add_test(NAME device_plan_math COMMAND test-device-plan)
 
+find_package(Threads REQUIRED)
+add_executable(test-team team.cpp)
+target_compile_features(test-team PRIVATE cxx_std_17)
+target_link_libraries(test-team PRIVATE Threads::Threads)
+add_test(NAME team COMMAND test-team)
+set_tests_properties(team PROPERTIES TIMEOUT 30)
+
 add_executable(test-abi abi.c)
 target_compile_features(test-abi PRIVATE c_std_11)
 target_link_libraries(test-abi PRIVATE jepa)
