@@ -41,6 +41,26 @@ struct accelerate {
                     out[i * n + j] += w.bias[j];
     }
 
+    // Disjoint [n,H,D] input and [n,H,768] scratch, with packed [D,768]
+    // weights. LastOnly reads K/V for all frames and Q only at H-1.
+    // Leave earlier Q slots untouched, including during bias addition.
+    static void last_qkv(int n, const float *x, affine w, float *out) {
+        constexpr int width = 256, stride = 3 * width;
+        constexpr int last = H - 1;
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n * H, 2 * width, D, 1.f, x, D,
+                    w.weight + width, stride, 0.f, out + width, stride);
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, width, D, 1.f, x + last * D,
+                    H * D, w.weight, stride, 0.f, out + last * stride, H * stride);
+        if (w.bias) {
+            for (int i = 0; i < n * H; ++i)
+                for (int j = width; j < stride; ++j)
+                    out[i * stride + j] += w.bias[j];
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < width; ++j)
+                    out[(i * H + last) * stride + j] += w.bias[j];
+        }
+    }
+
     template <size_t Shared, class Workspace> static void attend(Workspace &v, int n, int layer) {
         if (layer)
             short_attention<true, Shared>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
@@ -52,7 +72,10 @@ struct accelerate {
         // Read the shared rows once, then one suffix per candidate. Neither
         // SGEMM nor attention needs the output projection's padded rows.
         static_assert(scratch_width >= 768);
-        mm(common + n * (H - common), 768, D, v.h.data(), qkv, v.hidden.data());
+        if (share_prefix && layer && !common && n == prefix_candidates)
+            last_qkv(n, v.h.data(), qkv, v.hidden.data());
+        else
+            mm(common + n * (H - common), 768, D, v.h.data(), qkv, v.hidden.data());
         if (common == 2)
             return attend<2>(v, n, layer);
         if (common == 1)
@@ -114,6 +137,7 @@ std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int worker
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
                 if (share_prefix && workers == 4) {
 #if defined(__aarch64__) && defined(__ARM_NEON)
+                    std::fprintf(stderr, "jepa: apple last_queries=18,33,16x6\n");
                     std::fprintf(stderr, "jepa: apple qkv_rows=18,33\n");
                     std::fprintf(stderr, "jepa: apple condition_rows=4\n");
 #endif
