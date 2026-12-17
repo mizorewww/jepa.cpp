@@ -125,6 +125,11 @@ letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require
 at most 1.5583 ms to reach the compute goal.
 
+On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#neon-activation-on-m3-max),
+vectorizing bias and GELU with NEON reduced the four-worker warm median
+from 2.1388 to 2.0845 ms. All four pairs improved. The slowest first
+call increased from 3.016 to 3.270 ms.
+
 On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
 contiguous expansion tiles reduced the warm median from 0.9614 to
 0.9129 ms. Rotating three history slots removed seven dispatches.

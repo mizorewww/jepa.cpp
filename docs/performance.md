@@ -252,6 +252,10 @@ For the same specialized workload on macOS 15+ with a recent SDK, configure
 divide 64. Each worker scores an independent group of candidates with
 single-threaded Accelerate projections and its own scratch space. The scorer
 transposes weights once at initialization. This is separate from Metal.
+On Apple silicon the scorer uses NEON to add the bias and apply GELU
+in place on each 2,048-channel MLP row. It keeps the portable FP32
+polynomial of degree eight, its evaluation order and three squarings.
+Other Apple CPUs use the portable loop.
 
 On Linux x86-64, build with `JEPA_AVX512=ON` and select the specialized CPU
 scorer on a processor with AVX-512F and FMA. Use 1, 2, 4 or 8 workers. Each

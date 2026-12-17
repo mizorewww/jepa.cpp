@@ -47,6 +47,11 @@ single-threaded GELU and short-attention times in microseconds, after 20 warmups
 and 201 samples. The checksum catches nonfinite output. Use the independent
 `gelu` and `short_attention` CTest cases to verify numerical accuracy.
 
+On arm64 with NEON the benchmark also compares portable and vectorized
+bias plus GELU for 16 and 48 rows of 2,048 channels. Those are the two
+workloads per worker in the four-worker Apple scorer. The benchmark
+restores the same input before each timed in-place operation.
+
 ## Time GPU kernels
 
 Build with `JEPA_TESTS=ON`, `JEPA_GPU_SCORE=ON` and one of `GGML_CUDA=ON`

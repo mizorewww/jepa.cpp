@@ -81,6 +81,32 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## NEON activation on M3 Max
+
+We compared two four-worker Accelerate builds in A B, B A, B A, A B
+order. Each pair followed independent CPU and Metal product measurements.
+Each process timed 120 warm synchronous scores on the same 30-epoch
+Toy Square model. All eight processes selected candidate 26 and the
+maximum absolute cost error was 0.00006104.
+
+| Bias and GELU | Warm median (ms) | p95 range (ms) | First call range (ms) |
+| --- | ---: | ---: | ---: |
+| [Portable · f0a92e3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-neon-f0a92e3.json) | 2.138771 | 2.210–2.238 | 2.803–3.016 |
+| [NEON · 8a68712](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-neon-8a68712.json) | 2.084490 | 2.168–2.191 | 2.860–3.270 |
+
+The median of process medians fell 2.54%. All four warm medians and
+p95 values improved in paired comparisons. The slowest first call
+increased. The [single-worker test](development/index.md#time-a-cpu-kernel)
+showed little difference in isolation. For 16 rows it took 13.83 µs
+with the portable loop and 13.92 µs with NEON. For 48 rows it took
+40.96 and 40.75 µs respectively. The 2.54% result applies to full scoring.
+
+The [product measurements](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-neon-8a68712.json)
+require a median of at most 1.600371 ms for the 1.5× compute goal.
+Even the fastest process took at least 1.9499× the compute floor.
+The [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-neon-8a68712.json)
+used the same library as the NEON run and replayed 118 commands per score.
+
 ## Metal weight layout and history
 
 We ran two separate A B, B A, B A, A B comparisons on M3 Max.
