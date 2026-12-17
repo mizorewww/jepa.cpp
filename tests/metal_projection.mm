@@ -12,9 +12,9 @@ namespace {
 // The scorer stores partial dot products as [partition, row, output]. Check
 // each partition independently so an ordering error cannot cancel in the sum.
 void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsigned rows,
-           unsigned parts, bool compact = false) {
+           unsigned parts, unsigned skipped = 0, unsigned groups = 0) {
     constexpr unsigned guard = 64;
-    const unsigned width = compact ? 768 : 64, inner = compact ? 64 : 256;
+    const unsigned width = skipped ? 768 : 64, inner = skipped ? 64 : 256;
     constexpr float sentinel = 123456.f;
     unsigned count = parts * rows * width;
     auto allocate = [&](unsigned size) {
@@ -42,11 +42,16 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
         [enc setBuffer:x offset:0 atIndex:0];
         [enc setBuffer:w offset:0 atIndex:1];
         [enc setBuffer:out offset:guard * sizeof(float) atIndex:2];
-        unsigned shape[] = {rows, width, inner, compact ? 0u : parts};
+        // The test adapter takes the block index. The recorded scorer
+        // uses zero splits to encode the compact QKV grid.
+        unsigned shape[] = {rows, width, inner,
+                            groups ? unsigned(skipped == 2) : (skipped ? 0u : parts)};
         [enc setBytes:shape length:sizeof(shape) atIndex:3];
-        const auto grid =
-            compact ? MTLSizeMake(16, 14, 1) : MTLSizeMake(width / 32, rows / 16, parts);
-        [enc dispatchThreadgroups:grid threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        const auto grid = groups    ? MTLSizeMake(8, 1, 1)
+                          : skipped ? MTLSizeMake(16, 14, 1)
+                                    : MTLSizeMake(width / 32, rows / 16, parts);
+        [enc dispatchThreadgroups:grid
+            threadsPerThreadgroup:MTLSizeMake(32 * (groups ? groups : 1), 1, 1)];
         [enc endEncoding];
         [cmd commit];
         [cmd waitUntilCompleted];
@@ -57,7 +62,7 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
                 throw std::runtime_error("projection overwrote guard");
         for (unsigned i = 0; i < count; ++i) {
             unsigned col = i % width, row = i / width % rows, part = i / width / rows;
-            if (compact && row < 128 && col < 256) {
+            if (row < skipped * 64 && col < 256) {
                 if (!std::isnan(result[i]))
                     throw std::runtime_error("unused Metal query was written");
                 continue;
@@ -214,9 +219,21 @@ int main() try {
             options.fastMathEnabled = NO;
         }
         NSError *err = nil;
-        auto lib = [device newLibraryWithSource:[NSString stringWithUTF8String:jepa_metal_source]
-                                        options:options
-                                          error:&err];
+        constexpr char adapter[] = R"MSL(
+kernel void test_rollout_product(device const float *x, device const float *w,
+                                 device float *out, constant uint4 &shape,
+                                 uint slice [[threadgroup_position_in_grid]],
+                                 uint simd [[simdgroup_index_in_threadgroup]],
+                                 uint groups [[simdgroups_per_threadgroup]]) {
+    if (shape.y == 768)
+        rollout_product<768, 64, 8>(x, w, out, 3, slice * 8, simd, groups, shape.w == 1);
+    else
+        rollout_product<64, 256, 2>(x, w, out, shape.x / 64, slice * 8, simd, groups);
+}
+)MSL";
+        auto source =
+            [NSString stringWithFormat:@"%s%s%s", jepa_metal_source, jepa_metal_rollout, adapter];
+        auto lib = [device newLibraryWithSource:source options:options error:&err];
         auto fn = [lib newFunctionWithName:@"product"];
         if (!fn)
             throw std::runtime_error(err ? err.localizedDescription.UTF8String : "missing product");
@@ -227,7 +244,21 @@ int main() try {
         for (unsigned rows : {64u, 192u})
             for (unsigned parts : {1u, 4u, 8u})
                 check(queue, ps, rows, parts);
-        check(queue, ps, 192, 1, true);
+        check(queue, ps, 192, 1, 2);
+        auto wrapper = [lib newFunctionWithName:@"test_rollout_product"];
+        if (!wrapper)
+            throw std::runtime_error("missing Metal rollout projection");
+        auto rollout = [device newComputePipelineStateWithFunction:wrapper error:&err];
+        if (!rollout || rollout.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal rollout projection unavailable");
+        for (unsigned groups : {1u, 2u, 4u, 8u, 16u}) {
+            if (groups * 32 > rollout.maxTotalThreadsPerThreadgroup)
+                continue;
+            for (unsigned skipped : {1u, 2u})
+                check(queue, rollout, 192, 1, skipped, groups);
+            for (unsigned rows : {64u, 192u})
+                check(queue, rollout, rows, 1, 0, groups);
+        }
         auto condition = [lib newFunctionWithName:@"condition"];
         if (!condition)
             throw std::runtime_error("missing Metal condition");
