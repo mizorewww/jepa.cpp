@@ -7,6 +7,7 @@ from pathlib import Path
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
+from compare_v1 import compare
 from compute_gap import limits
 from report import PROFILE, audit
 
@@ -68,3 +69,21 @@ for path in sorted((bench / "results").glob("*-products-*.json")):
         else:
             raise AssertionError("invalid product rate accepted")
     print("checked", path.name)
+
+for path in sorted((bench / "results").glob("*-4904593.json")):
+    baseline = json.loads(path.read_text())
+    candidate = json.loads(
+        path.with_name(f"{baseline['target']}-fb1604b.json").read_text()
+    )
+    compare(baseline, candidate)
+    for change in (
+        {"harness_sha256": "0" * 64},
+        {"series": candidate["series"][1:]},
+        {"build": candidate["build"] | {"GGML_NATIVE": "mismatch"}},
+    ):
+        try:
+            compare(baseline, candidate | change)
+        except ValueError:
+            continue
+        raise AssertionError(f"unmatched v1 pair accepted for {path.name}")
+    print("compared", path.name)
