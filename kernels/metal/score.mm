@@ -24,7 +24,7 @@ namespace {
 using buffer = id<MTLBuffer>;
 using pipeline = id<MTLComputePipelineState>;
 using encoder = id<MTLComputeCommandEncoder>;
-constexpr unsigned B = 64, D = 64, H = 3, T = 10, W = 2048;
+constexpr unsigned B = 64, D = 64, H = 3, W = 2048;
 constexpr unsigned splits = 16;
 
 void fail(NSError *error) {
@@ -394,8 +394,10 @@ struct metal_score final : scorer {
             input = alloc(H * D + 4 + B * 8 * 2 + D, true);
             cost = alloc(B, true);
             history = alloc(H * B * D);
-            actions = alloc(T * B * D);
-            act = alloc(T * B * D);
+            if (std::getenv("JEPA_TRACE_DISPATCH"))
+                std::fprintf(stderr, "jepa: metal action_rows=514 padded=%u\n", metal::action_rows);
+            actions = alloc(metal::action_rows * D);
+            act = alloc(metal::action_rows * D);
             state = alloc(H * B * D);
             h = alloc(H * B * D);
             fuse_attention = !persistent;
@@ -416,7 +418,7 @@ struct metal_score final : scorer {
             layer(w.action_out, D, D);
             for (unsigned l = 0; l < 2; ++l) {
                 const auto &b = w.block[l];
-                mod[l] = alloc(T * B * 384);
+                mod[l] = alloc(metal::action_rows * 384);
                 layer(b.modulation, 384, D);
                 if (persistent)
                     continue;
@@ -511,11 +513,11 @@ struct metal_score final : scorer {
     template <class Encoder> void encode_score(Encoder &enc) {
         enc.bind(programs->prepare,
                  {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
-        enc.run(T * B * D);
-        mm(enc, T * B, D, D, actions, w.action_out, act);
-        bias(enc, act, w.action_out, T * B, D);
+        enc.run(metal::action_rows * D);
+        mm(enc, metal::action_rows, D, D, actions, w.action_out, act);
+        bias(enc, act, w.action_out, metal::action_rows, D);
         for (int l = 0; l < 2; ++l)
-            mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
+            mm(enc, metal::action_rows, 384, D, act, w.block[l].modulation, mod[l]);
         if (programs->rollout) {
             enc.bind(programs->rollout, {rollout_data, input, history, mod[0], mod[1], state, h,
                                          qkv, mixed, proj, cost});

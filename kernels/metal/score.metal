@@ -9,8 +9,11 @@ kernel void prepare(device const float *input, device float *state, device float
                     uint i [[thread_position_in_grid]]) {
     if (i < H * B * D)
         state[i] = input[i / (B * D) * D + i % D];
-    uint t = i / (B * D), b = i / D % B, c = i % D;
-    uint offset = H * D + (t < 2 ? t * 2 : 4 + (b * 8 + t - 2) * 2);
+    // First 16 rows encode the two past actions, eight copies apiece.
+    // The remaining rows transpose the candidate-major plans into time order.
+    uint r = i / D, c = i % D;
+    uint plan = r - 16;
+    uint offset = H * D + (r < 16 ? (r / 8) * 2 : 4 + (plan % B * 8 + plan / B) * 2);
     float x = input[offset] * w[2 * c] + input[offset + 1] * w[2 * c + 1] + bias[c];
     actions[i] = x / (1 + exp(-x));
 }
@@ -201,7 +204,9 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
     uint frame = layer && branch ? 2 : r / B;
     uint row = frame * B + r % B;
     uint idx = row * 32 + lane;
-    uint p = ((frame + step) * B + r % B) * 192 + lane;
+    uint time = frame + step;
+    uint action = time < 2 ? time * 8 : 16 + (time - 2) * B + r % B;
+    uint p = action * 192 + lane;
     float2 a;
     if (branch == 0) {
         // Logical frames rotate through distinct slots. Only the newest

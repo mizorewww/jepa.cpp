@@ -92,10 +92,11 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
 }
 
 // Check the uncompressed time-major history broadcast [3, 64, 64] and action
-// embedding [10, 64, 64] against an FP64 reference.
+// embedding [528, 64] against an FP64 reference.
 void check_prepare(id<MTLCommandQueue> queue, id<MTLComputePipelineState> prepare) {
     constexpr unsigned d = 64, batch = 64, history = 3, steps = 8, guard = 64;
-    constexpr unsigned history_rows = history * batch, action_rows = (2 + steps) * batch;
+    constexpr unsigned history_rows = history * batch, action_rows = 16 + steps * batch;
+    static_assert(action_rows == jepa::kernels::metal::action_rows);
     constexpr unsigned state_count = history_rows * d, action_count = action_rows * d;
     constexpr unsigned input_count = history * d + 4 + batch * steps * 2;
     constexpr float sentinel = 123456.f;
@@ -143,17 +144,16 @@ void check_prepare(id<MTLCommandQueue> queue, id<MTLComputePipelineState> prepar
                 if (state_out[r * d + c] != input[frame * d + c])
                     throw std::runtime_error("incorrect Metal prepare state");
         }
-        // Walk the original candidate-major plans. Each candidate begins with
-        // the same two past actions, then advances its own input cursor.
+        // Walk candidate-major plans. Check each physical past-action copy once.
         const auto *past = input + history * d;
         const auto *plan = past + 4;
         for (unsigned cand = 0; cand < batch; ++cand) {
-            for (unsigned t = 0; t < steps + 2; ++t) {
+            for (unsigned t = cand < 8 ? 0 : 2; t < steps + 2; ++t) {
                 const auto *xy = t < 2 ? past + 2 * t : plan;
                 if (t >= 2)
                     plan += 2;
                 const double a0 = xy[0], a1 = xy[1];
-                const unsigned r = t * batch + cand;
+                const unsigned r = t < 2 ? t * 8 + cand : 16 + (t - 2) * batch + cand;
                 for (unsigned c = 0; c < d; ++c) {
                     double x = a0 * weights[2 * c] + a1 * weights[2 * c + 1] + b[c];
                     double ref = x / (1. + std::exp(-x));
@@ -439,8 +439,13 @@ void check_condition(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
     const unsigned copies = profile.enabled && branch ? profile.launches : 1;
     auto state = allocate(copies * pitch), history = allocate(pitch), out = allocate(pitch);
     auto proj = allocate(parts * rows * d), bias = allocate(d), pos = allocate(3 * d);
-    auto mod = allocate(10 * batch * 6 * d), mb = allocate(6 * d);
-    auto next = allocate(10 * batch * 6 * d), nb = allocate(6 * d);
+    auto mod = allocate((16 + 8 * batch) * 6 * d), mb = allocate(6 * d);
+    auto next = allocate((16 + 8 * batch) * 6 * d), nb = allocate(6 * d);
+    // Each history action must broadcast its first row even when a candidate
+    // would otherwise select a different copy in this tile.
+    for (auto table : {mod, next})
+        for (unsigned start : {1u, 9u})
+            std::fill_n(data(table) + start * 6 * d, 7 * 6 * d, NAN);
     auto gain = allocate(d), offset = allocate(d);
     std::vector<float> initial(pitch, sentinel), past(pitch, sentinel);
     double worst = 0;
@@ -486,7 +491,8 @@ void check_condition(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
         for (unsigned r = 0; r < rows; ++r) {
             const unsigned f = layer ? 2 : r / batch, candidate = r % batch;
             const unsigned row = f * batch + candidate;
-            const unsigned action = ((step + f) * batch + candidate) * 6 * d;
+            const unsigned time = step + f;
+            const unsigned action = (time < 2 ? 8 * time : 16 + (time - 2) * batch + candidate) * 6 * d;
             std::array<double, d> a{};
             for (unsigned c = 0; c < d; ++c) {
                 auto sum = [&](unsigned index, unsigned stride) {
@@ -558,7 +564,7 @@ void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition
         return b;
     };
     auto state = buffer(total, 0), out = buffer(total, 0), proj = buffer(16 * total, 0);
-    auto zero = buffer(10 * 64 * 384, 0), ones = buffer(384, 1), history = buffer(total, 0);
+    auto zero = buffer(528 * 384, 0), ones = buffer(384, 1), history = buffer(total, 0);
     auto *partial = static_cast<float *>(proj.contents);
     auto *result = static_cast<float *>(state.contents);
     std::mt19937 rng(43);
@@ -647,7 +653,7 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             check(queue, ps, 192, 1, 0, 0, 768);
             check(queue, ps, 192, 1, 2);
             for (unsigned channels : {64u, 384u})
-                check(queue, ps, 640, 1, 0, 0, channels);
+                check(queue, ps, 528, 1, 0, 0, channels);
         }
         // Compile both paths before timing. Keep the order and fixtures identical
         // when comparing a dynamic shape buffer with function constants.
