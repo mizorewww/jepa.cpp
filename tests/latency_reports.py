@@ -1060,7 +1060,7 @@ def check_cpu_workspace(target, experiment, revisions):
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
-                shared = experiment == "coordinate" or (experiment == "kvshare" and index == 1)
+                shared = experiment in ("coordinate", "compactloop") or (experiment == "kvshare" and index == 1)
                 if ("avx512_kv_rows" in row) != shared:
                     raise AssertionError("incorrect Zen 4 KV trace")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
@@ -1080,31 +1080,37 @@ def check_cpu_workspace(target, experiment, revisions):
         if any(schedule(row) != reference for record in records for row in audit(record)):
             raise AssertionError("final history shift changed CPU dispatch or workspace")
         check_paired_duration(label, *records)
-    elif experiment == "coordinate":
-        original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
+    elif experiment in ("coordinate", "compactloop"):
+        if experiment == "coordinate":
+            original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
+        else:
+            archive = json.loads((results / "zen4-cpu-finalshift-f4a7906.json").read_text())
+            original = archive | archive["series"][0]
         for key in ("libjepa_sha256", "executable_sha256"):
             if records[0][key] != original[key]:
-                raise AssertionError("Zen 4 GELU baseline changed")
+                raise AssertionError("Zen 4 paired baseline changed")
         unique = set()
         for record in records:
-            name = f"zen4-cpu-cycles-coordinate-{record['revision']}.json"
+            name = f"zen4-cpu-cycles-{experiment}-{record['revision']}.json"
             timed = json.loads((results / name).read_text())
             for key in record.keys() - {"series"}:
                 if record[key] != timed[key]:
-                    raise AssertionError(f"Zen 4 GELU cycle comparison changed {key}")
+                    raise AssertionError(f"Zen 4 paired cycle comparison changed {key}")
             ordinary, counters = audit(record), audit(timed)
+            if any("team_user_cycles" in row for row in ordinary):
+                raise AssertionError("instrumented ordinary CPU timing")
             if [row["order"] for row in ordinary] != [row["order"] for row in counters]:
-                raise AssertionError("Zen 4 GELU cycle comparison changed visit order")
+                raise AssertionError("Zen 4 paired cycle comparison changed visit order")
             for row in ordinary + counters:
                 if schedule(row) != schedule(original):
-                    raise AssertionError("Zen 4 GELU comparison changed the scorer schedule")
+                    raise AssertionError("Zen 4 paired comparison changed the scorer schedule")
             for row in counters:
                 cycles = row["team_user_cycles"]
                 if not row["team_running_ns"] or any(sum(v) < 1603948544 // 32 for v in cycles):
-                    raise AssertionError("invalid Zen 4 GELU worker counters")
+                    raise AssertionError("invalid Zen 4 paired worker counters")
                 unique.add(tuple(map(tuple, cycles)))
         if len(unique) != len(order):
-            raise AssertionError("duplicate Zen 4 GELU worker traces")
+            raise AssertionError("duplicate Zen 4 paired worker traces")
         check_paired_duration(label, *records)
     elif experiment in ("tail", "bias", "facgt"):
         reference = schedule(records[0]["series"][0])
@@ -1150,6 +1156,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
 
 check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
 check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
+check_cpu_workspace("zen4-cpu", "compactloop", ("c9e6ab2", "a9272e4"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "finalshift", ("f4a7906", "2d5de98"))
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))

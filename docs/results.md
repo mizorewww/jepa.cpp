@@ -5,6 +5,44 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Zen 4 MLP reduction loop
+
+Removing the two-way unroll request in `a9272e4` reduced the GCC 16.2.1
+AVX-512 scorer object's `size` text field from 98,059 to 91,877 bytes.
+The smaller loop lost seven of eight pairs in each latency phase.
+Revision `9fa2b13` restored the original loop from `c9e6ab2`.
+
+The [paired CPU protocol](performance.md#paired-cpu-measurements)
+ran after 4,800 control calls on the trained 30-epoch LeWM Toy Square
+FP32 S64 H3 K8 D64 workload. Times are pooled median / p95 in ms.
+
+| Phase | Calls per build | Two-way unroll | Compiler default |
+| --- | ---: | ---: | ---: |
+| Short | 960 | [2.695562 / 2.763522](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-compactloop-c9e6ab2.json) | [2.728375 / 2.777278](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-compactloop-a9272e4.json) |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-compactloop.json) | 15,360 | 2.757554 / 2.813589 | 2.769165 / 2.812276 |
+
+The [control counters](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-compactloop-c9e6ab2.json)
+and [candidate counters](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-compactloop-a9272e4.json)
+were collected in separate processes after wall timing. The median
+aggregate user cycles fell from 58,138,773.5 to 58,131,458, while the
+median busiest worker rose from 7,277,407 to 7,283,647. Both builds
+selected candidate 26 with maximum absolute cost error 6.1035156 × 10⁻⁵.
+Two-model replay matched across 56 FP32 arrays at 1, 2, 4 and 8 workers.
+
+```sh
+taskset -c 0-7 python bench/cpu_pair.py zen4-cpu "$MODEL" "$REFERENCE" out \
+    --name compactloop --before c9e6ab2 build-before --after a9272e4 build-after \
+    --compiler 'GCC 16.2.1' --team-cycles
+python bench/report.py --worker-ghz 2.7 out/zen4-cpu-cycles-*.json
+python bench/report.py --sustained out/sustained/*.json
+```
+
+As a separate kernel check, run `taskset -c 0 build/test-projection --profile`
+in AB BA order. The two 24-row MLP process medians rose from 87.367 and
+87.287 µs to 87.778 and 87.788 µs. The eight-row medians fell from
+29.055 and 29.186 µs to 28.996 and 29.156 µs. All four profiles passed
+the FP64 comparison with maximum absolute error 3.77254214 × 10⁻⁶.
+
 ## Final history shift on CPU
 
 The scorer reads costs directly from the last prediction. Skipping
