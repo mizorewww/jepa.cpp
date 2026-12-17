@@ -97,13 +97,13 @@ template <int Parts = splits> __device__ float partial(const float *proj, int i,
 }
 
 // The first block shares two causal frames at step zero and one at step
-// one. Fill a single 32-row MLP tile with equal slices of those frames,
+// one. Fill a single MLP tile with equal slices of those frames,
 // followed by every candidate from each remaining frame. On readback,
 // broadcast the first output of each slice. All split panels use the same
 // compact stride. The residual state itself retains all H * B rows.
 template <int Common> struct prefix_tile {
     static_assert(Common == 1 || Common == 2);
-    static constexpr int tile = gpu::mlp::rows;
+    static constexpr int tile = gpu::mlp::prefix_rows;
     static_assert(tile % Common == 0 && tile <= B);
     static constexpr int slice = tile / Common;
     static constexpr int rows = tile + (H - Common) * B;
@@ -271,10 +271,9 @@ struct gpu_score final : scorer {
 #ifdef __HIPCC__
     static_assert(sizeof(workspace::proj) >= H * B * 768 * sizeof(float));
 #endif
-    void mlp(int rows, affine up, affine down, workspace &v) {
-        static_assert(D == gpu::mlp::width && W == splits * D * gpu::mlp::panels &&
-                      B % gpu::mlp::rows == 0);
-        gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
+    template <int tile = gpu::mlp::rows> void mlp(int rows, affine up, affine down, workspace &v) {
+        static_assert(D == gpu::mlp::width && W == splits * D * gpu::mlp::panels && B % tile == 0);
+        gpu::fused_ffn<tile><<<dim3(rows / tile, splits), gpu::mlp::threads_for(tile), 0, stream>>>(
             v.h, up.weight, up.bias, down.weight, v.proj, rows);
     }
     template <bool last> void block(int t, workspace &v) {
@@ -317,7 +316,7 @@ struct gpu_score final : scorer {
         condition<1, last, common><<<rows, 32, 0, stream>>>(
             state, v.h, v.proj, b.projection.bias, mod, b.modulation.bias, b.mlp_norm, nullptr);
         if constexpr (common)
-            mlp(prefix_tile<common>::rows, b.up, b.down, v);
+            mlp<gpu::mlp::prefix_rows>(prefix_tile<common>::rows, b.up, b.down, v);
         else
             mlp(rows, b.up, b.down, v);
         condition<2, last, common>
@@ -529,14 +528,14 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights, gpu::panel_c
     result->device = attr.device;
     result->w = weights;
     result->init(cache);
-    static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
     if (std::getenv("JEPA_TRACE_DISPATCH")) {
 #ifndef __HIPCC__
         std::fprintf(stderr, "jepa: gpu modulation_grids=1\n");
 #endif
         std::fprintf(stderr, "jepa: gpu workspace_bytes=%zu\n", sizeof(gpu_score::workspace));
         std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
-        std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
+        std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=%d,%d\n", prefix_tile<2>::rows,
+                     prefix_tile<1>::rows);
 #ifndef __HIPCC__
         std::fprintf(stderr, "jepa: cuda qkv_queries=3\n");
 #else

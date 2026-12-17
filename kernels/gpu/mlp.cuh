@@ -17,13 +17,20 @@ constexpr int rows = 32, width = 64;
 #ifdef __HIPCC__
 // Each lane reuses the same four weights across eight candidate rows.
 constexpr int thread_rows = 8, stages = 1, depth = 32;
+// Only the first two windows have a partial tile. A single wave
+// covers the shared prefix, leaving all dense launches at 32 rows.
+constexpr int prefix_rows = 16;
 constexpr int split_group = 8;
 static_assert(splits % split_group == 0);
 #else
+constexpr int prefix_rows = rows;
 constexpr int thread_rows = 4, stages = 2, depth = 16;
 #endif
 static_assert(width % (depth * stages) == 0);
-constexpr int threads = rows * width / (thread_rows * 4);
+__host__ __device__ constexpr int threads_for(int tile) {
+    return tile * width / (thread_rows * 4);
+}
+constexpr int threads = threads_for(rows);
 static_assert(rows * depth % (threads * 4) == 0 && width * depth % (threads * 4) == 0);
 constexpr int stride = width + 4;
 constexpr int panels = 2048 / (splits * width);
@@ -32,9 +39,9 @@ static_assert(panels * splits * width == 2048);
 #ifdef __HIPCC__
 // Each lane loads its aligned vector directly from the packed FP32 panel.
 // Only activations cross lanes. Bound the unroll to avoid spilling on gfx1103.
-template <bool interleaved>
+template <bool interleaved, int tile>
 __device__ __forceinline__ void direct_product(const float *__restrict__ weights,
-                                               const float (*a)[rows + 4],
+                                               const float (*a)[tile + 4],
                                                float (&acc)[thread_rows][4]) {
     const int r = threadIdx.x / 16 * thread_rows, c = threadIdx.x % 16 * 4;
 #pragma unroll 8
@@ -76,24 +83,27 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
 #endif
 } // namespace mlp
 
-// Grid [count/32,splits] with 128 CUDA or 64 HIP threads. Input [count,64], packed weights,
+// Grid [count/tile,splits] with 128 CUDA or 32/64 HIP threads. The tile
+// divides count exactly. Input [count,64], packed weights,
 // bias [2048] and output [splits,count,64] are contiguous and disjoint. The
 // three matrices and output require 16-byte alignment. Bias needs only
 // float alignment. Blocks do not synchronize with each other. A later
 // residual kernel sums the FP32 slices.
-__global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restrict__ input,
-                                                          const float *__restrict__ up,
-                                                          const float *__restrict__ bias,
-                                                          const float *__restrict__ down,
-                                                          float *__restrict__ out, int count) {
+template <int tile>
+__global__ __launch_bounds__(mlp::threads_for(tile)) void fused_ffn(
+    const float *__restrict__ input, const float *__restrict__ up, const float *__restrict__ bias,
+    const float *__restrict__ down, float *__restrict__ out, int count) {
     using namespace mlp;
-    __shared__ float a[stages][depth][rows + 4];
+    static_assert(tile == mlp::rows || tile == mlp::prefix_rows);
+    constexpr int block_threads = threads_for(tile);
+    static_assert(tile * depth % (block_threads * 4) == 0);
+    __shared__ float a[stages][depth][tile + 4];
 #ifndef __HIPCC__
     // CUDA alternates slots. Each product barrier publishes this slot
     // and completes all reads of the previous one before reuse.
     __shared__ __align__(16) float b[stages][depth][stride];
 #endif
-    __shared__ __align__(16) float hidden[width][rows + 4];
+    __shared__ __align__(16) float hidden[width][tile + 4];
     const int tid = threadIdx.x;
 #ifdef __HIPCC__
     // Reshape each [8, gridDim.x] group into [gridDim.x, 8]. Consecutive
@@ -102,10 +112,10 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
     // including odd grid widths. Preserve each split's output address.
     const int slot = blockIdx.x + blockIdx.y % split_group * gridDim.x;
     const int split = blockIdx.y / split_group * split_group + slot % split_group;
-    const int row0 = slot / split_group * rows;
+    const int row0 = slot / split_group * tile;
 #else
     const int split = blockIdx.y;
-    const int row0 = blockIdx.x * rows;
+    const int row0 = blockIdx.x * tile;
 #endif
     const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
     float sums[thread_rows][4] = {};
@@ -120,7 +130,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             if (stages == 1 && k)
                 __syncthreads();
 #pragma unroll
-            for (int p = 0; p < rows * depth / 4; p += threads) {
+            for (int p = 0; p < tile * depth / 4; p += block_threads) {
                 const int row = (tid + p) / (depth / 4), offset = tid % (depth / 4) * 4;
                 const float4 x =
                     *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
@@ -132,7 +142,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
 #ifdef __HIPCC__
             // Publish input and retire the prior panel's hidden reads.
             __syncthreads();
-            direct_product<false>(up + (col0 + k) * width, a[slot], acc);
+            direct_product<false, tile>(up + (col0 + k) * width, a[slot], acc);
 #else
             product(up + (col0 + k) * width, b[slot], a[slot], acc);
 #endif
@@ -167,7 +177,7 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             // All contraction slices read the same immutable GELU tile.
             if (!k)
                 __syncthreads();
-            direct_product<true>(down + (col0 + k) * width, hidden + k / 4, sums);
+            direct_product<true, tile>(down + (col0 + k) * width, hidden + k / 4, sums);
 #else
             const int slot = k / depth % stages;
             product<true>(down + (col0 + k) * width, b[slot], hidden + k / 4, sums);
