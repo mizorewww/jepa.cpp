@@ -324,7 +324,9 @@ int main(int argc, char **argv) {
             return 1;
 #endif
         std::uint64_t mlp_state = 0x4a4550414d4c50ULL;
-        for (int rows : {B, H * B})
+        // Check full tiles first so the original random fixtures stay fixed.
+        // Steps zero and one pack their shared history into one 32-row tile.
+        for (int rows : {B, H * B, 32 + B, 32 + 2 * B})
             if (!check_mlp(rows, mlp_state, worst))
                 return 1;
         for (int rows : {B, H * B}) {
