@@ -22,6 +22,17 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def build_flags(cache):
+    return dict(
+        re.findall(
+            r"^((?:GGML|JEPA)_\w+|CMAKE_(?:BUILD_TYPE|\w+_FLAGS\w*|"
+            r"\w+_ARCHITECTURES)):(?:BOOL|STRING|UNINITIALIZED)=(.*)$",
+            cache,
+            re.MULTILINE,
+        )
+    )
+
+
 def metal_timings(stderr, iterations):
     # jepa-bench scores the original input, a permutation and three warmups.
     count = iterations + 5
@@ -102,14 +113,7 @@ def main():
     target = profile["targets"][args.target]
     exe = args.build.resolve() / "jepa-bench"
     cache = (exe.parent / "CMakeCache.txt").read_text()
-    flags = dict(
-        re.findall(
-            r"^((?:GGML|JEPA)_\w+|CMAKE_(?:BUILD_TYPE|\w+_FLAGS\w*|"
-            r"\w+_ARCHITECTURES)):(?:BOOL|STRING|UNINITIALIZED)=(.*)$",
-            cache,
-            re.MULTILINE,
-        )
-    )
+    flags = build_flags(cache)
     cmd = [
         exe,
         args.model,
