@@ -1197,7 +1197,7 @@ def check_cuda_stages():
 check_cuda_stages()
 
 
-def check_gpu_duration(label, baseline, candidate):
+def check_paired_gpu_duration(label, baseline, candidate):
     check_sustained(label, baseline, candidate, reverse_repeat=True)
     comparison = json.loads((bench / "results" / "sustained" / f"{label}.json").read_text())
     for row in sustained_pair(comparison):
@@ -1223,7 +1223,7 @@ def check_gpu_scratch(backend, target):
             raise AssertionError("unexpected GPU workspace footprint")
         check_gpu_events(backend, "scratch-" + score["revision"], score, True, True, True)
     label = target + "-scratch"
-    comparison = check_gpu_duration(label, baseline, candidate)
+    comparison = check_paired_gpu_duration(label, baseline, candidate)
     for change in ({"order": 2}, {"samples_ms": comparison["series"][3]["samples_ms"]},
                    {"gpu_workspace_bytes": 4 * shared}):
         invalid = deepcopy(comparison)
@@ -1250,7 +1250,7 @@ def check_hip_output():
         if any(schedule(run) != expected for run in audit(score)):
             raise AssertionError("unexpected HIP output schedule")
         check_gpu_events("hip", "output-" + score["revision"], score, True, True, True)
-    check_gpu_duration("z1-extreme-output", baseline, candidate)
+    check_paired_gpu_duration("z1-extreme-output", baseline, candidate)
 
 
 check_hip_output()
