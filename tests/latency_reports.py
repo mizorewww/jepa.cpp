@@ -377,6 +377,13 @@ for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
         raise AssertionError("missing compact GPU MLP dispatch")
     check_gpu_events(backend, "history-e323592", candidate, wide=True, prefix=True)
     results = bench / "results"
+    idle = json.loads((results / f"{target}-idle-e323592.json").read_text())
+    if (
+        len(audit(idle)) != 4
+        or any(candidate[key] != idle[key] for key in candidate.keys() - {"series"})
+        or any("gpu_mlp_rows" not in run for run in idle["series"])
+    ):
+        raise AssertionError("unmatched idle GPU comparison")
     base = json.loads((results / f"{target}-history-e3682f6.json").read_text())
     original = json.loads((results / f"{target}-sequence-e3682f6.json").read_text())
     if base["libjepa_sha256"] != original["libjepa_sha256"] or any(
