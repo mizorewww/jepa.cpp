@@ -68,7 +68,10 @@ int main() {
     // Misalign both rows and leave a poisoned element on each side.
     constexpr int width = 2048;
     float row[width + 2], bias[width + 2];
-    double neon_error = 0;
+    // Track the polynomial interval separately. Saturated tails and exact
+    // positive outputs would otherwise dilute the RMS error.
+    double neon_error = 0, interval_error = 0, squared = 0;
+    size_t active = 0;
     for (size_t offset = 0; offset < x.size(); offset += width) {
         row[0] = row[width + 1] = -123456.f;
         for (size_t i = 0; i < width; ++i) {
@@ -84,8 +87,19 @@ int main() {
             if (!std::isfinite(error) || error > 1e-6)
                 return 1;
             neon_error = std::max(neon_error, error);
+            if (std::abs(z) < 6.f) {
+                interval_error = std::max(interval_error, error);
+                squared += error * error;
+                ++active;
+            }
         }
     }
+    if (!active)
+        return 1;
+    const double rms = std::sqrt(squared / active);
+    std::printf("neon_interval_max_abs=%.9g rms=%.9g\n", interval_error, rms);
+    if (interval_error > 2.5e-7 || rms > 6.5e-8)
+        return 1;
     const float inf = std::numeric_limits<float>::infinity();
     float edges[] = {-inf, inf, std::numeric_limits<float>::quiet_NaN(), -6.f};
     const float zeros[4]{};
