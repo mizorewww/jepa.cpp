@@ -335,6 +335,49 @@ def check_zen_panels():
             raise AssertionError(f"invalid sustained Zen 4 run {index}")
 
 
+def check_clock_windows():
+    results = bench / "results"
+    data = json.loads((results / "sustained/zen4-clocks.json").read_text())
+    reference = json.loads((results / "zen4-cpu-panels-d44d971.json").read_text())
+    for key in reference.keys() - {"target_ms", "series"}:
+        if data[key] != reference[key]:
+            raise AssertionError(f"mismatched clock diagnostic {key}")
+    times = data["samples_ms"]
+    if (
+        len(times) != 7680
+        or data["best"] != 26
+        or data["verified_costs"] != 64
+        or not 0 <= data["max_abs"] <= 1e-4
+        or not all(math.isfinite(x) and x > 0 for x in times)
+        or not math.isclose(statistics.median(times), data["median_ms"], abs_tol=1e-6)
+        or not math.isclose(sorted(times)[7295], data["p95_ms"], abs_tol=1e-6)
+    ):
+        raise AssertionError("invalid clock diagnostic score summary")
+    previous = -1
+    for stamp, khz, temperature in data["telemetry"]:
+        if not (previous < stamp < previous + 200 and len(khz) == 8):
+            raise AssertionError("missing clock sample")
+        if not all(math.isfinite(x) and x > 0 for x in khz + [temperature]):
+            raise AssertionError("invalid sensor reading")
+        previous = stamp
+    if abs(previous - sum(times)) > 200:
+        raise AssertionError("incomplete clock trace")
+    # Sampling starts at process launch. Trim the edges to allow for setup.
+    start = 0
+    for offset in range(0, len(times), 960):
+        window = times[offset : offset + 960]
+        stop = start + sum(window)
+        rates = [
+            freq / 1000
+            for stamp, khz, _ in data["telemetry"]
+            if start + 100 <= stamp < stop - 100
+            for freq in khz
+        ]
+        print("window", offset, "ms", statistics.median(window), "MHz", statistics.median(rates))
+        start = stop
+
+
+check_clock_windows()
 check_zen_panels()
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")
