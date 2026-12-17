@@ -16,6 +16,9 @@
 #define GPU(name) cuda##name
 #endif
 
+#ifndef __HIPCC__
+#include "../kernels/gpu/mlp.cuh"
+#endif
 #include "../kernels/gpu/projection.cuh"
 
 namespace {
@@ -163,6 +166,67 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
     }
     return true;
 }
+
+#ifndef __HIPCC__
+// Evaluate both projections in the original weight layout. Check every
+// partial sum before the score kernels can mask an error in reduction.
+bool check_mlp(int rows, std::uint64_t &state, double &worst) {
+    namespace gpu = jepa::kernels::gpu;
+    constexpr int slice = W / splits;
+    const auto up = fill(W * D, .3, state);
+    const auto bias = fill(W, 3.5, state);
+    const auto down = fill(D * W, .2, state);
+    const int count = splits * rows * D;
+    device_buffer du(W * D), db(W), dd(D * W), packed(2 * W * D), dx(rows * D),
+        dy(count + 2 * kGuard);
+    du.upload(up);
+    db.upload(bias);
+    dd.upload(down);
+    gpu::panel_pack<<<W * D / 256, 256>>>(du.ptr, dd.ptr, packed.ptr);
+    check(cudaGetLastError(), "panel_pack");
+    std::vector<float> output(count + 2 * kGuard, kNan);
+    dy.upload(output);
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto x = fill(rows * D, pass ? .5 : .25, state);
+        dx.upload(x);
+        gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads>>>(
+            dx.ptr, packed.ptr, db.ptr, packed.ptr + D * W, dy.ptr + kGuard, rows);
+        check(cudaGetLastError(), "fused_ffn");
+        dy.download(output);
+        for (std::size_t j = 0; j < kGuard; ++j)
+            if (!std::isnan(output[j]) || !std::isnan(output[kGuard + count + j]))
+                throw std::runtime_error("fused_ffn wrote outside its buffer");
+        for (int row = 0; row < rows; ++row) {
+            double hidden[W];
+            for (int h = 0; h < W; ++h) {
+                double v = bias[h];
+                for (int j = 0; j < D; ++j)
+                    v += double(x[row * D + j]) * up[h * D + j];
+                hidden[h] = .5 * v * std::erfc(-v / std::sqrt(2.));
+            }
+            for (int part = 0; part < splits; ++part)
+                for (int col = 0; col < D; ++col) {
+                    double ref = 0;
+                    for (int j = 0; j < slice; ++j) {
+                        const int h = part * slice + j;
+                        ref += hidden[h] * down[col * W + h];
+                    }
+                    const float got = output[kGuard + (part * rows + row) * D + col];
+                    const double err = std::abs(got - ref);
+                    if (!std::isfinite(got) || err > kTol) {
+                        std::fprintf(stderr,
+                                     "fused_ffn mismatch rows=%d pass=%d part=%d row=%d col=%d "
+                                     "got=%.9g ref=%.9g\n",
+                                     rows, pass, part, row, col, double(got), ref);
+                        return false;
+                    }
+                    worst = std::max(worst, err);
+                }
+        }
+    }
+    return true;
+}
+#endif
 } // namespace
 
 int main() {
@@ -177,6 +241,12 @@ int main() {
 
         std::uint64_t state = 0x4a455041475055ULL;
         double worst = 0.0;
+#ifndef __HIPCC__
+        std::uint64_t mlp_state = 0x4a4550414d4c50ULL;
+        for (int rows : {B, H * B})
+            if (!check_mlp(rows, mlp_state, worst))
+                return 1;
+#endif
         for (int rows : {B, H * B}) {
             if (!check_case<768, D, 1>(rows, state, worst) ||
                 !check_case<D, 256, proj_parts>(rows, state, worst) ||
