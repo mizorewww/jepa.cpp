@@ -83,6 +83,27 @@ int main() {
     const bool ok2 = bench("short_attn_64x3x4x64", qkv.data(), attn_out, kWarmup, kIters, [&] {
         jepa::short_attention(qkv.data(), attn_out.data(), kGroups, kLength, kHeads, kWidth, 0, 1);
     });
+    // Each of eight workers handles eight candidates. Keep the same final
+    // query and KV tensors in both blocks without advancing the fixture RNG.
+    {
+        std::mt19937 local(42);
+        const auto q = random_fp32(8 * 2 * 256, local);
+        const auto kv = random_fp32(8 * 3 * 512, local);
+        std::vector<float> full(8 * 3 * 256), last(8 * 256), tail(last.size());
+        for (int i = 0; i < 8; ++i)
+            std::copy_n(q.data() + (2 * i + 1) * 256, 256, tail.data() + i * 256);
+        if (!bench("compact_full_8x3x4x64", q.data(), full, kWarmup, kIters, [&] {
+                jepa::compact_attention(q.data(), kv.data(), full.data(), 8, false);
+            }) ||
+            !bench("compact_last_8x3x4x64", tail.data(), last, kWarmup, kIters, [&] {
+                jepa::compact_attention(tail.data(), kv.data(), last.data(), 8, true);
+            }))
+            return 1;
+        for (int i = 0; i < 8; ++i)
+            for (int j = 0; j < 256; ++j)
+                if (std::abs(full[(3 * i + 2) * 256 + j] - last[i * 256 + j]) > 1e-5f)
+                    return 1;
+    }
 #if defined(__aarch64__) && defined(__ARM_NEON)
     // The full blocks use 16 or 48 rows. Shared prefixes require 20 or 36 padded rows.
     // Restore the same in-place input before starting each timer.

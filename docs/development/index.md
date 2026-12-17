@@ -47,6 +47,11 @@ single-threaded GELU, conditioning and short-attention times in microseconds, af
 and 201 samples. The checksum catches nonfinite output. Use the independent
 `gelu` and `short_attention` CTest cases to verify numerical accuracy.
 
+The two compact attention cases use the eight candidates assigned to a
+single Zen 4 worker. They share K/V and the final query. The full block
+also receives the middle query and copies the first value directly.
+The benchmark checks that both blocks agree on the final frame.
+
 The `condition_mod` cases apply both normalization stages, modulation
 and the final affine transform to 16, 18, 33 and 48 rows of 64 channels.
 The `condition_head` case uses only the last normalization and affine
