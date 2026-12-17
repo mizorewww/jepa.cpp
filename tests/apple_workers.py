@@ -38,6 +38,27 @@ def cases():
     yield a[0], a[1], a[2][np.arange(64) % 5], a[3]
 
 
+def check_prefix(ctx, ref, sample):
+    states, past, plans, goal = sample
+    baseline = ctx.score(*sample)
+    # A worker keeps its first candidate's prefix. Changing either end of
+    # a worker slice must leave all 63 unrelated candidates untouched.
+    for index in (0, 15, 16, 31, 32, 47, 48, 63):
+        edited = plans.copy()
+        edited[index, 0] *= -1
+        args = states, past, edited, goal
+        got = ctx.score(*args)
+        other = np.arange(64) != index
+        np.testing.assert_array_equal(got[other], baseline[other])
+        np.testing.assert_allclose(got, oracle(ref, *args), atol=1e-4, rtol=1e-4, equal_nan=False)
+
+    # Move every candidate across a worker boundary and change its row
+    # within the worker. Follow with the original input to catch stale state.
+    order = np.roll(np.arange(64), 17)
+    np.testing.assert_array_equal(ctx.score(states, past, plans[order], goal), baseline[order])
+    np.testing.assert_array_equal(ctx.score(*sample), baseline)
+
+
 def main(path, bundle):
     torch.set_num_threads(1)
     ref = from_pretrained(bundle, device="cpu").eval()
@@ -54,6 +75,7 @@ def main(path, bundle):
                     np.testing.assert_equal(got.argmin(), want.argmin())
                 np.testing.assert_array_equal(ctx.score(*samples[0]), results[0])
                 if workers == 4:
+                    check_prefix(ctx, ref, samples[0])
                     serial = results
 
         # Share immutable weights while each context reuses its own scratch.
