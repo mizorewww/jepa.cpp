@@ -516,7 +516,8 @@ Use `bench/bound.py MODEL 64 8 --specialized apple-actions` for the
 four-worker Apple silicon path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
-`--specialized avx512-exact-mlp` for eight AVX-512 workers with five-row panels,
+`--specialized avx512-exact` for eight AVX-512 workers without row padding,
+`--specialized avx512-exact-mlp` for five-row panels with padded projections,
 `--specialized avx512-prefix` for the padded version from `e620b4a`,
 `--specialized avx512` for the earlier compact AVX-512 scorer or `--specialized gpu`
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.
@@ -661,6 +662,14 @@ of two 64 × 2,048 products at two FLOPs per multiply-add. That removes
 12,582,912 scheduled FLOPs, leaving 8,531,968 padding FLOPs and
 1,636,450,304 scheduled dense FLOPs. Useful work and its bound stay
 unchanged. The dispatch trace includes `mlp=10,17`.
+
+The `avx512-exact` schedule also removes the remaining 8,531,968
+padding FLOPs. Six 11-row tiles cover the action table and a 10-row
+tile covers the first output projection. The second uses an eight-row
+tile and a nine-row tile. The trace reports
+`projection=10,17 mlp=10,17 actions=66,66`. Both the scheduled and
+useful counts are 1,627,918,336 dense FLOPs. This count excludes
+normalization, nonlinearities and memory traffic.
 
 Use this count only for the eight-worker trace. Other supported worker
 counts share past actions but retain full per-candidate projection

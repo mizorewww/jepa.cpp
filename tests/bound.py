@@ -68,6 +68,7 @@ if __name__ == "__main__":
             ("avx512", 5 + 3),
             ("avx512-prefix", 5 + 3),
             ("avx512-exact-mlp", 5 + 3),
+            ("avx512-exact", 5 + 3),
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
             # and one additional pair of projections in the prediction head.
@@ -84,7 +85,7 @@ if __name__ == "__main__":
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
-            if mode in ("avx512-prefix", "avx512-exact-mlp"):
+            if mode in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "gpu-actions":

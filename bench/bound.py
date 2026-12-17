@@ -46,7 +46,7 @@ def dense_flops(
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
-    avx_prefix = specialized in ("avx512-prefix", "avx512-exact-mlp")
+    avx_prefix = specialized in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact")
     if avx_prefix:
         specialized = "avx512"
     shared_actions = specialized == "apple-actions"
@@ -219,7 +219,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "avx512-exact-mlp", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -255,8 +255,10 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
-    if args.specialized in ("avx512-prefix", "avx512-exact-mlp"):
-        padding = avx512_padding(reader, exact_mlp=args.specialized == "avx512-exact-mlp")
+    if args.specialized in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact"):
+        padding = 0
+        if args.specialized != "avx512-exact":
+            padding = avx512_padding(reader, exact_mlp=args.specialized == "avx512-exact-mlp")
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix"):
         first, second = (80, 136) if args.specialized == "metal-prefix" else (96, 160)
