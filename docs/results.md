@@ -81,6 +81,33 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Fixed Metal reductions
+
+The recorded schedule sums four or eight partial projection outputs
+and sixteen partial MLP outputs. Giving the compiler these loop lengths
+keeps the original left-to-right FP32 additions. Other lengths use the
+dynamic loop. Both builds replayed 118 commands with timing instrumentation
+disabled. We ran four pairs in A B, B A, B A, A B order, each following
+a CPU and GPU product round. Each process measured 120 warm calls.
+
+| Library | Median of medians (ms) | p95 range (ms) | First call range (ms) |
+| --- | ---: | ---: | ---: |
+| [Dynamic · 79f8f23](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-sums-79f8f23.json) | 0.907156 | 1.050–2.314 | 4.106–6.397 |
+| [Specialized · fb58013](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-sums-fb58013.json) | 0.854667 | 0.996–2.625 | 3.902–6.051 |
+
+The warm median fell 5.79% and all four pairs improved. The last pair
+had a worse p95. All processes selected candidate 26 with maximum
+absolute cost error 0.00008392334. The original library also matches
+the binary from the [Apple CPU layout comparison](#apple-mlp-layout).
+The [CPU control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-sums-fb58013.json)
+used the new library. A preliminary run inherited Metal API validation
+and was excluded from both sides of this comparison.
+
+The [independent products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-sums-fb58013.json)
+tighten the necessary threshold for 1.5× the compute floor to 0.625788 ms.
+That requires at least another 26.8% latency reduction. This threshold
+supersedes the earlier 0.650358 ms limit for the same dense work.
+
 ## Metal command timings
 
 On M3 Max, the GPU interval accounts for most of the difference between

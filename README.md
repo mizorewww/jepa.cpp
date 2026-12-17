@@ -131,7 +131,12 @@ median from 2.0826 to 1.7834 ms. All four pairs improved, including p95.
 The strongest measured throughput still requires at most 1.4641 ms
 for the 1.5× compute goal.
 
-On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
+On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#fixed-metal-reductions),
+specializing the projection sums reduced the warm median from 0.9072
+to 0.8547 ms. All four pairs improved. The worst p95 rose to 2.625 ms.
+The new product measurements require at most 0.6258 ms for the compute goal.
+
+In the [earlier Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
 contiguous expansion tiles reduced the warm median from 0.9614 to
 0.9129 ms. Rotating three history slots removed seven dispatches.
 The new schedule measured 0.9048 ms in a separate comparison, with
