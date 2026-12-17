@@ -150,11 +150,18 @@ inline float2 norm64(float2 x, float eps) {
     return x * rsqrt(simd_sum(dot(x, x)) / 64 + eps);
 }
 
+inline float2 prediction(device const float2 *proj, device const float2 *bias, uint parts, uint i) {
+    float2 a = proj[i];
+    for (uint j = 1; j < parts; ++j)
+        a += proj[i + j * B * 32];
+    return a + bias[i % 32];
+}
+
 inline void condition_tile(device float2 *state, device float2 *out, device const float2 *proj,
                            device const float2 *bias, device const float2 *mod,
                            device const float2 *mb, device const float2 *gain,
                            device const float2 *offset, device const float2 *pos,
-                           device const float2 *history, device const float2 *next_mod,
+                           device float2 *history, device const float2 *next_mod,
                            device const float2 *next_bias, uint4 cfg, uint i) {
     uint branch = cfg.x, layer = cfg.y, step = cfg.z, splits = cfg.w;
     uint lane = i % 32, r = i / 32;
@@ -162,7 +169,21 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
     uint row = frame * B + r % B;
     uint idx = row * 32 + lane;
     uint p = ((frame + step) * B + r % B) * 192 + lane;
-    float2 a = branch == 0 && layer == 0 ? history[idx] + pos[frame * 32 + lane] : state[idx];
+    float2 a;
+    if (branch == 0) {
+        // Logical frames rotate through distinct slots. Only the newest
+        // frame replaces the retired slot, after the previous head wrote proj.
+        uint slot = (idx + step * B * 32) % (H * B * 32);
+        if (step && frame == H - 1) {
+            a = prediction(proj, bias, splits, idx % (B * 32));
+            history[slot] = a;
+        } else {
+            a = history[slot];
+        }
+        a += pos[frame * 32 + lane];
+    } else {
+        a = state[idx];
+    }
     if (branch) {
         uint gate = (branch * 3 - 1) * 32;
         float2 v = proj[i];
@@ -189,7 +210,7 @@ inline void condition_tile(device float2 *state, device float2 *out, device cons
 kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
                       device const float2 *bias, device const float2 *mod, device const float2 *mb,
                       device const float2 *gain, device const float2 *offset,
-                      device const float2 *pos, device const float2 *history,
+                      device const float2 *pos, device float2 *history,
                       device const float2 *next_mod, device const float2 *next_bias,
                       constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
     condition_tile(state, out, proj, bias, mod, mb, gain, offset, pos, history, next_mod, next_bias,
@@ -215,29 +236,19 @@ kernel void attention(device const float2 *qkv, device float2 *out, constant uin
     attention_tile(qkv, out, last, i);
 }
 
-inline void advance_tile(device float2 *history, device const float2 *proj,
-                         device const float2 *bias, device const float2 *input, device float *cost,
-                         uint2 cfg, uint i) {
-    float2 a = proj[i];
-    for (uint j = 1; j < cfg.y; ++j)
-        a += proj[i + j * B * 32];
-    a += bias[i % 32];
-    if (cfg.x) {
-        float2 d = a - input[(3 * 64 + 4 + 64 * 8 * 2) / 2 + i % 32];
-        float s = simd_sum(dot(d, d));
-        if (i % 32 == 0)
-            cost[i / 32] = s;
-    } else {
-        history[i] = history[i + B * 32];
-        history[i + B * 32] = history[i + 2 * B * 32];
-        history[i + 2 * B * 32] = a;
-    }
+inline void finish_tile(device const float2 *proj, device const float2 *bias,
+                        device const float2 *input, device float *cost, uint parts, uint i) {
+    float2 a = prediction(proj, bias, parts, i);
+    float2 d = a - input[(3 * 64 + 4 + 64 * 8 * 2) / 2 + i % 32];
+    float s = simd_sum(dot(d, d));
+    if (i % 32 == 0)
+        cost[i / 32] = s;
 }
 
-kernel void advance(device float2 *history, device const float2 *proj, device const float2 *bias,
-                    device const float2 *input, device float *cost, constant uint2 &cfg,
-                    uint i [[thread_position_in_grid]]) {
-    advance_tile(history, proj, bias, input, cost, cfg, i);
+kernel void finish(device const float2 *proj, device const float2 *bias,
+                   device const float2 *input, device float *cost, constant uint &parts,
+                   uint i [[thread_position_in_grid]]) {
+    finish_tile(proj, bias, input, cost, parts, i);
 }
 
 // Planning works on 64 candidate sequences of 16 action coordinates. The hash

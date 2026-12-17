@@ -123,7 +123,7 @@ struct recorded_score {
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, advance,
+    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, finish,
         draw, update;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
@@ -278,7 +278,7 @@ struct metal_score final : scorer {
             activate = compile(@"activate");
             condition = compile(@"condition");
             attention = compile(@"attention");
-            advance = compile(@"advance");
+            finish = compile(@"finish");
             draw = compile(@"draw_plans", false);
             update = compile(@"update_plans", false);
             stats = alloc(32, true);
@@ -379,12 +379,12 @@ struct metal_score final : scorer {
                     enc.bind(condition, {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
                                          get(weights.weight), get(weights.bias), get(w.position),
                                          history, mod[1], get(w.block[1].modulation.bias)});
-                    unsigned cfg[] = {branch, l, t, branch == 2 ? splits : projection_parts[l]};
+                    unsigned cfg[] = {branch, l, t, branch == 1 ? projection_parts[l] : splits};
                     enc.constant(12, cfg);
                     enc.run((branch ? rows : H * B) * 32);
                 };
                 if (!l)
-                    norm(0, b.attention_norm, b.projection.bias);
+                    norm(0, b.attention_norm, w.down.bias);
                 mm(enc, H * B, 768, D, h, b.qkv, qkv);
                 enc.bind(attention, {qkv, mixed});
                 enc.constant(2, l);
@@ -395,11 +395,10 @@ struct metal_score final : scorer {
                 norm(2, l ? w.norm : w.block[1].attention_norm, b.down.bias);
             }
             mlp(enc, B, w.up, w.down);
-            enc.bind(advance, {history, proj, get(w.down.bias), input, cost});
-            unsigned cfg[] = {t == 7, splits};
-            enc.constant(5, cfg);
-            enc.run(B * 32);
         }
+        enc.bind(finish, {proj, get(w.down.bias), input, cost});
+        enc.constant(4, splits);
+        enc.run(B * 32);
     }
     void submit(score_encoder &enc) {
         if (recording.count)

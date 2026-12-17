@@ -56,10 +56,10 @@ kernel void persistent_rollout(device const rollout_weights &w, device const flo
             if (!l) {
                 for (uint r = simd; r < 24; r += groups) {
                     uint row = first + r % 8 + (r / 8) * B;
-                    condition_tile(state, hidden, pairs(proj), pairs(b.projection_bias), mod,
+                    condition_tile(state, hidden, pairs(proj), pairs(w.head.output_bias), mod,
                                    pairs(b.modulation_bias), pairs(b.attention_gain),
                                    pairs(b.attention_bias), pairs(w.position), history, mod1,
-                                   pairs(w.blocks[1].modulation_bias), uint4(0, l, t, 1),
+                                   pairs(w.blocks[1].modulation_bias), uint4(0, l, t, parts),
                                    row * 32 + lane);
                 }
                 threadgroup_barrier(mem_flags::mem_device);
@@ -97,9 +97,8 @@ kernel void persistent_rollout(device const rollout_weights &w, device const flo
         }
         rollout_feed_forward(h, w.head, proj, 1, first, simd, groups, parts);
         threadgroup_barrier(mem_flags::mem_device);
-        for (uint r = simd; r < 8; r += groups)
-            advance_tile(history, pairs(proj), pairs(w.head.output_bias), input, cost,
-                         uint2(t == 7, parts), (first + r) * 32 + lane);
-        threadgroup_barrier(mem_flags::mem_device);
     }
+    for (uint r = simd; r < 8; r += groups)
+        finish_tile(pairs(proj), pairs(w.head.output_bias), input, cost, parts,
+                    (first + r) * 32 + lane);
 }
