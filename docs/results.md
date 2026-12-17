@@ -89,6 +89,54 @@ do
 done
 ```
 
+## Shared CUDA and HIP MLP
+
+We compared `84ecada` (A) with `f9e32bd` (B) on each GPU. B runs the
+[fused MLP](performance.md#experimental-gpu-scorer) on both backends.
+We used four pairs in order A B, B A, B A, A B. Each pair followed
+one round of the three FP32 products. Every process used the same
+120-call profile and selected candidate 26. The maximum absolute cost
+error stayed at 0.00006104 on ROCm and 0.00008393 on CUDA.
+
+| Backend and samples | Four medians (ms) | Four p95 values (ms) | Passed |
+| --- | ---: | ---: | ---: |
+| [ROCm A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-mlp-84ecada.json) | 2.2711 / 2.2878 / 2.2914 / 2.2981 | 3.685 / 3.745 / 3.752 / 3.723 | 4/4 |
+| [ROCm B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-mlp-f9e32bd.json) | 1.9240 / 1.9370 / 1.9441 / 1.9495 | 3.468 / 3.469 / 3.464 / 3.469 | 4/4 |
+| [CUDA A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlp-84ecada.json) | 0.3296 / 0.3296 / 0.3296 / 0.3296 | 0.346 / 0.330 / 0.330 / 0.330 | 4/4 |
+| [CUDA B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlp-f9e32bd.json) | 0.3246 / 0.3245 / 0.3244 / 0.3244 | 0.342 / 0.325 / 0.341 / 0.325 | 4/4 |
+
+Across process medians, ROCm latency fell 15.2% from 2.2896 to 1.9406 ms.
+The earliest direct port took about 81 ms on the Z1 Extreme. Its compiled
+kernel reported 457 vector register spills. Limiting unrolling and
+accumulating two panels per block gave zero spills in the final build.
+CUDA latency fell 1.6% from 0.3296 to 0.3244 ms. Its post-run clock
+samples were all 2340 MHz.
+
+The [device event benchmark](development/index.md#time-gpu-kernels)
+ran after each GPU's eight score processes. It measures repeated launches
+on fixed buffers. Summing these medians cannot predict full API latency.
+
+| Backend and samples | Fused MLP, 64 rows (µs) | Fused MLP, 192 rows (µs) | FP64 check, maximum absolute error across kernels |
+| --- | ---: | ---: | ---: |
+| [ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-mlp-f9e32bd.json) | 33.355 | 85.337 | 0.000004132 |
+| [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-mlp-f9e32bd.json) | 3.840 | 7.744 | 0.000002333 |
+
+The [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-mlp-f9e32bd.json)
+still exclude the 1.5× compute goal, which requires at most 0.129338 ms.
+The [HIP products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-mlp-f9e32bd.json)
+give a necessary threshold of 2.543493 ms. ROCm meets that condition
+but its ratio to the theoretical floor remains unverified.
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/*-mlp-84ecada.json \
+    bench/results/4090-laptop-mlp-f9e32bd.json bench/results/z1-extreme-mlp-f9e32bd.json
+python bench/compute_gap.py bench/results/hip-products-mlp-f9e32bd.json \
+    bench/results/z1-extreme-mlp-f9e32bd.json
+python bench/compute_gap.py bench/results/cuda-products-mlp-f9e32bd.json \
+    bench/results/4090-laptop-mlp-f9e32bd.json
+```
+
 ## Candidate scoring
 
 The workload is a trained FP32 LeWM with a three-frame history, 64 candidates, eight future

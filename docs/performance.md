@@ -209,8 +209,8 @@ normalizes the next attention input. Each row owns a unique history slot.
 
 Action, modulation and attention output projections use a 32 × 32 FP32 tile.
 Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
-thread. HIP also uses these tiles for QKV and both MLP projections,
-applying bias and GELU before storing the intermediate activation.
+thread. HIP also uses these tiles for QKV. The separate expansion and
+contraction kernels remain available as benchmark controls.
 
 CUDA packs both QKV matrices once in 384 KiB per context. This replaces
 the 576 KiB QKV intermediate and saves 16 launches per eight-step score.
@@ -219,24 +219,26 @@ Six warps share the three input frames and QKV products within the block.
 The second predictor block reduces only the newest query. Both layers
 still project all three frames. The dense work count is unchanged.
 
-CUDA packs three pairs of MLP weight matrices once per context into the
-1.5 MiB previously used for intermediate activations. Each 128-thread
-block computes a 32 × 64 FP32 expansion tile, applies bias and GELU in
-shared memory and contracts that tile into one partial sum per output.
+Both backends pack three pairs of MLP weight matrices once per context
+into the 1.5 MiB previously used for intermediate activations. Each
+128-thread block computes a 32 × 64 FP32 expansion tile, applies bias
+and GELU and contracts the tile into FP32 sums. CUDA stores one partial
+per tile. HIP accumulates two adjacent tiles before storing and limits
+unrolling to four iterations of the inner product to reduce register use.
 The shared tile interleaves channels for four-row vector stores and
 restores the original channel order on read.
 This saves 24 kernel launches over the eight steps. The rolling history
 update saves another seven on both backends.
 
-| Backend | Coordinates per load stage | 256-channel splits | 2048-channel splits | Partial buffer |
-| --- | ---: | ---: | ---: | ---: |
-| CUDA | 16 | 16 | 32 | 1.5 MiB |
-| HIP | 8 | 8 | 16 | 0.75 MiB |
+| Backend | Projection load depth | MLP load depth | 256-channel splits | 2048-channel splits | Partial buffer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CUDA | 16 | 16 | 16 | 32 | 1.5 MiB |
+| HIP | 8 | 16 | 8 | 16 | 0.75 MiB |
 
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
 See the [CUDA timing comparison](results.md#fused-cuda-attention) and
-[matched CUDA and HIP products](results.md#rolling-history-and-fused-mlp).
+[paired CUDA and HIP measurements](results.md#shared-cuda-and-hip-mlp).
 
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must

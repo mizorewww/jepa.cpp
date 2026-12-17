@@ -64,8 +64,8 @@ lines report microseconds per launch, including the median, p95 and
 raw samples. The test publishes timings only after checking output
 guards and comparing results with FP64 calculations.
 
-CUDA includes both fused kernels and the individual projection tiles.
-HIP measures the projection tiles. Rows indicate output rows, so the
+Both backends include the fused MLP and the individual projection tiles.
+CUDA also measures fused attention. Rows indicate output rows, so the
 64-row fused attention case still reads all 192 inputs. The 64-row
 standalone QKV projection is a diagnostic shape. Both layers of the
 actual scorer project 192 rows. These repeated launches reuse the

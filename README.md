@@ -109,10 +109,11 @@ All 20 medians passed. The slowest p95 reached 3.754 ms on ROCm and
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on CUDA, Metal and both CPUs. ROCm is inconclusive.
 
-In a [later CUDA comparison](https://mizorewww.github.io/jepa.cpp/results/#fused-cuda-attention),
-the specialized scorer at `84ecada` reached 0.3296 ms with the same GPU
-warmup before each process. With one warmup per six processes it passed
-three of four runs. The fourth took 0.4112 ms.
+In a [later GPU comparison](https://mizorewww.github.io/jepa.cpp/results/#shared-cuda-and-hip-mlp),
+the specialized scorer at `f9e32bd` reached 0.3244 ms on CUDA and
+1.9406 ms on ROCm. All eight process medians passed with GPU warmup
+before each pair. The [clock-sensitive CUDA measurements](https://mizorewww.github.io/jepa.cpp/results/#fused-cuda-attention)
+show how a different warmup schedule can affect results.
 
 In [paired runs against v1.0.0](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100),
 the specialized scorer at `fb1604b` achieved speedups of 4.37× on Metal,
