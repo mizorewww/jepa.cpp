@@ -209,13 +209,16 @@ for label in ("split-9ee6603", "icb-4d6c224"):
     if [run["target"] for run in products["series"]] != ["cpu-4", "metal"] * 4:
         raise AssertionError("expected one product round per Metal pair")
 
-for revision in ("08890c9", "f9e32bd"):
+for revision in ("08890c9", "f9e32bd", "beadd36"):
     challenge = []
     for target in PROFILE["targets"]:
         path = bench / "results" / f"{target}-{revision}.json"
         data = json.loads(path.read_text())
         if data["target"] != target or data["revision"] != revision:
             raise AssertionError(f"mislabeled challenge archive {path.name}")
+        if revision == "beadd36" and target == "m3-max-metal":
+            if any(run.get("metal_indirect_commands") != 125 for run in data["series"]):
+                raise AssertionError("challenge skipped Metal replay")
         challenge.append(data)
     check_challenge(challenge)
     if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
