@@ -237,13 +237,18 @@ def audit(record):
     return series
 
 
-def check_challenge(records):
+def check_challenge(records, initial=None):
     """Require one four-process specialized archive per device from one revision."""
     targets = PROFILE["targets"]
     if len(records) != len(targets) or {r["target"] for r in records} != set(targets):
         raise ValueError("expected one archive per challenge target")
     if len({r["revision"] for r in records}) != 1 or not records[0]["revision"]:
         raise ValueError("challenge revisions differ or are missing")
+    if initial is not None:
+        if len(initial) != len(targets) or {r["target"] for r in initial} != set(targets):
+            raise ValueError("expected one initial archive per challenge target")
+        by_target = {r["target"]: r for r in initial}
+    seen = set()
     for record in records:
         for field in ("executable_sha256", "libjepa_sha256"):
             if not re.fullmatch("[0-9a-f]{64}", record.get(field, "")):
@@ -253,8 +258,28 @@ def check_challenge(records):
             raise ValueError("instrumented runs cannot count toward the challenge")
         if len(runs) != 4 or any(r["mode"] != "specialized" for r in runs):
             raise ValueError("expected four specialized processes per target")
-        if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
-            raise ValueError("duplicate challenge sample series")
+        if initial is not None:
+            first = by_target[record["target"]]
+            if {k: v for k, v in first.items() if k != "series"} != {
+                k: v for k, v in record.items() if k != "series"
+            }:
+                raise ValueError("initial and warm build metadata differ")
+            before = audit(first)
+            if len(before) != 1 or before[0]["mode"] != "specialized" or "metal_timing_ms" in before[0]:
+                raise ValueError("expected one uninstrumented specialized initial process")
+            runs = before + runs
+            # Compare dispatch fields without comparing timings or process order.
+            def schedule(run):
+                prefixes = ("apple_", "avx512_", "metal_", "cuda_", "hip_", "gpu_")
+                return {key: value for key, value in run.items() if key.startswith(prefixes)}
+
+            if any(schedule(r) != schedule(runs[0]) for r in runs[1:]):
+                raise ValueError("initial and warm kernel schedules differ")
+        for run in runs:
+            samples = tuple(run["samples_ms"])
+            if samples in seen:
+                raise ValueError("duplicate challenge sample series")
+            seen.add(samples)
 
 
 def metal_medians(run):
@@ -277,7 +302,13 @@ def main():
         action="store_true",
         help="Fail if any included run misses its median budget",
     )
+    parser.add_argument(
+        "--initial", type=Path, nargs=len(PROFILE["targets"]), metavar="FILE",
+        help="With --challenge, audit matching initial processes separately from the warm gate",
+    )
     args = parser.parse_args()
+    if args.initial and not args.challenge:
+        parser.error("--initial requires --challenge")
     groups = defaultdict(list)
     records = []
     for path in args.files:
@@ -291,8 +322,16 @@ def main():
             parser.error(f"{path} {e}")
     if args.challenge:
         try:
-            check_challenge(records)
-        except (KeyError, ValueError, TypeError) as e:
+            initial = [json.loads(path.read_text()) for path in args.initial] if args.initial else None
+            check_challenge(records, initial)
+            if initial:
+                print("Initial process medians (ms), excluded from warm gate")
+                for record in initial:
+                    run = record["series"][0]
+                    result = "pass" if run["met_latency_target"] else "miss"
+                    print(f'{record["target"]} {run["median_ms"]:.6f} {result}')
+                print()
+        except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(str(e))
     print("| Device | Revision | Mode | Median ms | p95 ms | Passed |")
     print("| --- | --- | --- | ---: | ---: | ---: |")

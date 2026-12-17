@@ -1545,6 +1545,7 @@ for record in (dynamic, fixed):
 
 for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
     challenge = []
+    initial_records = []
     for target in PROFILE["targets"]:
         path = bench / "results" / f"{target}-{revision}.json"
         data = json.loads(path.read_text())
@@ -1555,13 +1556,8 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
                 raise AssertionError("challenge skipped Metal replay")
         if revision == "af4dd10":
             initial = json.loads(path.with_name(f"{target}-initial-{revision}.json").read_text())
-            if len(audit(initial)) != 1 or any(
-                initial.get(k) != data[k] for k in data.keys() - {"series"}
-            ):
-                raise AssertionError("unmatched initial process")
+            initial_records.append(initial)
             runs = initial["series"] + data["series"]
-            if len({tuple(r["samples_ms"]) for r in runs}) != 5:
-                raise AssertionError("repeated initial or warm process")
             expected = {
                 "m3-max-cpu": {"apple_action_rows": 130},
                 "m3-max-metal": {"metal_indirect_commands": 118, "metal_qkv_queries": 4},
@@ -1571,7 +1567,7 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
             if any(r["mode"] != "specialized" or any(r.get(k) != v for k, v in expected.items()) for r in runs):
                 raise AssertionError("incorrect challenge schedule")
         challenge.append(data)
-    check_challenge(challenge)
+    check_challenge(challenge, initial_records or None)
     if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
         raise AssertionError(f"archived challenge {revision} missed a median")
     for backend, order in (
@@ -1585,6 +1581,27 @@ for revision in ("08890c9", "f9e32bd", "beadd36", "af4dd10"):
             order.append(backend + "-wide")
         if [run["target"] for run in products] != order * 2:
             raise AssertionError(f"expected two complete product rounds in {path.name}")
+
+# The initial CUDA miss is diagnostic. It must not invalidate the warm archive.
+check_challenge(challenge, initial_records[::-1])
+first_initial = next(r for r in initial_records if r["target"] == "4090-laptop")
+remaining_initial = [r for r in initial_records if r is not first_initial]
+warm_cuda = next(r for r in challenge if r["target"] == "4090-laptop")
+wrong_schedule = deepcopy(first_initial)
+del wrong_schedule["series"][0]["cuda_qkv_queries"]
+for invalid in (
+    remaining_initial,
+    remaining_initial + remaining_initial[:1],
+    [first_initial | {"compiler": "different"}, *remaining_initial],
+    [first_initial | {"series": warm_cuda["series"][:1]}, *remaining_initial],
+    [first_initial | {"series": first_initial["series"] * 2}, *remaining_initial],
+    [wrong_schedule, *remaining_initial],
+):
+    try:
+        check_challenge(challenge, invalid)
+    except ValueError:
+        continue
+    raise AssertionError("invalid initial process accepted")
 
 first, *others = challenge
 for bad in (

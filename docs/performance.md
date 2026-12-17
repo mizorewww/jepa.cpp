@@ -795,15 +795,19 @@ to audit the complete matrix from the repository root.
 
 ```sh
 python bench/report.py --challenge \
-    bench/results/4090-laptop-beadd36.json bench/results/z1-extreme-beadd36.json \
-    bench/results/m3-max-metal-beadd36.json bench/results/m3-max-cpu-beadd36.json \
-    bench/results/zen4-cpu-beadd36.json
+    bench/results/4090-laptop-af4dd10.json bench/results/z1-extreme-af4dd10.json \
+    bench/results/m3-max-metal-af4dd10.json bench/results/m3-max-cpu-af4dd10.json \
+    bench/results/zen4-cpu-af4dd10.json --initial bench/results/*-initial-af4dd10.json
 ```
 
 The command requires one archive per target and four distinct specialized
 process series in each archive. It checks revision agreement, presence of
 binary digests, workload hashes, dispatch, samples and summary values.
-A single median over budget fails the command. The first call and p95
+The optional `--initial` takes five corresponding archives in any order.
+Each must contain one separate process with matching build metadata and
+kernel schedule. The report prints its median separately. A repeated
+sample series anywhere in the matrix fails the audit.
+A single warm median over budget fails the command. The first call and p95
 remain separate diagnostics. This audit cannot verify the provenance of
 the supplied revision or reproduce the recorded hardware conditions.
 
