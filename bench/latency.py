@@ -272,6 +272,13 @@ def main():
         if group != ["jepa: hip mlp_split_group=8"] or not direct:
             raise SystemExit("unexpected HIP MLP split group")
         record["hip_mlp_split_group"] = 8
+    if "jepa: gpu panels=" in result.stderr:
+        for kind in ("weights", "panels"):
+            prefix = f"jepa: gpu {kind}="
+            lines = [s for s in result.stderr.splitlines() if s.startswith(prefix)]
+            if len(lines) != 1 or not re.fullmatch(prefix + "created bytes=[1-9][0-9]*", lines[0]):
+                raise SystemExit(f"expected one fresh GPU {kind} allocation")
+            record[f"gpu_{kind}_bytes"] = int(lines[0].split("=")[-1])
     for kind in ("cpu", "gpu", "metal"):
         prefix = f"jepa: {kind} workspace_bytes="
         workspace = [s for s in result.stderr.splitlines() if s.startswith(prefix)]

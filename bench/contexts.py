@@ -1,4 +1,4 @@
-"""Measure checked first scores with an active CPU or Metal scorer."""
+"""Measure checked first scores with an active CPU or GPU scorer."""
 
 import argparse
 import json
@@ -27,16 +27,17 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--mode", required=True, choices=["specialized", "persistent"])
     parser.add_argument(
-        "--target", choices=("m3-max-metal", "m3-max-cpu", "zen4-cpu"), default="m3-max-metal"
+        "--target", choices=PROFILE["targets"], default="m3-max-metal"
     )
     args = parser.parse_args()
     target = PROFILE["targets"][args.target]
-    cpu = target["device"] == "CPU"
-    if cpu and args.mode != "specialized":
-        parser.error("CPU contexts require specialized scoring")
-    if sys.platform != ("linux" if args.target == "zen4-cpu" else "darwin"):
+    metal = target["device"] == "MTL0"
+    gpu = target["device"] in ("CUDA0", "ROCm0")
+    if not metal and args.mode != "specialized":
+        parser.error("persistent scoring requires Metal")
+    if sys.platform != ("darwin" if args.target.startswith("m3-max-") else "linux"):
         parser.error("unexpected host platform")
-    if sys.platform == "linux" and os.sched_getaffinity(0) != set(range(8)):
+    if args.target == "zen4-cpu" and os.sched_getaffinity(0) != set(range(8)):
         parser.error("bind the process to CPUs 0-7")
     for key in ("model", "reference"):
         if digest(getattr(args, key)) != PROFILE[key + "_sha256"]:
@@ -47,6 +48,8 @@ def main():
     os.environ.update(
         JEPA_LIB=str(lib), JEPA_SCORE_MODE=args.mode, JEPA_TRACE_DISPATCH="1"
     )
+    if gpu:
+        os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
     oracle = np.fromfile(args.reference, dtype="<f4")
     rng = np.random.RandomState(PROFILE["seed"])
 
@@ -75,7 +78,7 @@ def main():
         worst = max(worst, float(np.max(np.abs(got - ref))))
         return elapsed
 
-    # A CPU pack belongs to one model. Metal pipelines span independent models.
+    # Only Metal pipelines span independently loaded models.
     with ExitStack() as stack:
         def load():
             model = jepa.Model(args.model, device=target["device"], threads=target["threads"],
@@ -83,12 +86,14 @@ def main():
             return stack.enter_context(model)
 
         a = load()
-        b = a if cpu else load()
+        b = load() if metal else a
         anchor = stack.enter_context(a.context())
         cold = timed(anchor, 0)
-        first = []
+        first, create = [], []
         for shift in range(1, 17):
+            start = time.perf_counter_ns()
             with b.context() as ctx:
+                create.append((time.perf_counter_ns() - start) * 1e-6)
                 first.append(timed(ctx, shift))
         with b.context() as ctx:
             setup = timed(ctx, 17)
@@ -112,9 +117,13 @@ def main():
         warm_ms=warm,
         max_abs=worst,
     )
-    if cpu:
+    if not metal:
         record.update(target=args.target, threads=target["threads"], same_model=True)
-    for key, values in (("first", first), ("warm", warm)):
+    samples = {"first": first, "warm": warm}
+    if gpu:
+        record["create_ms"] = create
+        samples["create"] = create
+    for key, values in samples.items():
         record[key + "_median_ms"] = statistics.median(values)
         record[key + "_p95_ms"] = sorted(values)[math.ceil(len(values) * 0.95) - 1]
     print(json.dumps(record, allow_nan=False))
