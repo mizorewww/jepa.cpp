@@ -128,7 +128,7 @@ at most 1.5583 ms to reach the compute goal.
 On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#neon-conditioning-on-apple-cpu),
 NEON conditioning reduced the four-worker warm median from 1.7394 to
 1.6923 ms. All eight paired medians improved. With shared history the
-strongest measured throughput requires at most 1.3810 ms for the compute goal.
+strongest measured throughput requires at most 1.2051 ms for the compute goal.
 
 On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-queue-residency),
 registering resources once per context cut encoding time from 15.34 to

@@ -350,8 +350,11 @@ trained and generated models matched 57,344 costs bit for bit.
 
 The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-norm64-5a88aa6.json)
 reached 1667.13 GFLOP/s. The necessary 1.5× threshold on this evidence
-is 1.514745 ms. The faster historical product rate on the same machine
-tightens this to 1.381015 ms. Every candidate median exceeds both.
+is 1.514745 ms. The [same executable in the queue experiment](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-queue-9239b8a.json)
+reached 2095.53 GFLOP/s with four workers on the same machine. This
+tightens the necessary threshold to 1.205080 ms. Every candidate median
+exceeds both. The [audit command](performance.md#check-compute-gap-evidence)
+checks that the product executables have matching SHA-256 digests.
 
 ## Shared history on Apple CPU
 

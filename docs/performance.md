@@ -665,6 +665,19 @@ product and score samples before estimating the smallest possible ratio
 under the measured throughput constraint. It can report `excluded` or
 `inconclusive`. See the [derivation](results.md#checking-the-compute-only-15-claim).
 
+Use `--also-product` to include additional measurements of the same probe
+executable on the same machine. The primary product archive must still
+match the score revision. The additional archives must match the product
+binary digest, compiler, device, platform and driver. Check the physical
+machine independently because the archive identifies the model only.
+The highest verified rate per backend gives the tightest necessary threshold.
+
+```sh
+python bench/compute_gap.py bench/results/apple-products-norm64-5a88aa6.json \
+    bench/results/m3-max-cpu-norm64-5a88aa6.json \
+    --also-product bench/results/apple-products-queue-9239b8a.json
+```
+
 For the Linux GPU builds, run `jepa-gpu-product` with no arguments, then
 with `--packed` and `--tiled`. These paths use a BLAS transpose, a weight
 transposed once before timing, and the predictor's FP32 tile respectively.
