@@ -137,5 +137,18 @@ rows count outputs, with three input frames in both cases. For
 `qkv_last`, 192 includes the two frames that contribute only K and V.
 `parts` is the number of independent reduction partitions.
 
+For in-place residuals, the host initializes 32 disjoint state slices
+before submitting each command buffer. Dispatches select successive slices
+by buffer offset. Validation checks every final state slice, the last
+normalized output and the history ring. Padded rows of the shared MLP
+partials contain NaNs to catch a read outside the first eight-row tile.
+Run without `--profile` to check rotation at all eight steps.
+
+The `finish` case added at `f674640` reduces 16 partitions into all 64
+squared distances. Its FP64 reference reads the target after the original
+history and action arrays. The untimed tests also exercise 1, 4 and 8 parts.
+The earlier [conditioning measurements](../results.md#specialized-metal-conditioning)
+contain 21 cases per process. The current profiler emits 22.
+
 See the [M3 Max measurements](../results.md#metal-kernel-timings).
 Keep the command buffer measurements separate from synchronous scoring.

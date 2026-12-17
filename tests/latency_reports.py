@@ -432,8 +432,8 @@ check_hip_projection_order(
 )
 
 
-def check_metal_kernel_samples():
-    path = bench / "results/metal-kernels-ed03d1a.json"
+def check_metal_kernel_samples(revision, *, residuals=False):
+    path = bench / f"results/metal-kernels-{revision}.json"
     data = json.loads(path.read_text())
     expected = {
         ("output", 64): 8, ("output", 192): 4,
@@ -442,8 +442,16 @@ def check_metal_kernel_samples():
         ("attention", 192): 1, ("attention", 64): 1,
         **{("fused_ffn", rows): 16 for rows in (64, 80, 136, 192)},
     }
+    if residuals:
+        expected.update({
+            ("prepare", 640): 1,
+            ("history_initial", 192): 16, ("history_rotate", 192): 16,
+            ("attention_residual", 192): 4, ("attention_residual", 64): 8,
+            ("mlp_shared_two", 192): 16, ("mlp_shared_one", 192): 16,
+            ("mlp_residual", 192): 16, ("mlp_residual", 64): 16,
+        })
     if (
-        data["revision"] != "ed03d1a" or data["device"] != "Apple M3 Max"
+        data["revision"] != revision or data["device"] != "Apple M3 Max"
         or data["precision"] != "FP32" or data["warmups"] != 4
         or len(data["series"]) != 4
     ):
@@ -465,7 +473,9 @@ def check_metal_kernel_samples():
             seen.add(samples)
 
 
-check_metal_kernel_samples()
+check_metal_kernel_samples("ed03d1a")
+check_metal_kernel_samples("b74dac5", residuals=True)
+check_metal_kernel_samples("95f5db8", residuals=True)
 
 
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
@@ -889,6 +899,34 @@ def check_metal_series(label, old, new, *, queue=False):
                     raise AssertionError("incorrect Metal timing configuration")
 
     return base, compact
+
+
+def check_metal_conditions():
+    old, new = "b74dac5", "95f5db8"
+    current = check_pairs("m3-max-metal", "cond5", old, new)
+    original = check_pairs("m3-max-metal", "cond5rev", new, old)
+    check_sustained("m3-max-metal-cond5", original, current)
+    for source, count, label in ((original, None, "cond5rev"), (current, 5, "cond5")):
+        rev = source["revision"]
+        control = json.loads((bench / f"results/m3-max-cpu-{label}-{rev}.json").read_text())
+        if len(audit(control)) != 4 or any(
+            run.get("apple_condition_rows") != 4 for run in control["series"]
+        ):
+            raise AssertionError("missing four-row CPU control")
+        for order in ("cond5", "cond5rev"):
+            path = bench / f"results/m3-max-metal-{order}-{rev}.json"
+            record = json.loads(path.read_text())
+            for key in ("compiler", "build", "executable_sha256", "libjepa_sha256"):
+                if record[key] != source[key] or record[key] != control[key]:
+                    raise AssertionError("inconsistent Metal condition comparison")
+            for run in audit(record):
+                if (run.get("metal_condition_pipelines") != count
+                        or run.get("metal_residency") != "queue"
+                        or run.get("metal_indirect_commands") != 118):
+                    raise AssertionError("incorrect Metal condition schedule")
+
+
+check_metal_conditions()
 
 
 def check_metal_prefix():

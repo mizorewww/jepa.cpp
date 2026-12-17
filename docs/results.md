@@ -45,6 +45,75 @@ is 1.977993 ms. None of the five medians met these thresholds.
 python bench/report.py --challenge bench/results/{4090-laptop,z1-extreme,m3-max-cpu,m3-max-metal,zen4-cpu}-af4dd10.json
 ```
 
+## Specialized Metal conditioning
+
+At `95f5db8` five pipelines handle history, attention residuals and MLP
+residuals. The two residual types each have a full-history and a last-frame
+variant. The compiler knows the layer and the number of partial sums. The
+step and shared prefix remain dynamic. The trace reports
+`metal condition_pipelines=5` and 118 recorded commands.
+
+### Complete score
+
+M3 Max ran the frozen LeWM FP32 profile with all 64 costs synchronized.
+Each process measured 120 warm calls. The two orders give eight pairs.
+The combined columns show medians of the eight process statistics per build.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| A · `b74dac5` | [0.825812](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-cond5-b74dac5.json) | [0.819157](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-cond5rev-b74dac5.json) | 0.819157 | 2.545750 |
+| B · `95f5db8` | [0.789115](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-cond5-95f5db8.json) | [0.797011](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-cond5rev-95f5db8.json) | 0.792677 | 1.902979 |
+
+All eight warm medians improved. The combined median fell 3.23%.
+The short-run p95 still exceeded the 1.50 ms median target. The median
+first call rose from 5.013 to 6.698 ms, with maxima of 16.191 and
+75.561 ms. These first calls include pipeline creation. The comparison
+does not isolate compiler or system cache effects.
+
+All four [sustained pairs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-cond5.json)
+also improved in median. Pooling 7,680 calls per version gave medians
+of 0.818833 and 0.797542 ms and p95 of 1.438792 and 1.139042 ms.
+Candidate 26 won throughout with maximum absolute error 0.00008392334.
+Ten changed score inputs and resident CEM and MPPI at 1, 3 and 32 iterations
+produced byte-identical arrays on the trained and fixture models. Repeat
+with the replay tool from `a5a7129`.
+
+```sh
+python tests/cpu_replay.py --device MTL0 before/libjepa.dylib after/libjepa.dylib trained.gguf fixture.gguf
+```
+
+The [before](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-cond5rev-b74dac5.json)
+and [after](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-cond5-95f5db8.json)
+runs of the same product binary reached 4,259.15 GFLOP/s at best.
+At 1,653,243,904 useful FLOPs, a median at or below 0.582244 ms is
+necessary for 1.5×. Every measured median exceeds this threshold.
+
+### Individual dispatches
+
+The [generic](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-b74dac5.json)
+and [specialized](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-95f5db8.json)
+archives each contain four processes with 21 cases. Entries are medians
+of process statistics in microseconds per dispatch. The kernel runs were
+collected separately for each build. The complete scores above used
+interleaved processes.
+
+| Operation | Rows | Parts | A median | B median | A p95 | B p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial history | 192 | 16 | 2.521 | 1.881 | 3.349 | 2.661 |
+| History rotation | 192 | 16 | 3.301 | 2.683 | 4.315 | 3.548 |
+| Attention residual | 192 | 4 | 2.882 | 2.084 | 3.980 | 2.787 |
+| Attention residual | 64 | 8 | 2.928 | 2.245 | 4.199 | 2.988 |
+| MLP residual, two shared frames | 192 | 16 | 3.531 | 2.883 | 4.702 | 3.878 |
+| MLP residual, one shared frame | 192 | 16 | 3.582 | 2.869 | 4.652 | 3.350 |
+| MLP residual | 192 | 16 | 3.531 | 2.886 | 4.673 | 3.896 |
+| MLP residual | 64 | 16 | 3.419 | 2.617 | 4.475 | 3.404 |
+
+The largest absolute error across these eight cases was 8.345 × 10⁻⁷
+against FP64. Initial history uses the same 16-part configuration as
+rotation but reads no previous prediction. See the
+[profiling protocol](development/index.md#time-metal-kernels) for
+in-place buffers and the later terminal cost test.
+
 ## Metal kernel timings
 
 The [raw M3 Max archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-ed03d1a.json)
