@@ -65,7 +65,7 @@ std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
     return v;
 }
 
-template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false>
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
 bool check_case(int rows, std::uint64_t &state, double &worst) {
     constexpr int slice = Inner / Parts;
     const std::size_t in_size = std::size_t(rows) * Inner;
@@ -91,15 +91,17 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
             d_bias.upload(bias);
         }
 
-        constexpr auto name = Wide           ? "wide_product"
-                              : Gelu         ? "expand_gelu"
-                              : Inner == W   ? "contract"
-                              : Inner == 256 ? "output"
-                              : N == 768     ? "qkv"
-                              : N == 384     ? "modulation"
-                                             : "action";
+        constexpr auto name = SkipQueries == 1   ? "qkv_skip_one"
+                              : SkipQueries == 2 ? "qkv_skip_two"
+                              : Wide             ? "wide_product"
+                              : Gelu             ? "expand_gelu"
+                              : Inner == W       ? "contract"
+                              : Inner == 256     ? "output"
+                              : N == 768         ? "qkv"
+                              : N == 384         ? "modulation"
+                                                 : "action";
         profile.run(pass, name, rows, [&](GPU(Stream_t) stream) {
-            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu, Wide>
+            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu, Wide, SkipQueries>
                 <<<grid, Wide ? 256 : 64, 0, stream>>>(d_input.ptr, d_weight.ptr,
                                                        d_out.ptr + kGuard, rows, d_bias.ptr);
         });
@@ -122,6 +124,11 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
                 const std::size_t row_off = (std::size_t(p) * rows + r) * N;
                 const float *got_row = got.data() + kGuard + row_off;
                 for (int c = 0; c < N; ++c) {
+                    if (r < SkipQueries * B && c < 256) {
+                        if (!std::isnan(got_row[c]))
+                            throw std::runtime_error("unused query slot overwritten");
+                        continue;
+                    }
                     const float *w = weight.data() + std::size_t(c) * Inner + first;
                     double ref = 0.0;
                     for (int k = 0; k < slice; ++k)
@@ -341,6 +348,11 @@ int main(int argc, char **argv) {
             !check_case<384, D, 1>(action_rows, state, worst) ||
             !check_case<256, 1024, 1, false, true>(256, state, worst))
             return 1;
+#ifdef __HIPCC__
+        if (!check_case<768, D, 1, false, false, 1>(H * B, state, worst) ||
+            !check_case<768, D, 1, false, false, 2>(H * B, state, worst))
+            return 1;
+#endif
         profile.report();
         std::fprintf(profile.enabled ? stderr : stdout, "max_abs=%.9g\n", worst);
         return 0;

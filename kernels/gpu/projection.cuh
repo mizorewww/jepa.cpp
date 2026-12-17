@@ -16,7 +16,9 @@ inline constexpr int splits = 32, proj_parts = 16, step = 16;
 // Input [rows,Inner], weight [N,Inner] and output [Parts,rows,N] are
 // disjoint, contiguous, 16-byte aligned, with rows divisible by width.
 // The optional bias [N] and GELU apply only to an unsplit output.
-template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false>
+// SkipQueries leaves the first 256 channels of the leading 64-row
+// frames untouched. All K/V slots keep their full time-major strides.
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
 __global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
                                  float *__restrict__ out, int rows, const float *bias = nullptr) {
     constexpr int width = Wide ? 128 : 32, depth = Wide ? 16 : step, tile = Wide ? 8 : 4;
@@ -27,6 +29,13 @@ __global__ void tiled_projection(const float *__restrict__ input, const float *_
     static_assert(width * depth % (4 * threads) == 0);
     __shared__ float a[depth][width + 4], b[depth][width + 4];
     const int row0 = blockIdx.y * width, col0 = blockIdx.x * width;
+    if constexpr (SkipQueries) {
+        static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
+                      Parts == 1 && !Gelu && !Wide);
+        // Entire 32x32 blocks retire together before the first barrier.
+        if (row0 < SkipQueries * 64 && col0 < 256)
+            return;
+    }
     const int r = threadIdx.x / side * tile, c = threadIdx.x % side * tile;
     float acc[tile][tile] = {};
     const int first = blockIdx.z * (Inner / Parts);
