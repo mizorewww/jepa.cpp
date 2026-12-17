@@ -1,3 +1,4 @@
+#include "../bench/kernels/metal_profile.h"
 #include "../kernels/metal/mlp.h"
 #include "jepa-metal-source.h"
 #import <Metal/Metal.h>
@@ -6,15 +7,24 @@
 #include <cstdio>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
+jepa::bench::metal_profile profile;
 // The scorer stores partial dot products as [partition, row, output]. Check
 // each partition independently so an ordering error cannot cancel in the sum.
 void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsigned rows,
-           unsigned parts, unsigned skipped = 0, unsigned groups = 0) {
+           unsigned parts, unsigned skipped = 0, unsigned groups = 0, unsigned channels = 0) {
     constexpr unsigned guard = 64;
-    const unsigned width = skipped ? 768 : 64, inner = skipped ? 64 : 256;
+    const unsigned width = skipped ? 768 : channels ? channels : 64;
+    const unsigned inner = skipped || channels ? 64 : 256;
+    const char *name = skipped        ? "qkv_last"
+                       : width == 768 ? "qkv"
+                       : width == 384 ? "modulation"
+                       : channels     ? "action"
+                                      : "output";
+    const bool active = !groups && (channels || skipped || parts == (rows == 64 ? 8 : 4));
     constexpr float sentinel = 123456.f;
     unsigned count = parts * rows * width;
     auto allocate = [&](unsigned size) {
@@ -36,27 +46,22 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
         std::generate_n(input, rows * inner, sample);
         std::fill_n(result - guard, count + 2 * guard, sentinel);
         std::fill_n(result, count, NAN);
-        auto cmd = [queue commandBuffer];
-        auto enc = [cmd computeCommandEncoder];
-        [enc setComputePipelineState:product];
-        [enc setBuffer:x offset:0 atIndex:0];
-        [enc setBuffer:w offset:0 atIndex:1];
-        [enc setBuffer:out offset:guard * sizeof(float) atIndex:2];
-        // The test adapter takes the block index. The recorded scorer
-        // uses zero splits to encode the compact QKV grid.
-        unsigned shape[] = {rows, width, inner,
-                            groups ? unsigned(skipped == 2) : (skipped ? 0u : parts)};
-        [enc setBytes:shape length:sizeof(shape) atIndex:3];
         const auto grid = groups    ? MTLSizeMake(8, 1, 1)
                           : skipped ? MTLSizeMake(16, 14, 1)
                                     : MTLSizeMake(width / 32, rows / 16, parts);
-        [enc dispatchThreadgroups:grid
-            threadsPerThreadgroup:MTLSizeMake(32 * (groups ? groups : 1), 1, 1)];
-        [enc endEncoding];
-        [cmd commit];
-        [cmd waitUntilCompleted];
-        if (cmd.status != MTLCommandBufferStatusCompleted)
-            throw std::runtime_error("Metal projection failed");
+        profile.run(queue, active && pass, name, rows, parts, grid, 32 * (groups ? groups : 1),
+                    [&](id<MTLComputeCommandEncoder> enc) {
+                        [enc setComputePipelineState:product];
+                        [enc setBuffer:x offset:0 atIndex:0];
+                        [enc setBuffer:w offset:0 atIndex:1];
+                        [enc setBuffer:out offset:guard * sizeof(float) atIndex:2];
+                        // The test adapter takes the block index. The recorded scorer
+                        // uses zero splits to encode the compact QKV grid.
+                        unsigned shape[] = {rows, width, inner,
+                                            groups ? unsigned(skipped == 2)
+                                                   : (skipped ? 0u : parts)};
+                        [enc setBytes:shape length:sizeof(shape) atIndex:3];
+                    });
         for (unsigned i = 0; i < guard; ++i)
             if ((result - guard)[i] != sentinel || result[count + i] != sentinel)
                 throw std::runtime_error("projection overwrote guard");
@@ -76,7 +81,10 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
             worst = std::max(worst, error);
         }
     }
-    std::printf("rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
+    if (active)
+        profile.checked(worst);
+    if (!profile.enabled)
+        std::printf("rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
 
 // Check the 16 hidden-channel partitions before the residual combines them.
@@ -111,23 +119,18 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
         std::generate_n(input, rows * d, sample);
         std::fill_n(result - guard, count + 2 * guard, sentinel);
         std::fill_n(result, count, NAN);
-        auto cmd = [queue commandBuffer];
-        auto enc = [cmd computeCommandEncoder];
-        [enc setComputePipelineState:kernel];
-        [enc setBuffer:x offset:0 atIndex:0];
-        [enc setBuffer:up offset:0 atIndex:1];
-        [enc setBuffer:bias offset:0 atIndex:2];
-        [enc setBuffer:down offset:0 atIndex:3];
-        [enc setBuffer:output offset:guard * sizeof(float) atIndex:4];
-        unsigned shape[] = {rows, common};
-        [enc setBytes:shape length:sizeof(shape) atIndex:5];
-        [enc dispatchThreadgroups:MTLSizeMake(rows / 8 - common * 7, parts, 1)
-            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-        [enc endEncoding];
-        [cmd commit];
-        [cmd waitUntilCompleted];
-        if (cmd.status != MTLCommandBufferStatusCompleted)
-            throw std::runtime_error("Metal MLP failed");
+        profile.run(queue, pass, "fused_ffn", rows - common * 56, parts,
+                    MTLSizeMake(rows / 8 - common * 7, parts, 1), 32,
+                    [&](id<MTLComputeCommandEncoder> enc) {
+                        [enc setComputePipelineState:kernel];
+                        [enc setBuffer:x offset:0 atIndex:0];
+                        [enc setBuffer:up offset:0 atIndex:1];
+                        [enc setBuffer:bias offset:0 atIndex:2];
+                        [enc setBuffer:down offset:0 atIndex:3];
+                        [enc setBuffer:output offset:guard * sizeof(float) atIndex:4];
+                        unsigned shape[] = {rows, common};
+                        [enc setBytes:shape length:sizeof(shape) atIndex:5];
+                    });
         for (unsigned i = 0; i < guard; ++i)
             if ((result - guard)[i] != sentinel || result[count + i] != sentinel)
                 throw std::runtime_error("MLP overwrote guard");
@@ -158,7 +161,9 @@ void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, un
                 }
         }
     }
-    std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
+    profile.checked(worst);
+    if (!profile.enabled)
+        std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
 // Observe the residual before normalization. Zero state and modulation plus
 // unit modulation bias leave exactly the ordered FP32 sum in the state buffer.
@@ -217,7 +222,10 @@ void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition
 }
 } // namespace
 
-int main() try {
+int main(int argc, char **argv) try {
+    profile.enabled = argc == 2 && std::string(argv[1]) == "--profile";
+    if (argc != 1 && !profile.enabled)
+        throw std::invalid_argument("usage: test-metal-projection [--profile]");
     @autoreleasepool {
         auto device = MTLCreateSystemDefaultDevice();
         auto queue = [device newCommandQueue];
@@ -254,7 +262,10 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         for (unsigned rows : {64u, 192u})
             for (unsigned parts : {1u, 4u, 8u})
                 check(queue, ps, rows, parts);
+        check(queue, ps, 192, 1, 0, 0, 768);
         check(queue, ps, 192, 1, 2);
+        for (unsigned channels : {64u, 384u})
+            check(queue, ps, 640, 1, 0, 0, channels);
         auto wrapper = [lib newFunctionWithName:@"test_rollout_product"];
         if (!wrapper)
             throw std::runtime_error("missing Metal rollout projection");
@@ -287,6 +298,7 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         for (unsigned common : {1u, 2u})
             check_mlp(queue, fused, 192, common);
     }
+    profile.report();
     return 0;
 } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());
