@@ -213,10 +213,11 @@ def audit(record, *, sustained=False, continuous=False):
                 raise ValueError("unexpected GPU action schedule")
         if "gpu_mlp_rows" in run:
             rows = run["gpu_mlp_rows"]
+            small = "hip_mlp_split_group" in run and rows == [[66, 80], [129, 144]]
             if (
                 record["target"] not in ("4090-laptop", "z1-extreme")
                 or mode != "specialized"
-                or rows != [[66, 96], [129, 160]]
+                or (not small and rows != [[66, 96], [129, 160]])
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")

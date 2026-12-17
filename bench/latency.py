@@ -298,9 +298,12 @@ def main():
         record["gpu_action_rows"] = [514, 544]
     gpu = [line for line in result.stderr.splitlines() if line.startswith("jepa: gpu mlp_rows=")]
     if gpu:
-        if gpu != ["jepa: gpu mlp_rows=66,129 padded=96,160"]:
+        if gpu == ["jepa: gpu mlp_rows=66,129 padded=96,160"]:
+            record["gpu_mlp_rows"] = [[66, 96], [129, 160]]
+        elif args.target == "z1-extreme" and gpu == ["jepa: gpu mlp_rows=66,129 padded=80,144"]:
+            record["gpu_mlp_rows"] = [[66, 80], [129, 144]]
+        else:
             raise SystemExit("unexpected GPU MLP schedule")
-        record["gpu_mlp_rows"] = [[66, 96], [129, 160]]
     actions = [s for s in result.stderr.splitlines() if s.startswith("jepa: metal action_rows=")]
     if actions:
         if actions != ["jepa: metal action_rows=514 padded=528"]:

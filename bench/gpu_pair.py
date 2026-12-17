@@ -37,7 +37,7 @@ def check_event_samples(row):
 
 
 def projection_shapes(
-    backend, *, wide=True, prefix=True, compact=True, action_rows=640, paired=False
+    backend, *, wide=True, prefix=True, prefix_tile=32, compact=True, action_rows=640, paired=False
 ):
     names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
     if backend == "cuda":
@@ -49,7 +49,9 @@ def projection_shapes(
     if wide:
         expected.add(("wide_product", 256))
     if prefix:
-        expected.update({("fused_ffn", 96), ("fused_ffn", 160)})
+        if prefix_tile != 32 and (backend != "hip" or prefix_tile != 16):
+            raise ValueError("invalid GPU prefix tile")
+        expected.update(("fused_ffn", rows + prefix_tile) for rows in (64, 128))
     if compact and backend == "hip":
         expected.update({("qkv_skip_one", 192), ("qkv_skip_two", 192)})
     return expected
@@ -69,7 +71,8 @@ def projection_profile(result, backend, score):
     check_projection_error(error)
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     expected = projection_shapes(
-        backend, prefix="gpu_mlp_rows" in score, compact=score.get("hip_qkv_queries") == 3,
+        backend, prefix="gpu_mlp_rows" in score,
+        prefix_tile=score.get("gpu_mlp_rows", [[66, 96]])[0][1] - 64, compact=score.get("hip_qkv_queries") == 3,
         action_rows=score.get("gpu_action_rows", [640, 640])[1],
         paired=score.get("gpu_modulation_grids") == 1,
     )
