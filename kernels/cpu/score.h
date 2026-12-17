@@ -55,7 +55,7 @@ inline void condition(const float *x, float *out, const float *mod, affine norm)
 // The scheduler assigns complete candidate ranges to workers. A worker owns
 // one workspace and runs all eight steps without cross-worker synchronization.
 // Projection supplies a matched weight layout, matmul and fused activation.
-template <class Projection> struct cpu_score : scorer {
+template <class Projection, bool SharePrefix = false> struct cpu_score : scorer {
     predictor64 w;
     int workers;
     struct workspace {
@@ -124,8 +124,15 @@ template <class Projection> struct cpu_score : scorer {
                 auto mod = [&](int row) {
                     return v.mod[layer].data() + ((row / H) * T + row % H + t) * 384;
                 };
-                for (int i = 0; i < n * H; ++i)
-                    condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
+                // All candidates start with the same states and two past actions.
+                // Causality preserves two common rows at t=0 and one at t=1.
+                const int common = SharePrefix && n == 16 && t < 2 ? 2 - t : 0;
+                for (int i = 0; i < n * H; ++i) {
+                    if (common && i >= H && i % H < common)
+                        std::copy_n(v.h.data() + i % H * D, D, v.h.data() + i * D);
+                    else
+                        condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
+                }
                 const int rows = layer ? n : n * H;
                 Projection::attention(v, n, layer, b.qkv);
                 // Map each projected row back to its candidate and history position.
@@ -148,6 +155,27 @@ template <class Projection> struct cpu_score : scorer {
                             condition(x, v.h.data() + i * D, nullptr, w.norm);
                     }
                 };
+                if (common && !layer) {
+                    // Keep the first candidate intact, then pack the remaining
+                    // suffixes left in [16,3,256]. Adjacent moves can overlap.
+                    const int suffix = H - common;
+                    for (int i = 1; i < n; ++i)
+                        std::memmove(v.mixed.data() + (common + i * suffix) * 256,
+                                     v.mixed.data() + (i * H + common) * 256,
+                                     suffix * 256 * sizeof(float));
+                    // Round 18/33 rows up for NEON. Unused rows in mixed and h
+                    // are already initialized. Only logical rows update state.
+                    const int count = common + n * suffix;
+                    finish(count, (count + 3) & ~3, [=](int i) {
+                        if (i < common)
+                            return i;
+                        const int j = i - common;
+                        return j / suffix * H + common + j % suffix;
+                    });
+                    for (int i = 1; i < n; ++i)
+                        std::copy_n(v.x.data(), common * D, v.x.data() + i * H * D);
+                    continue;
+                }
                 finish(rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
             }
             mlp(v, n, w.up, w.down);

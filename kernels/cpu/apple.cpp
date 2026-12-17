@@ -13,6 +13,12 @@
 namespace jepa::kernels {
 namespace {
 using namespace cpu;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+constexpr bool share_prefix = true;
+#else
+constexpr bool share_prefix = false;
+#endif
+
 struct accelerate {
     static constexpr int scratch_width = W;
     static void pack(const float *weight, float *out, int n, int k) {
@@ -43,6 +49,10 @@ struct accelerate {
         // A four-worker rollout has 16 candidates and 48 history rows per worker.
         if (n == 16)
             return apple_mlp<16>(x, up, down, hidden, out);
+        if (n == 20)
+            return apple_mlp<20>(x, up, down, hidden, out);
+        if (n == 36)
+            return apple_mlp<36>(x, up, down, hidden, out);
         if (n == 48)
             return apple_mlp<48>(x, up, down, hidden, out);
 #endif
@@ -58,7 +68,7 @@ struct accelerate {
         mm(n, D, W, hidden, down, out);
     }
 };
-struct apple_score final : cpu_score<accelerate> {
+struct apple_score final : cpu_score<accelerate, share_prefix> {
     using cpu_score::cpu_score;
     void score(const float *states, const float *past, const float *plans, const float *goal,
                float *costs) override {
@@ -85,8 +95,11 @@ std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int worker
     if (__builtin_available(macOS 15.0, *)) {
         if (workers > 0 && 64 % workers == 0) {
             auto result = std::make_unique<apple_score>(weights, workers);
-            if (std::getenv("JEPA_TRACE_DISPATCH"))
+            if (std::getenv("JEPA_TRACE_DISPATCH")) {
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");
+                if (share_prefix && workers == 4)
+                    std::fprintf(stderr, "jepa: apple prefix_rows=18,33 padded=20,36\n");
+            }
             return result;
         }
     }
