@@ -4,6 +4,10 @@ add_executable(test-dispatch dispatch.cpp)
 target_compile_features(test-dispatch PRIVATE cxx_std_17)
 add_test(NAME dispatch COMMAND test-dispatch)
 
+add_executable(test-device-plan device_plan.cpp)
+target_compile_features(test-device-plan PRIVATE cxx_std_17)
+add_test(NAME device_plan_math COMMAND test-device-plan)
+
 add_executable(test-abi abi.c)
 target_compile_features(test-abi PRIVATE c_std_11)
 target_link_libraries(test-abi PRIVATE jepa)
