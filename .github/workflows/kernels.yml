@@ -2,9 +2,9 @@ name: Kernel checks
 on:
   push:
     branches: [main]
-    paths: ['kernels/**', 'src/**', 'tests/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/kernels.yml']
+    paths: ['bench/**', 'kernels/**', 'src/**', 'tests/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/kernels.yml']
   pull_request:
-    paths: ['kernels/**', 'src/**', 'tests/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/kernels.yml']
+    paths: ['bench/**', 'kernels/**', 'src/**', 'tests/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/kernels.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
       UBSAN_OPTIONS: halt_on_error=1
     steps:
       - uses: actions/checkout@v6
+      - name: Audit published timing archives
+        run: python3 tests/latency_reports.py
       - name: Build the portable static runtime with ASan and UBSan
         run: |
           flags="-fsanitize=address,undefined -fno-omit-frame-pointer"

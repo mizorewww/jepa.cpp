@@ -1,0 +1,88 @@
+"""Audit and compare checked LeWM timings. Accept individual runs or grouped series."""
+
+import argparse
+import json
+import math
+import statistics
+from collections import defaultdict
+from pathlib import Path
+
+PROFILE = json.loads((Path(__file__).parent / "profiles/lewm-latency.json").read_text())
+
+
+def audit(record):
+    target = PROFILE["targets"][record["target"]]
+    if (
+        record["profile"] != PROFILE["name"]
+        or record["target_ms"] != target["median_ms"]
+        or any(
+            record[key] != PROFILE[key] for key in ("model_sha256", "reference_sha256")
+        )
+    ):
+        raise ValueError("mismatched target or workload digest")
+    series = record.get("series", [record])
+    if not series:
+        raise ValueError("empty report")
+    for run in series:
+        samples = run["samples_ms"]
+        if len(samples) != PROFILE["iterations"] or not all(
+            math.isfinite(x) and x > 0 for x in samples
+        ):
+            raise ValueError("invalid warm samples")
+        median = statistics.median(samples)
+        p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
+        for field, computed in (("median_ms", median), ("p95_ms", p95)):
+            if not math.isclose(run[field], computed, abs_tol=1e-6, rel_tol=0):
+                raise ValueError(f"{field} disagrees with raw samples")
+        if run["met_latency_target"] is not (median <= target["median_ms"]):
+            raise ValueError("invalid latency verdict")
+        if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
+            raise ValueError("invalid score summary")
+        mode = run["mode"]
+        if mode not in {"auto", "step", "resident", "specialized"}:
+            raise ValueError("invalid score mode")
+        executor = "specialized" if mode == "specialized" else "ggml"
+        steps = {"step": [1], "auto": [1, 8], "resident": [8], "specialized": [8]}[mode]
+        expected = {
+            f"jepa: executor={executor} batch=64 history=3 graph_steps={n}"
+            for n in steps
+        }
+        if not run["trace"] or not set(run["trace"]).issubset(expected):
+            raise ValueError("dispatch trace disagrees with score mode")
+    return series
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="+", type=Path)
+    parser.add_argument(
+        "--require-target",
+        action="store_true",
+        help="Fail if any included run misses its median budget",
+    )
+    args = parser.parse_args()
+    groups = defaultdict(list)
+    for path in args.files:
+        try:
+            report = json.loads(path.read_text())
+            for run in audit(report):
+                groups[report["target"], report["revision"], run["mode"]].append(run)
+        except (OSError, KeyError, ValueError, TypeError) as e:
+            parser.error(f"{path} {e}")
+    print("| Device | Revision | Mode | Median ms | p95 ms | Passed |")
+    print("| --- | --- | --- | ---: | ---: | ---: |")
+    passed = True
+    for (device, revision, mode), runs in groups.items():
+        count = sum(r["met_latency_target"] for r in runs)
+        passed &= count == len(runs)
+        medians = " / ".join(f"{r['median_ms']:.3f}" for r in runs)
+        tails = " / ".join(f"{r['p95_ms']:.3f}" for r in runs)
+        print(
+            f"| {device} | {revision} | {mode} | {medians} | {tails} | {count}/{len(runs)} |"
+        )
+    if args.require_target and not passed:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

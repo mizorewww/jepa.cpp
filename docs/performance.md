@@ -260,3 +260,20 @@ once per decision, converts them to FP32 and supplies all iterations in one
 shared buffer. The device clamps the candidates, scores them and updates
 the distribution. Unlike `resident`, this timing includes host random generation.
 The host and replay modes may still differ due to floating-point reduction order.
+
+## Audit recorded timings
+
+Run `python tests/latency_reports.py` to check the committed FP32 archives for
+all five devices. The kernel workflow also runs this audit. To print a Markdown
+comparison from individual runner outputs or grouped archives use
+
+```sh
+python bench/report.py bench/results/m3-max-metal-*.json
+python bench/report.py --require-target bench/results/m3-max-metal-a7f1868.json
+```
+
+The report checks the frozen digests, sample count, dispatch trace, winner and
+latency verdict. It recomputes the median and nearest-rank p95 from each series.
+The optional gate fails if any included series misses its target, including
+controls. These are consistency checks on recorded evidence. Device execution
+and numerical reference comparisons occur in the benchmark itself.
