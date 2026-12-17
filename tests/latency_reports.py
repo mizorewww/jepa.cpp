@@ -776,6 +776,40 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
+def check_action_workspace(target):
+    label = target + "-actspace"
+    results = bench / "results"
+    revisions = ("436e065", "83cc224")
+    records = [
+        json.loads((results / f"{label}-{rev}.json").read_text())
+        for rev in revisions
+    ]
+    order = ORDER + tuple(1 - i for i in ORDER)
+    if records[0]["libjepa_sha256"] == records[1]["libjepa_sha256"]:
+        raise AssertionError("duplicate CPU workspace builds")
+    for index, record in enumerate(records):
+        if record["target"] != target or record["revision"] != revisions[index]:
+            raise AssertionError("incorrect CPU workspace comparison")
+        if target == "zen4-cpu" and record["affinity"] != "0-7":
+            raise AssertionError("incorrect Zen 4 CPU affinity")
+        rows = audit(record)
+        if [r["order"] for r in rows] != [i for i, k in enumerate(order, 1) if k == index]:
+            raise AssertionError("incorrect CPU workspace run order")
+        for row in rows:
+            if row["mode"] != "specialized":
+                raise AssertionError("unexpected CPU workspace dispatch")
+            if target == "zen4-cpu":
+                if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
+                    raise AssertionError("unexpected Zen 4 workspace schedule")
+            elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
+                raise AssertionError("unexpected Apple workspace schedule")
+    check_sustained(label, *records, reverse_repeat=True)
+
+
+check_action_workspace("m3-max-cpu")
+check_action_workspace("zen4-cpu")
+
+
 def check_zen_schedule(label, revisions, condition_rows, prefix_rows, *, repeat=False):
     results = bench / "results"
     records = [

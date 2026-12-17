@@ -1764,6 +1764,56 @@ python bench/compute_gap.py bench/results/apple-products-split-9ee6603.json \
     bench/results/m3-max-metal-split-9ee6603.json bench/results/m3-max-cpu-split-9ee6603.json
 ```
 
+## CPU action workspace
+
+We compared `436e065` with `83cc224` on the same FP32 LeWM scoring
+profile. The [CPU scorer](performance.md#specialized-cpu-scorers) now
+uses the attention and MLP buffers for the action encoder. Summing
+FP32 vector sizes over all workers gives the payloads below. They
+exclude immutable weights, allocator overhead and vector metadata.
+
+| CPU | Before (KiB) | Reused (KiB) | Saved (KiB) |
+| --- | ---: | ---: | ---: |
+| M3 Max, four workers | 3,740 | 3,480 | 260 |
+| Zen 4, eight workers | 2,616 | 2,352 | 264 |
+
+The two eliminated buffers each held 64 floats per action row. With
+130 rows per Apple worker the saving is 4 × 2 × 130 × 64 × 4 bytes.
+With 66 rows per Zen 4 worker it is 8 × 2 × 66 × 64 × 4 bytes. The
+number of products and their dimensions are unchanged.
+
+The `actspace` series ran A B, B A, B A, A B and then the inverse.
+Each visit used a fresh 120-call process followed by a fresh 1,920-call
+process. Zen 4 processes ran on CPUs 0–7. Each row pools 960 short or
+15,360 sustained calls per revision.
+
+| CPU and phase | Before median (ms) | Reused median (ms) | Before p95 (ms) | Reused p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| M3 Max short | 1.590875 | 1.586208 | 1.681292 | 1.685833 |
+| [M3 Max sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-actspace.json) | 1.578542 | 1.582938 | 1.669833 | 1.671000 |
+| Zen 4 short | 2.764942 | 2.755292 | 3.203845 | 3.062714 |
+| [Zen 4 sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-actspace.json) | 2.799165 | 2.798183 | 3.307207 | 3.170383 |
+
+Each CPU won six of eight short pairs with reuse. The reused version
+won only two of eight sustained pairs on Apple and three on Zen 4.
+Apple's pooled sustained median rose 0.28%. Zen 4 missed the 2.60 ms
+target on both pooled phases. The memory savings are the reason to
+keep this change. Every run chose candidate 26. The maximum absolute
+cost error was 0.00006867 on Apple and 0.00006104 on Zen 4.
+
+Across two models, scores and iterative CEM and MPPI plans were bitwise
+identical for all supported worker counts (98 Apple and 56 Zen 4 arrays).
+The compact attention test checks overlapping and disjoint layouts
+against each other and an independent FP64 reference. Reproduce with
+`ctest -R short_attention` from the build directory and the following
+commands from the checkout. Set the target and library paths for the CPU.
+
+```sh
+python tests/cpu_replay.py "$LIB_BEFORE" "$LIB_AFTER" model.gguf second-model.gguf
+python bench/report.py bench/results/"$TARGET"-actspace-*.json
+python tests/latency_reports.py
+```
+
 ## CPU workspace reuse
 
 The [specialized CPU scorers](performance.md#specialized-cpu-scorers)

@@ -322,10 +322,25 @@ works on processors without AVX-512. The parity test skips unsupported CPUs.
 
 From `5975bbb`, neither CPU scorer allocates a separate QKV buffer.
 Accelerate writes all 768 channels to the MLP workspace before the MLP
-runs. AVX-512 writes up to two 256-channel queries per candidate to the
-action embedding workspace after both modulation projections have finished.
-The [paired CPU measurements](results.md#cpu-workspace-reuse) cover
-four Apple workers and eight Zen 4 workers.
+runs. AVX-512 originally wrote up to two 256-channel queries per candidate
+to the action embedding workspace. The [paired CPU measurements](results.md#cpu-workspace-reuse)
+cover four Apple workers and eight Zen 4 workers.
+
+Starting at `83cc224`, each worker places the two-column action input
+in the attention output buffer. Its first projection writes 64 channels
+into the MLP buffer. The second writes back to the attention output
+buffer. Both modulation products finish reading those values before the
+first attention step. Only the active rows go through SiLU.
+
+AVX-512 gathers query inputs into the idle output projection buffer.
+The resulting queries occupy the end of the attention output buffer.
+For G candidates and zero-based candidate g, the first block reads
+query frame f (1 or 2) from row G + 2g + f − 1 before writing row
+3g + f. The read offset stays at least as large as the write offset.
+In the second block they coincide. Each head finishes reading its own
+query before overwriting it. Keys and values stay in separate storage.
+The [action workspace comparison](results.md#cpu-action-workspace)
+covers both schedules.
 
 ### Metal scorer
 
