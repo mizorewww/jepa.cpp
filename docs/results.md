@@ -117,6 +117,32 @@ python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
     bench/results/m3-max-metal-act16-b7cf673.json
 ```
 
+## Zen 4 worker running time
+
+The [paired run at 567dfa3](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-team-567dfa3.json)
+repeated the [worker cycle protocol](#zen-4-worker-cycles) with
+[per-task event running time](performance.md#linux-cpu-team-cycles).
+The runtime library digest was unchanged. Each phase used eight ordinary
+and eight instrumented processes with 120 warm scores per process.
+The same workload ran for 4,800 calls between phases. All calls chose
+candidate 26 with maximum absolute error 0.00006104 across the 64 costs.
+
+| Phase | Ordinary median / p95 (ms) | Ordinary passes | Instrumented median / p95 (ms) | Mean cycles per worker | Mean running ms per worker | User cycles per running ns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 2.315278 / 2.355793 | 8/8 | 2.320577 / 2.395306 | 7,301,906 | 2.302580 | 3.17089 |
+| After | 2.706877 / 2.777478 | 0/8 | 2.708421 / 2.833743 | 7,308,071 | 2.678841 | 2.72780 |
+
+Worker columns give medians of the per-call averages over eight tasks.
+For the last column each call contributes total user cycles divided by
+total event running time. Average cycles per worker rose only 0.08%,
+while the running time grew by 0.376 ms. Most of the extra elapsed
+time therefore accrued while tasks were on CPU. This is consistent with
+a lower sustained clock. The counters alone cannot identify a thermal
+or power limit. At the later observed rate an ideal 2.60 ms window
+allows about 7.09 million user cycles per worker before synchronization
+and scheduling gaps. Instrumented processes are excluded from the
+[latency challenge](#five-device-latency-challenge).
+
 ## Zen 4 worker cycles
 
 The [cycle archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-team-db75d9e.json)

@@ -181,7 +181,7 @@ for path in sorted((bench / "results").glob("*.json")):
             # Schema controls only. Do not write synthetic timings to the archive.
             prefix = {
                 k: v for k, v in record.items()
-                if not k.startswith("avx512_") and k != "team_user_cycles"
+                if not k.startswith("avx512_") and k not in ("team_user_cycles", "team_running_ns")
             } | {
                 "avx512_action_rows": [66, 72],
                 "avx512_prefix_rows": [[10, 16, 12], [17, 24, 18]],
@@ -1228,16 +1228,16 @@ check_gpu_scratch("cuda", "4090-laptop")
 check_gpu_scratch("hip", "z1-extreme")
 
 
-def check_worker_cycles():
+def check_worker_cycles(revision, *, runtime=False):
     results = bench / "results"
-    data = json.loads((results / "zen4-cpu-team-db75d9e.json").read_text())
+    data = json.loads((results / f"zen4-cpu-team-{revision}.json").read_text())
     base = json.loads((results / "zen4-cpu-kvshare-883c6c0.json").read_text())
     for key in ("target", "compiler", "platform", "affinity", "build", "libjepa_sha256"):
         if data[key] != base[key]:
             raise AssertionError(f"changed worker cycle configuration {key}")
     runs = audit(data)
     order = (ORDER + tuple(1 - i for i in ORDER)) * 2
-    if (data["revision"] != "db75d9e" or data["conditioning_calls"] != 4800
+    if (data["revision"] != revision or data["conditioning_calls"] != 4800
             or data["core_ids"] != list(range(8)) or len(runs) != len(order)):
         raise AssertionError("inconsistent Zen 4 counter experiment")
     if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
@@ -1245,6 +1245,7 @@ def check_worker_cycles():
     unique = set()
     for i, (run, timed) in enumerate(zip(runs, order, strict=True), 1):
         if (run["order"] != i or run.get("avx512_kv_rows") != [10, 17]
+                or ("team_running_ns" in run) != (runtime and bool(timed))
                 or ("team_user_cycles" in run) != bool(timed)):
             raise AssertionError("incorrect worker cycle order or dispatch")
         if timed:
@@ -1266,7 +1267,8 @@ def check_worker_cycles():
         check_rejection(record, team_running_ns=[row] + rows[1:])
 
 
-check_worker_cycles()
+check_worker_cycles("db75d9e")
+check_worker_cycles("567dfa3", runtime=True)
 
 
 def check_clock_windows(label, source):
