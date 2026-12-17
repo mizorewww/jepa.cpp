@@ -172,6 +172,14 @@ python bench/latency.py m3-max-cpu build model.gguf reference64.bin \
     --revision "$(git rev-parse HEAD)" > cpu.json
 ```
 
+Use a fresh build directory per source revision. On Linux and macOS the
+current runner verifies that the shared library providing `jepa_score`
+is the one in that directory. It checks executable and library digests
+before and after timing, then audits the sample indices, launch parameters,
+dispatch trace, median and p95. Rebuild the CLI if it predates the library
+check. A matching path cannot detect a stale object inside an incremental
+build. The earlier archives predate this runtime identity check.
+
 Record the actual device model, driver and compiler with each result. The target
 name and revision are supplied by the caller. Use `--mode step` for the one-step
 control and `--require-target` to fail on a latency miss. This test checks a

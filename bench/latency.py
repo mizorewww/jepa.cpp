@@ -8,7 +8,13 @@ import platform
 import re
 import statistics
 import subprocess
+import sys
 from pathlib import Path
+
+if __package__:
+    from .report import PROFILE, audit
+else:
+    from report import PROFILE, audit
 
 
 def digest(path):
@@ -17,9 +23,7 @@ def digest(path):
 
 
 def main():
-    profile = json.loads(
-        (Path(__file__).parent / "profiles/lewm-latency.json").read_text()
-    )
+    profile = PROFILE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=profile["targets"])
     parser.add_argument("build", type=Path)
@@ -69,55 +73,72 @@ def main():
         JEPA_BENCH_SAMPLES="1",
         NVIDIA_TF32_OVERRIDE="0",
     )
+    shared = re.search(
+        r"^BUILD_SHARED_LIBS:BOOL=(?:ON|YES|TRUE|1)$", cache, re.MULTILINE | re.IGNORECASE
+    )
+    library = None
+    if sys.platform in {"darwin", "linux"} and shared:
+        suffix = "dylib" if sys.platform == "darwin" else "so"
+        library = exe.with_name(f"libjepa.{suffix}")
+        env["JEPA_BENCH_EXPECT_LIBRARY"] = str(library)
+    inputs = {"executable_sha256": exe}
+    if library:
+        inputs["libjepa_sha256"] = library
+    digests = {key: digest(path) for key, path in inputs.items()}
     result = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env)
     if result.returncode:
         raise SystemExit(result.stderr)
     traces = [s for s in result.stderr.splitlines() if s.startswith("jepa: executor=")]
-    samples = [
-        float(t)
-        for t in re.findall(
-            r"^sample=\d+ elapsed_ms=([0-9.]+)$", result.stdout, re.MULTILINE
-        )
-    ]
+    matches = re.findall(
+        r"^sample=(\d+) elapsed_ms=([0-9.]+)$", result.stdout, re.MULTILINE
+    )
     fields = dict(re.findall(r"(\w+)=([^\s]+)", result.stdout))
+    expected = {
+        "device": target["device"],
+        "threads": target["threads"],
+        "S": profile["batch"],
+        "K": profile["horizon"],
+        "H": profile["history"],
+        "runs": profile["iterations"],
+        "verified_costs": profile["batch"],
+        "best": 26,
+    }
+    if library:
+        expected["verified_library"] = 1
     if (
-        len(samples) != profile["iterations"]
-        or not traces
-        or int(fields["verified_costs"]) != profile["batch"]
-        or int(fields["H"]) != profile["history"]
-        or int(fields["best"]) != 26
+        [int(i) for i, _ in matches] != list(range(profile["iterations"]))
+        or any(fields.get(k) != str(v) for k, v in expected.items())
+        or any(digest(path) != digests[key] for key, path in inputs.items())
     ):
         raise SystemExit("incomplete or inconsistent benchmark output")
+    samples = [float(t) for _, t in matches]
     median = statistics.median(samples)
     if abs(median - float(fields["median_ms"])) > 1e-6:
         raise SystemExit("reported median differs from raw samples")
     passed = median <= target["median_ms"]
-    print(
-        json.dumps(
-            {
-                "profile": profile["name"],
-                "revision": args.revision,
-                "target": args.target,
-                "mode": args.mode,
-                "platform": platform.platform(),
-                "build": flags,
-                "executable_sha256": digest(exe),
-                "model_sha256": profile["model_sha256"],
-                "reference_sha256": profile["reference_sha256"],
-                "trace": traces,
-                "median_ms": median,
-                "p95_ms": float(fields["p95_ms"]),
-                "first_ms": float(fields["first_ms"]),
-                "load_ms": float(fields["load_ms"]),
-                "max_abs": float(fields["max_abs"]),
-                "best": int(fields["best"]),
-                "target_ms": target["median_ms"],
-                "met_latency_target": passed,
-                "samples_ms": samples,
-            },
-            allow_nan=False,
-        )
-    )
+    record = {
+        "profile": profile["name"],
+        "revision": args.revision,
+        "target": args.target,
+        "mode": args.mode,
+        "platform": platform.platform(),
+        "build": flags,
+        **digests,
+        "model_sha256": profile["model_sha256"],
+        "reference_sha256": profile["reference_sha256"],
+        "trace": traces,
+        "median_ms": median,
+        "p95_ms": float(fields["p95_ms"]),
+        "first_ms": float(fields["first_ms"]),
+        "load_ms": float(fields["load_ms"]),
+        "max_abs": float(fields["max_abs"]),
+        "best": int(fields["best"]),
+        "target_ms": target["median_ms"],
+        "met_latency_target": passed,
+        "samples_ms": samples,
+    }
+    audit(record)
+    print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:
         raise SystemExit(1)
 
