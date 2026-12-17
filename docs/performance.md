@@ -175,3 +175,19 @@ Record the actual device model, driver and compiler with each result. The target
 name and revision are supplied by the caller. Use `--mode step` for the one-step
 control and `--require-target` to fail on a latency miss. This test checks a
 latency budget independently of the theoretical bound.
+
+## Experimental GPU scorer
+
+Configure with `-DJEPA_GPU_SCORE=ON` and exactly one of `-DGGML_CUDA=ON` or
+`-DGGML_HIP=ON`. The current implementation uses CUDA 12+ or ROCm with
+hipBLAS and graph capture. Select it with `JEPA_SCORE_MODE=specialized`.
+Use `--mode specialized` with the profile runner. The default remains ggml.
+
+The specialization accepts pooled FP32 GELU predictors with two layers, four
+heads of width 64, a 64-wide state, two actions, 2048-wide MLPs and a
+non-residual prediction head. It requires the complete three-frame history,
+64 candidates and eight steps. It rejects other shapes before kernel launch.
+It borrows the backend's contiguous device weights. The context owns an
+independent stream, graph, activation workspace and pinned input/output buffers.
+One graph replay runs all predictions and reduces distances on the device.
+Only the initial inputs and final costs cross the host boundary per call.

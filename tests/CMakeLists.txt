@@ -105,3 +105,10 @@ if(JEPA_PARITY)
             ${PROJECT_SOURCE_DIR}/tests/test_loader.py $<TARGET_FILE:jepa-info>)
     endif()
 endif()
+
+if(JEPA_PARITY AND JEPA_TOOLS)
+    add_test(NAME reject_specialized_shape COMMAND ${CMAKE_COMMAND} -E env
+        JEPA_SCORE_MODE=specialized $<TARGET_FILE:jepa-bench> ${sample}/model.gguf CPU 1 4 2 1)
+    set_tests_properties(reject_specialized_shape PROPERTIES FIXTURES_REQUIRED reference
+        PASS_REGULAR_EXPRESSION "unsupported specialized score shape or model")
+endif()
