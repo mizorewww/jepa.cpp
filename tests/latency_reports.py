@@ -360,10 +360,8 @@ def check_event_samples(row):
         raise AssertionError("invalid GPU event timing")
 
 
-def check_hip_projection_order():
-    path = bench / "results" / "hip-kernels-order-9d612cf.json"
-    data = json.loads(path.read_text())
-    if data["revision"] != "9d612cf" or not 0 <= data["max_abs"] <= 1e-4:
+def check_hip_projection_order(data, revision):
+    if data["revision"] != revision or not 0 <= data["max_abs"] <= 1e-4:
         raise AssertionError("incorrect HIP query profile")
     variants = ("qkv", "qkv_skip_one", "qkv_skip_two")
     schedule = [name for order in permutations(variants) for name in order]
@@ -373,7 +371,9 @@ def check_hip_projection_order():
         check_event_samples(row)
 
 
-check_hip_projection_order()
+check_hip_projection_order(
+    json.loads((bench / "results" / "hip-kernels-order-9d612cf.json").read_text()), "9d612cf"
+)
 
 
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
