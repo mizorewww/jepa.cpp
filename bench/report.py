@@ -97,6 +97,13 @@ def audit(record):
                 or run[key] != 3
             ):
                 raise ValueError(f"unexpected {backend} query schedule")
+        if "gpu_action_rows" in run:
+            rows = run["gpu_action_rows"]
+            if (
+                rows != [514, 544] or any(type(n) is not int for n in rows)
+                or not ("hip_qkv_queries" in run or "cuda_qkv_queries" in run)
+            ):
+                raise ValueError("unexpected GPU action schedule")
         if "gpu_mlp_rows" in run:
             rows = run["gpu_mlp_rows"]
             if (

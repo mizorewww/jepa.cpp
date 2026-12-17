@@ -109,7 +109,11 @@ def limits(product_record, score_record, *, additional=()):
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     # Four Apple workers each encode two past actions and 16 full plans.
-    action_rows = {4 * r.get("apple_action_rows", 160) for r in runs}
+    # CUDA and HIP share one tile across all candidates. Ignore padded lanes.
+    action_rows = {
+        r["gpu_action_rows"][0] if "gpu_action_rows" in r else 4 * r.get("apple_action_rows", 160)
+        for r in runs
+    }
     if len(action_rows) != 1:
         raise ValueError("mixed action schedules require separate bounds")
     work = 2 * (action_rows.pop() * action_macs + 64 * 8 * (blocks + 2 * pairs * 256))

@@ -54,6 +54,7 @@ if __name__ == "__main__":
             ("gpu-prefix", 9 + 3),
             ("cuda-compact", 6 + 3),
             ("hip-compact", 6 + 3),
+            ("gpu-actions", 6 + 3),
             ("metal", 9 + 3),
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
@@ -70,14 +71,16 @@ if __name__ == "__main__":
             qkv = (3 + 2 * 6) * 64 * 256 if mode == "avx512" else 6 * 64 * 768
             if mode in ("metal", "metal-prefix"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
-            if mode in ("cuda-compact", "hip-compact", "metal-persistent"):
+            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "metal-persistent"):
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "metal-prefix"):
+            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
+            if mode == "gpu-actions":
+                expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "apple-actions":
                 expected -= 2 * (640 - 4 * 130) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             assert dense_flops(full, 64, 8, specialized=mode) == expected
