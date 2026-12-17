@@ -30,11 +30,19 @@ with jepa.Model(sys.argv[1], device="CPU", threads=1) as model, model.context() 
             changed[index, 0] *= -1
             other = np.arange(64) != index
             np.testing.assert_array_equal(check(changed)[other], baseline[other])
-        # Every candidate now has the same first action, then distinct suffixes.
-        shared = plans.copy()
-        shared[:, 0] = plans[0, 0]
-        check(shared)
-        past *= -1
-        check(plans)
-        past *= -1
-        np.testing.assert_array_equal(check(plans), baseline)
+        # Exercise the two compact windows, the first dense window and
+        # every subsequent ring rotation. Move candidates across tile edges.
+        order = rng.permutation(len(plans))
+        for depth in range(1, plans.shape[1] + 1):
+            shared = plans.copy()
+            shared[:, :depth] = plans[0, :depth]
+            scores = check(shared)
+            np.testing.assert_array_equal(check(shared[order]), scores[order])
+            if depth == plans.shape[1]:
+                np.testing.assert_array_equal(scores, np.full_like(scores, baseline[0]))
+        # Change each history action separately, then both on the same graph.
+        for history in (*past, past):
+            history *= -1
+            check(plans)
+            history *= -1
+            np.testing.assert_array_equal(check(plans), baseline)

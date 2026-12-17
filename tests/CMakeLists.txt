@@ -215,6 +215,9 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
 endif()
 
 if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
+    add_test(NAME metal_history COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        JEPA_PLAN_MODE=host
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/gpu_history.py ${special}/model.gguf MTL0)
     add_test(NAME metal_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=resident
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf MTL0)
@@ -229,7 +232,7 @@ if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LI
     add_test(NAME metal_contexts COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/metal_contexts.py ${special}/model.gguf)
     set_tests_properties(metal_contexts PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120)
-    set_tests_properties(metal_planning metal_packed_score persistent_planning persistent_inputs
+    set_tests_properties(metal_history metal_planning metal_packed_score persistent_planning persistent_inputs
         PROPERTIES FIXTURES_REQUIRED score_model)
 endif()
 
