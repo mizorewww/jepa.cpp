@@ -67,7 +67,49 @@ static bool check_condition(std::mt19937 &rng, bool modulated) {
     return true;
 }
 
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+static bool check_four(std::mt19937 &rng) {
+    std::uniform_real_distribution<float> sample(-1, 1);
+    std::array<float, 4 * (D + 3)> input{};
+    std::array<float, 4 * (2 * D + 3)> params{};
+    std::array<float, D> gain{}, bias{};
+    std::array<float, 4 * D + 2> expected{}, actual{};
+    auto fill = [&](auto &values) {
+        for (auto &value : values)
+            value = sample(rng);
+    };
+    fill(input);
+    fill(params);
+    fill(gain);
+    fill(bias);
+    const float *x[4], *mod[4];
+    expected.front() = actual.front() = 17.f;
+    expected.back() = actual.back() = -13.f;
+    for (int r = 0; r < 4; ++r) {
+        auto *row = input.data() + 1 + (3 - r) * (D + 3);
+        if (r == 0)
+            std::fill_n(row, D, 1.f);
+        if (r == 1)
+            for (int j = 0; j < D; ++j)
+                row[j] *= 1e-4f;
+        x[r] = row;
+        mod[r] = params.data() + 1 + r * (2 * D + 3);
+        condition(x[r], expected.data() + 1 + r * D, mod[r], {gain.data(), bias.data()});
+    }
+    arm::condition4(x, actual.data() + 1, mod, {gain.data(), bias.data()});
+    return std::memcmp(expected.data(), actual.data(), expected.size() * sizeof(float)) == 0;
+}
+#endif
+
 int main() {
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+    std::mt19937 four_rng(42);
+    for (int i = 0; i < 512; ++i)
+        if (!check_four(four_rng)) {
+            std::fprintf(stderr, "four-row condition mismatch sample=%d\n", i);
+            return 4;
+        }
+#endif
     std::mt19937 rng(2026);
     std::uniform_real_distribution<float> sample(-1, 1);
     for (float eps : {1e-6f, 1e-5f}) {
