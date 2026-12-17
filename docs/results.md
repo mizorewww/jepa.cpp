@@ -785,12 +785,12 @@ medians for each mode and speedup relative to v1.0.0.
 
 | Device | v1.0.0 (ms) | Default (ms) | Specialized (ms) | Default speedup | Specialized speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| M3 Max CPU, 4 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fb1604b.json) | 4.847 | 4.467 | 2.163 | 1.09× | 2.24× |
-| M3 Max Metal [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fb1604b.json) | 4.442 | 4.443 | 1.047 | 1.00× | 4.24× |
+| M3 Max CPU, 4 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fb1604b.json) | 4.637 | 4.280 | 2.128 | 1.08× | 2.18× |
+| M3 Max Metal [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fb1604b.json) | 4.943 | 4.929 | 1.130 | 1.00× | 4.37× |
 
-The first CPU session had high variance. Its first v1 process recorded
-15.064 ms median and 212.278 ms p95. That process remains in the summary.
-In the second session alone the two v1 medians were 4.536 and 4.370 ms,
-compared with 2.159 and 2.164 ms specialized. Specialized p95 ranged
-from 2.278 to 4.617 ms on CPU and 1.195 to 1.613 ms on Metal. Both
-devices passed their median targets in all four specialized processes.
+Both Apple devices passed their median targets in all four specialized
+processes. Specialized p95 ranged from 2.226 to 2.758 ms on CPU and
+1.418 to 2.781 ms on Metal. The Apple series supersedes the measurements
+in `1f2cde5`. That incremental build reused an experimental CPU object.
+Both versions here were rebuilt separately from Git exports and all 24
+processes were repeated.
