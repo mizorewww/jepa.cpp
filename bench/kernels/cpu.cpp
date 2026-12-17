@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -85,7 +86,8 @@ int main() {
     // Restore the same in-place input before starting each timer.
     constexpr int width = 2048;
     const auto bias = random_fp32(width, rng);
-    for (int rows : {16, 48}) {
+    auto check_layouts = [&](auto count) {
+        constexpr int rows = decltype(count)::value;
         const auto input = random_fp32(rows * width, rng);
         std::vector<float> y(input.size());
         for (bool neon : {false, true}) {
@@ -103,9 +105,36 @@ int main() {
                         }
                     },
                     &input))
-                return 1;
+                return false;
         }
-    }
+        // The four-worker scorer produces [channel, row] directly. Transpose
+        // the fixture once outside timing so both layouts see identical data.
+        std::vector<float> channels(input.size()), result(input.size());
+        for (int j = 0; j < width; ++j)
+            for (int r = 0; r < rows; ++r)
+                channels[j * rows + r] = input[r * width + j];
+        char name[48];
+        std::snprintf(name, sizeof(name), "gelu_broadcast_2048x%d", rows);
+        if (!bench(
+                name, bias.data(), result, kWarmup, kIters,
+                [&] {
+                    for (int j = 0; j < width; ++j)
+                        jepa::neon::gelu_bias<rows, true>(result.data() + j * rows,
+                                                          bias.data() + j);
+                },
+                &channels))
+            return false;
+        for (int j = 0; j < width; ++j)
+            for (int r = 0; r < rows; ++r)
+                if (result[j * rows + r] != y[r * width + j]) {
+                    std::fprintf(stderr, "GELU mismatch at row %d channel %d\n", r, j);
+                    return false;
+                }
+        return true;
+    };
+    if (!check_layouts(std::integral_constant<int, 16>{}) ||
+        !check_layouts(std::integral_constant<int, 48>{}))
+        return 1;
 #endif
     return (ok1 && ok2) ? 0 : 1;
 }

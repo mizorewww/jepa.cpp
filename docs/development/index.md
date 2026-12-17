@@ -51,6 +51,15 @@ On arm64 with NEON the benchmark also compares portable and vectorized
 bias plus GELU for 16 and 48 rows of 2,048 channels. Those are the two
 workloads per worker in the four-worker Apple scorer. The benchmark
 restores the same input before each timed in-place operation.
+The `gelu_broadcast_2048x16` and `gelu_broadcast_2048x48` cases time
+the channel-major activation used by the four-worker scorer. Input
+transposition and the elementwise comparison against the row-major
+NEON output are outside the timer.
+
+With parity, tools, shared libraries and the Apple CPU scorer enabled,
+run `ctest --test-dir build -R apple_workers --output-on-failure`.
+It checks all seven supported worker counts against CleanJepa, then
+replays changed inputs through four concurrent contexts sharing a model.
 
 For the complete Apple silicon MLP, enable `JEPA_APPLE_SCORE` and
 `JEPA_TESTS`. Run `build/test-apple-mlp --profile` on macOS 15 or newer.
