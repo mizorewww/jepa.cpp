@@ -9,9 +9,14 @@ inline constexpr int splits = 16, proj_parts = 8, step = 8;
 inline constexpr int splits = 32, proj_parts = 16, step = 16;
 #endif
 
-// The predictor launches 64 threads per 32 x 32 block with 4 x 4 FP32
-// microtiles. The throughput probe uses 256 threads per 128 x 128 block,
-// 8 x 8 microtiles and a depth of 16. The grid is [N/width, rows/width, Parts].
+// A compact HIP QKV block covers one frame across all 64 candidates.
+// Each lane reuses its inputs across eight columns and weights across
+// eight rows. Other predictor projections use 32 x 32 blocks with 4 x 4
+// microtiles. Both use 64 threads.
+inline constexpr int qkv_tile = 64;
+
+// The probe uses 256 threads per 128 x 128 block, 8 x 8 microtiles and
+// a depth of 16. The grid is [N/width, rows/width, Parts].
 // Cooperatively load width x depth values into transposed, padded scratch.
 // Input [rows,Inner], weight [N,Inner] and output [Parts,rows,N] are
 // disjoint, contiguous, 16-byte aligned, with rows divisible by width.
@@ -21,7 +26,8 @@ inline constexpr int splits = 32, proj_parts = 16, step = 16;
 template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false, int SkipQueries = 0>
 __global__ void tiled_projection(const float *__restrict__ input, const float *__restrict__ weight,
                                  float *__restrict__ out, int rows, const float *bias = nullptr) {
-    constexpr int width = Wide ? 128 : 32, depth = Wide ? 16 : step, tile = Wide ? 8 : 4;
+    constexpr int width = Wide ? 128 : (SkipQueries ? qkv_tile : 32);
+    constexpr int depth = Wide ? 16 : step, tile = Wide || SkipQueries ? 8 : 4;
     constexpr int side = width / tile, threads = side * side;
     constexpr int unroll_depth = Wide ? 4 : depth;
     static_assert(!Gelu || Parts == 1);
@@ -32,8 +38,8 @@ __global__ void tiled_projection(const float *__restrict__ input, const float *_
     if constexpr (SkipQueries) {
         static_assert((SkipQueries == 1 || SkipQueries == 2) && N == 768 && Inner == 64 &&
                       Parts == 1 && !Gelu && !Wide);
-        // Entire 32x32 blocks retire together before the first barrier.
-        if (row0 < SkipQueries * 64 && col0 < 256)
+        // Retire whole query blocks before the first barrier.
+        if (blockIdx.y < SkipQueries && col0 < 256)
             return;
     }
     const int r = threadIdx.x / side * tile, c = threadIdx.x % side * tile;

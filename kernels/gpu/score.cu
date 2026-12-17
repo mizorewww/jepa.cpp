@@ -251,8 +251,9 @@ struct gpu_score final : scorer {
                                                    b.modulation.bias, b.attention_norm, w.position,
                                                    v.history, nullptr, nullptr, t);
 #ifdef __HIPCC__
+        static_assert(B == gpu::qkv_tile);
         gpu::tiled_projection<768, D, 1, false, false, last ? 2 : 1>
-            <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
+            <<<dim3(768 / gpu::qkv_tile, H), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
 #else
         gpu::fused_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(

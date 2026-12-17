@@ -71,7 +71,7 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
     const std::size_t in_size = std::size_t(rows) * Inner;
     const std::size_t w_size = std::size_t(N) * Inner;
     const std::size_t out_size = std::size_t(Parts) * rows * N;
-    constexpr int width = Wide ? 128 : 32;
+    constexpr int width = Wide ? 128 : (SkipQueries ? jepa::kernels::gpu::qkv_tile : 32);
     const dim3 grid{N / width, unsigned(rows / width), Parts};
 
     device_buffer d_input(in_size), d_weight(w_size), d_bias(Gelu ? std::size_t(N) : 0),
