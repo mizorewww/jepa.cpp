@@ -1,3 +1,34 @@
+# Road to 2.0
+
+| Milestone | Acceptance criteria |
+| --- | --- |
+| 1.1 | Contributor guides, portable builds, independently testable CPU kernels, reproducible benchmarks and v1 regression checks. |
+| 1.2 | Observable dispatch, reusable device storage and verified multi-step scoring on CUDA, HIP and Metal. Retain the portable ggml path. |
+| 1.3 | Specialized normalization, attention, projection, MLP and scoring kernels. Check unsupported shapes and compare against independent references. |
+| 1.4 | Device-specific tuning and bounds. Check mixed precision and quantization separately against trajectory and closed-loop results. |
+| 2.0 | Persistent rollout, device-side CEM and MPPI, multi-model reuse, regression reports and tested release packages. Preserve the C ABI, bindings and schema. |
+
+## Latency gates
+
+The [frozen profile](bench/profiles/lewm-latency.json) specifies **targets** for
+synchronous FP32 scoring on the 30-epoch Toy Square LeWM model. Compare to v1.0.0
+(`4904593`) on the same hardware. Include input transfers, eight prediction steps
+and returning all 64 costs. Exclude image encoding and the outer planner. Use the
+[measurement protocol](docs/performance.md), verify all scores and the winner on
+every call, disable TF32 and report median and p95 over 120 warmed calls.
+
+| Hardware | Backend | Workers | Target median |
+| --- | --- | ---: | ---: |
+| RTX 4090 Laptop | CUDA | 1 | 0.35 ms |
+| Z1 Extreme | ROCm | 1 | 2.70 ms |
+| M3 Max | Metal | 1 | 1.50 ms |
+| M3 Max | CPU | 4 | 2.70 ms |
+| Zen 4 | CPU | 8 | 2.60 ms |
+
+Evaluate the 1.5× lower-bound criterion independently for each algorithm and
+device. Report missing evidence explicitly. Preserve raw measurements, verify
+device selection and repeat with changing inputs to catch stale graph replays.
+
 # Road to 1.0
 
 This table records the 1.0 scope and the evidence for each milestone.

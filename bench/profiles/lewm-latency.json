@@ -1,0 +1,21 @@
+{
+  "name": "lewm-toy-square-30",
+  "model_sha256": "780b4c3a46af18797ee338819ebce7c89a1c3cb3036490fa0b2b19704457b14a",
+  "reference_sha256": "7f5556b385d3cf7894d2f1d4a489503d01ba0af6c88b0c03bde84590204d2d05",
+  "seed": 2026,
+  "precision": "fp32",
+  "history": 3,
+  "horizon": 8,
+  "batch": 64,
+  "width": 64,
+  "action_dim": 2,
+  "warmup_after_first": 3,
+  "iterations": 120,
+  "targets": {
+    "4090-laptop": {"device": "CUDA0", "threads": 1, "median_ms": 0.35},
+    "z1-extreme": {"device": "ROCm0", "threads": 1, "median_ms": 2.70},
+    "m3-max-metal": {"device": "MTL0", "threads": 1, "median_ms": 1.50},
+    "m3-max-cpu": {"device": "CPU", "threads": 4, "median_ms": 2.70},
+    "zen4-cpu": {"device": "CPU", "threads": 8, "median_ms": 2.60}
+  }
+}
