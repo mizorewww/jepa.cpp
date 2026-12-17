@@ -264,7 +264,7 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
 
 // Evaluate both projections in the original weight layout. Check every
 // partial sum before the score kernels can mask an error in reduction.
-template <int tile> bool check_mlp(int rows, std::uint64_t &state, double &worst) {
+bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     namespace gpu = jepa::kernels::gpu;
     constexpr int slice = W / splits;
     const auto up = fill(W * D, .3, state);
@@ -287,9 +287,8 @@ template <int tile> bool check_mlp(int rows, std::uint64_t &state, double &worst
         check(GPU(Memcpy)(channel, bias.data(), W * sizeof(float), GPU(MemcpyHostToDevice)),
               "MLP bias");
         profile.run(pass, "fused_ffn", rows, [&](GPU(Stream_t) stream) {
-            gpu::fused_ffn<tile>
-                <<<dim3(rows / tile, splits), gpu::mlp::threads_for(tile), 0, stream>>>(
-                    dx.ptr, packed.ptr, channel, packed.ptr + D * W, dy.ptr + kGuard, rows);
+            gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
+                dx.ptr, packed.ptr, channel, packed.ptr + D * W, dy.ptr + kGuard, rows);
         });
         dy.download(output);
         for (std::size_t j = 0; j < kGuard; ++j)
@@ -378,12 +377,9 @@ int main(int argc, char **argv) {
 #endif
         std::uint64_t mlp_state = 0x4a4550414d4c50ULL;
         // Check full tiles first so the original random fixtures stay fixed.
-        namespace mlp = jepa::kernels::gpu::mlp;
-        for (int rows : {B, H * B})
-            if (!check_mlp<mlp::rows>(rows, mlp_state, worst))
-                return 1;
-        for (int rows : {mlp::prefix_rows + B, mlp::prefix_rows + 2 * B})
-            if (!check_mlp<mlp::prefix_rows>(rows, mlp_state, worst))
+        // Steps zero and one pack their shared history into one 32-row tile.
+        for (int rows : {B, H * B, 32 + B, 32 + 2 * B})
+            if (!check_mlp(rows, mlp_state, worst))
                 return 1;
         for (int rows : {B, H * B}) {
             if (!check_case<768, D, 1>(rows, state, worst) ||
