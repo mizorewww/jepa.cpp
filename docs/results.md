@@ -5,6 +5,33 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Linux after idle and sustained work
+
+Revision `e3682f6` passed the 64-cost check and selected candidate 26 in
+every process. **CUDA missed its 0.35 ms budget in all four short runs.**
+Zen 4 missed 2.60 ms in three runs immediately after the ROCm workload.
+All four ROCm medians met 2.70 ms, although each p95 exceeded that value.
+
+| Device in test order | 120 calls, median / p95 (ms) | 1,920 calls, median / p95 (ms) |
+| --- | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.392753 / 0.395185](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-sequence-e3682f6.json) | [0.333700 / 0.394925](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-sequence-e3682f6.json) |
+| Z1 Extreme ROCm | [1.780419 / 3.364296](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-sequence-e3682f6.json) | [1.996088 / 2.032765](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-sequence-e3682f6.json) |
+| Zen 4 CPU, 8 workers | [2.963312 / 3.003597](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-sequence-e3682f6.json) | [2.967826 / 3.009196](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-sequence-e3682f6.json) |
+
+Run the [frozen profile](performance.md#check-the-five-device-challenge)
+with specialized FP32 scoring four times per device, then repeat the same
+`jepa-bench` command with 1,920 iterations four times before moving to the
+next device. The short column takes the median of each process statistic.
+The long column pools all 7,680 samples per device and is diagnostic only.
+
+We used default CPU affinity and skipped the product probes. Before each
+short CUDA process we waited three seconds and sampled the SM clock
+(210, 300, 450 and 300 MHz in order). TF32 was disabled. After a separate
+pause of at least 45 seconds, the [CPU repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-rest-e3682f6.json)
+passed four times with a median of 2.520748 ms and median p95 of 2.800886 ms.
+The different start conditions limit comparison with earlier campaigns.
+These runs do not isolate the effect of clocks, affinity or temperature.
+
 ## Five-device latency challenge
 
 At [`beadd36`](https://github.com/mizorewww/jepa.cpp/tree/beadd36), all
