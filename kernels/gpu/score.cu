@@ -94,20 +94,35 @@ template <int Parts = splits> __device__ float partial(const float *proj, int i,
 template <int branch, bool final = false>
 __global__ void condition(float *state, float *out, const float *proj, const float *proj_bias,
                           const float *mod, const float *mod_bias, affine norm, const float *pos,
-                          const float *history = nullptr, const float *next = nullptr,
-                          const float *next_bias = nullptr) {
-    int row = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
-    int lane = threadIdx.x % 32;
+                          float *history = nullptr, const float *next = nullptr,
+                          const float *next_bias = nullptr, int step = 0) {
+    const int row = blockIdx.x, lane = threadIdx.x;
     const int i = row * D + lane;
     constexpr bool first = branch == 0;
-    const auto *in = first ? history : state;
-    float a = in[i], b = in[i + 32];
-    mod += row * 6 * D + lane;
-    mod_bias += lane;
+    float a, b;
     if constexpr (first) {
+        // Rotate the logical three-frame window. Every row owns a unique
+        // physical slot, so the newest frame can overwrite the retired
+        // frame while the other two are read without a grid barrier.
+        const int offset = ((row + step * B) % (H * B)) * D + lane;
+        if (step && row >= (H - 1) * B) {
+            const int j = i - (H - 1) * B * D;
+            a = partial(proj, j, B) + proj_bias[lane];
+            b = partial(proj, j + 32, B) + proj_bias[lane + 32];
+            history[offset] = a;
+            history[offset + 32] = b;
+        } else {
+            a = history[offset];
+            b = history[offset + 32];
+        }
         a += pos[(row / B) * D + lane];
         b += pos[(row / B) * D + lane + 32];
+    } else {
+        a = state[i];
+        b = state[i + 32];
     }
+    mod += row * 6 * D + lane;
+    mod_bias += lane;
     if constexpr (branch) {
         const int gate = (branch * 3 - 1) * D;
         constexpr int parts = branch == 2 ? splits : proj_parts;
@@ -165,25 +180,13 @@ template <bool last> __global__ void attention(const float *qkv, float *out) {
     out[i + 32] = b / total;
 }
 
-__global__ void advance(float *history, const float *next, const float *bias, const float *goal,
-                        float *costs) {
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    const int lane = i % 32, idx = i / 32 * D + lane;
-    const float a = partial(next, idx, B) + bias[lane],
-                b = partial(next, idx + 32, B) + bias[lane + 32];
-    if (costs) {
-        const float x = a - goal[lane], y = b - goal[lane + 32];
-        const float cost = sum32(x * x + y * y);
-        if (!lane)
-            costs[i / 32] = cost;
-    } else {
-        for (int j = 0; j < H - 1; ++j) {
-            history[idx + j * B * D] = history[idx + (j + 1) * B * D];
-            history[idx + j * B * D + 32] = history[idx + (j + 1) * B * D + 32];
-        }
-        history[idx + 2 * B * D] = a;
-        history[idx + 2 * B * D + 32] = b;
-    }
+__global__ void finish(const float *next, const float *bias, const float *goal, float *costs) {
+    const int lane = threadIdx.x, idx = blockIdx.x * D + lane;
+    const float x = partial(next, idx, B) + bias[lane] - goal[lane];
+    const float y = partial(next, idx + 32, B) + bias[lane + 32] - goal[lane + 32];
+    const float cost = sum32(x * x + y * y);
+    if (!lane)
+        costs[blockIdx.x] = cost;
 }
 
 using gpu::check;
@@ -238,9 +241,9 @@ struct gpu_score final : scorer {
         constexpr int rows = last ? B : H * B;
         float *state = v.state + (H * B - rows) * D;
         if constexpr (!last)
-            condition<0><<<H * B / 4, 128, 0, stream>>>(v.state, v.h, nullptr, nullptr, mod,
-                                                        b.modulation.bias, b.attention_norm,
-                                                        w.position, v.history);
+            condition<0><<<H * B, 32, 0, stream>>>(v.state, v.h, v.proj, w.down.bias, mod,
+                                                   b.modulation.bias, b.attention_norm, w.position,
+                                                   v.history, nullptr, nullptr, t);
         gpu::tiled_projection<768, D, 1>
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
@@ -248,13 +251,13 @@ struct gpu_score final : scorer {
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
                                                                      v.proj, rows);
         mod += (H * B - rows) * 384;
-        condition<1, last><<<rows / 4, 128, 0, stream>>>(state, v.h, v.proj, b.projection.bias, mod,
-                                                         b.modulation.bias, b.mlp_norm, nullptr);
+        condition<1, last><<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.projection.bias, mod,
+                                                    b.modulation.bias, b.mlp_norm, nullptr);
         mlp(rows, b.up, b.down, v);
-        condition<2, last><<<rows / 4, 128, 0, stream>>>(
-            state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
-            last ? w.norm : w.block[1].attention_norm, nullptr, nullptr, v.mod[1] + t * B * 384,
-            w.block[1].modulation.bias);
+        condition<2, last>
+            <<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
+                                      last ? w.norm : w.block[1].attention_norm, nullptr, nullptr,
+                                      v.mod[1] + t * B * 384, w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
         prepare<<<T * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.act[0], w.action_in);
@@ -268,10 +271,8 @@ struct gpu_score final : scorer {
             block<false>(t, v);
             block<true>(t, v);
             mlp(B, w.up, w.down, v);
-            advance<<<B / 4, 128, 0, stream>>>(v.history, v.proj, w.down.bias,
-                                               v.input + input_size - D,
-                                               t + 1 == K ? v.costs : nullptr);
         }
+        finish<<<B, 32, 0, stream>>>(v.proj, w.down.bias, v.input + input_size - D, v.costs);
         check(GPU(GetLastError)());
     }
     void init() {
