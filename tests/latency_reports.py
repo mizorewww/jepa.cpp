@@ -144,6 +144,20 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, median_ms=float("nan"))
         check_rejection(record, met_latency_target=not run["met_latency_target"])
         check_rejection(record, trace=["jepa: executor=unknown"])
+        if record["target"] == "zen4-cpu" and record["mode"] == "specialized":
+            # Schema controls only. Do not write synthetic timings to the archive.
+            prefix = record | {
+                "avx512_action_rows": [66, 72],
+                "avx512_prefix_rows": [[10, 16, 12], [17, 24, 18]],
+            }
+            audit(prefix)
+            for bad in (66, [66, 66], [66.0, 72], [72, 72], None):
+                check_rejection(prefix, avx512_action_rows=bad)
+            for bad in ([[10, 12, 16], [17, 18, 24]], [[10, 16, 12], [17, 24, 18.0]], None):
+                check_rejection(prefix, avx512_prefix_rows=bad)
+        else:
+            check_rejection(record, avx512_action_rows=[66, 72],
+                            avx512_prefix_rows=[[10, 16, 12], [17, 24, 18]])
         for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
             key = f"{backend}_qkv_queries"
             check_rejection(record, **{key: 4})
