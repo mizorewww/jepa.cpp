@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <type_traits>
 #include <vector>
@@ -163,6 +164,33 @@ int main() {
                 }))
                 return 1;
         }
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+        // The last single-row measurement used the same modulation.
+        const auto reference = output;
+        char name[48];
+        std::snprintf(name, sizeof(name), "condition_mod4_%dx64", rows);
+        if (!bench(name, input.data(), output, kWarmup, kIters, [&] {
+                int i = 0;
+                for (; i + 4 <= rows; i += 4) {
+                    const float *xs[4], *ms[4];
+                    for (int k = 0; k < 4; ++k) {
+                        xs[k] = input.data() + (i + k) * dim;
+                        ms[k] = params.data() + (i + k) * 2 * dim;
+                    }
+                    jepa::kernels::cpu::arm::condition4(xs, output.data() + i * dim, ms,
+                                                        {gain.data(), offset.data()});
+                }
+                for (; i < rows; ++i)
+                    jepa::kernels::cpu::condition(input.data() + i * dim, output.data() + i * dim,
+                                                  params.data() + i * 2 * dim,
+                                                  {gain.data(), offset.data()});
+            }))
+            return 1;
+        if (std::memcmp(output.data(), reference.data(), output.size() * sizeof(float))) {
+            std::fprintf(stderr, "conditioning mismatch for %d rows\n", rows);
+            return 1;
+        }
+#endif
     }
     return (ok1 && ok2) ? 0 : 1;
 }
