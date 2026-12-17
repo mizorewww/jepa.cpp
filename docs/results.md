@@ -508,6 +508,44 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Shared action encoding on Apple CPU
+
+On M3 Max, `4310037` shares the two history actions across each worker's
+16 candidates. All 64 plans retain eight actions. Each process measured
+120 synchronous FP32 scores after warmup on the frozen LeWM profile.
+The table gives medians of process statistics across the two orders.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| A · `1d9933b` | [1.599083](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-past-1d9933b.json) | [1.604021](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-pastrev-1d9933b.json) | 1.600990 | 1.709605 |
+| B · `4310037` | [1.591302](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-past-4310037.json) | [1.596979](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-pastrev-4310037.json) | 1.594833 | 1.690813 |
+
+Seven of eight pairs improved. The combined median fell 0.38%.
+The first baseline process took 11.125459 ms for its first score.
+All four [sustained pairs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-past.json)
+improved. Pooling 7,680 scores per revision gave medians of 1.604646
+and 1.586355 ms and p95 of 1.698500 and 1.672250 ms.
+Candidate 26 won throughout with maximum absolute error 0.000068664551.
+
+The [smaller work count](performance.md#native-scorer-work-counts),
+[paired probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-past-4310037.json)
+and [earlier probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-queue-9239b8a.json)
+require a median at or below 1.195911 ms for 1.5×. All eight candidate
+medians exceed this threshold.
+
+Scores and host plans matched bit for bit across both libraries on
+the trained and fixture models with all seven Apple worker counts.
+Each worker count used ten score inputs and CEM and MPPI at 1, 3 and
+32 iterations with seed 12. To repeat the comparison, use
+
+```sh
+python tests/cpu_replay.py before/libjepa.dylib after/libjepa.dylib trained.gguf fixture.gguf
+```
+
+An experimental vector exponential for SiLU preserved candidate rankings
+on these inputs but changed an unbounded 32-iteration MPPI action component
+by 6.055683. The shared action path retains scalar FP32 exponential calls.
+
 ## Fused NEON GELU correction
 
 Revision `dfb2cc4` rounds the final FP32 multiply and subtract once

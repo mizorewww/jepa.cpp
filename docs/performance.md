@@ -275,6 +275,13 @@ counts use `[rows, 2048]`. Other Apple CPUs use the portable activation loop.
 
 **Shared causal history on Apple CPU**
 
+From `4310037` each Apple silicon worker encodes the two past actions
+once, followed by its contiguous eight-action plans. The two SiLU
+stages and both modulation projections use this layout. A worker
+with 16 candidates processes 130 rows instead of 160. Its two action
+buffers and two modulation buffers together save 105 KiB, or 420 KiB
+across four workers. The four-worker trace includes `apple action_rows=130`.
+
 At four workers on Apple silicon, each worker owns 16 candidates. The
 first two actions come from the same observation history. Causal attention
 prevents future actions from affecting those earlier frames. At step zero
@@ -535,6 +542,13 @@ first block's output projection and MLP. Deducting 180 rows gives
 20 and 36 for NEON. These extra 20 rows across four workers add
 11,141,120 FLOPs, bringing the executed dense count to 1,694,662,656.
 Only useful rows enter the bound.
+
+For the [shared action schedule](results.md#shared-action-encoding-on-apple-cpu),
+four workers project 520 action rows. Subtract
+120 × 2 × (2 × 64 + 64² + 2 × 64 × 384) = 12,810,240 FLOPs.
+This gives 1,670,711,296 useful FLOPs and 1,681,852,416 executed
+dense FLOPs. The earlier unshared schedule remains the default
+for archived measurements without the action trace.
 
 The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
