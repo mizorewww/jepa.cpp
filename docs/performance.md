@@ -112,6 +112,14 @@ on the same floating-point units as the projections. The count excludes clipping
 transcendentals, normalization and other elementwise work. Use the original dense
 bound to compare different activation implementations.
 
+The [AVX-512 coordinate calculation](results.md#zen-4-gelu-coordinates)
+uses the fact that adjacent FP32 values starting at 2²³ are one unit
+apart. Let `u = min(2 * abs(x), 12)`. Adding 2²³ with round-down gives
+`2²³ + floor(u)`. Its low four bits select the same coefficient as the
+original integer conversion. Subtracting `2²³ - 0.5` gives the exact
+interval center. Only the first addition uses an explicit rounding
+direction. The five Horner FMAs and their order are unchanged.
+
 For the trained model there are two predictor blocks and one GELU prediction head.
 The respective numbers of rows per candidate at each step are three, one and one.
 Each hidden width is 2,048. The extra count is

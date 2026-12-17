@@ -986,7 +986,8 @@ def check_cpu_workspace(target, experiment, revisions):
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
-                if ("avx512_kv_rows" in row) != (experiment == "kvshare" and index == 1):
+                shared = experiment == "coordinate" or (experiment == "kvshare" and index == 1)
+                if ("avx512_kv_rows" in row) != shared:
                     raise AssertionError("incorrect Zen 4 KV trace")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
                 raise AssertionError("unexpected Apple workspace schedule")
@@ -997,6 +998,32 @@ def check_cpu_workspace(target, experiment, revisions):
                 raise AssertionError("incorrect Apple final query trace")
     if experiment == "scratch":
         check_cpu_storage(target, records)
+        check_paired_duration(label, *records)
+    elif experiment == "coordinate":
+        original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
+        for key in ("libjepa_sha256", "executable_sha256"):
+            if records[0][key] != original[key]:
+                raise AssertionError("Zen 4 GELU baseline changed")
+        unique = set()
+        for record in records:
+            name = f"zen4-cpu-cycles-coordinate-{record['revision']}.json"
+            timed = json.loads((results / name).read_text())
+            for key in record.keys() - {"series"}:
+                if record[key] != timed[key]:
+                    raise AssertionError(f"Zen 4 GELU cycle comparison changed {key}")
+            ordinary, counters = audit(record), audit(timed)
+            if [row["order"] for row in ordinary] != [row["order"] for row in counters]:
+                raise AssertionError("Zen 4 GELU cycle comparison changed visit order")
+            for row in ordinary + counters:
+                if schedule(row) != schedule(original):
+                    raise AssertionError("Zen 4 GELU comparison changed the scorer schedule")
+            for row in counters:
+                cycles = row["team_user_cycles"]
+                if not row["team_running_ns"] or any(sum(v) < 1603948544 // 32 for v in cycles):
+                    raise AssertionError("invalid Zen 4 GELU worker counters")
+                unique.add(tuple(map(tuple, cycles)))
+        if len(unique) != len(order):
+            raise AssertionError("duplicate Zen 4 GELU worker traces")
         check_paired_duration(label, *records)
     elif experiment in ("tail", "bias", "facgt"):
         reference = schedule(records[0]["series"][0])
@@ -1041,6 +1068,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
 
 
 check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
+check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
 check_apple_schedule(
@@ -1598,8 +1626,8 @@ def check_clock_windows(label, source):
         start = stop
 
 
-def check_power_trace(name):
-    check_clock_windows(name, "zen4-cpu-74e0afe.json")
+def check_power_trace(name, source="zen4-cpu-74e0afe.json"):
+    check_clock_windows(name, source)
     data = json.loads((bench / "results/sustained" / name).read_text())
     if data["policy"] != {
         "ac_online": 1,
@@ -1620,6 +1648,7 @@ def check_power_trace(name):
 
 check_power_trace("zen4-power-74e0afe.json")
 check_power_trace("zen4-power-repeat-74e0afe.json")
+check_power_trace("zen4-power-coordinate-4fee84b.json", "zen4-cpu-coordinate-4fee84b.json")
 check_clock_windows("zen4-clocks-a6d8b52.json", "zen4-cpu-a6d8b52.json")
 check_clock_windows("zen4-clocks.json", "zen4-cpu-panels-d44d971.json")
 check_clock_windows("zen4-clocks-2af37d0.json", "zen4-cpu-short4-2af37d0.json")

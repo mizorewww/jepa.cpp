@@ -5,6 +5,62 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Zen 4 GELU coordinates
+
+At `4fee84b`, the [AVX-512 GELU lookup](performance.md#audit-the-avx-512-activation-cost-separately)
+uses a directed FP32 addition to form the index and interval center.
+The projection test checks every nonnegative FP32 encoding through 12
+against the previous index and coordinate calculation. A separate GCC
+16.2.1 comparison of both activation functions on the Z1 Extreme found
+zero output bit differences over all 2³² input patterns. Two models also
+matched across 56 FP32 arrays for scores and iterative CEM and MPPI plans
+at 1, 2, 4 and 8 workers. Maximum absolute cost error against the trained
+reference was 6.1035156 × 10⁻⁵.
+
+The [control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-coordinate-0aad63b.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-coordinate-4fee84b.json)
+used eight workers on CPUs 0–7, identical benchmark executables and the
+strict FP32 LeWM 30-epoch Toy Square S64 H3 K8 D64 workload. A separate
+4,800-call control run preceded eight short pairs, then eight sustained
+pairs. Each phase used AB BA BA AB followed by the inverse. Times pool
+all calls per build in milliseconds. Wins compare paired process medians.
+
+| Calls per build | 0aad63b median | 4fee84b median | 0aad63b p95 | 4fee84b p95 | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8 × 120 | 2.737699 | 2.731587 | 2.787573 | 2.782914 | 3/8 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-coordinate.json) | 2.785295 | 2.774023 | 3.340831 | 3.252260 | 5/8 |
+
+Sustained median latency fell 0.40%. All short and sustained processes
+missed the 2.60 ms target. Both builds slowed late in the sustained
+sequence, with the final four process medians ranging from 2.948 to
+3.332 ms. Treat the small timing difference cautiously.
+
+Separate [worker counters](performance.md#linux-cpu-team-cycles) with
+the same short process order show a 0.37% reduction in median aggregate
+user cycles. All eight pairs improved on this metric. The
+[control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-coordinate-0aad63b.json)
+used 58,451,000 total and 7,335,310 busiest-worker cycles per call,
+compared with 58,233,345.5 total and 7,323,923 busiest-worker cycles for
+the [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-coordinate-4fee84b.json).
+The [conditional 1.5× dense limit](#shared-kv-on-zen-4) remains 1.830211 ms.
+
+In a separate [7,680-call diagnostic](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-power-coordinate-4fee84b.json),
+the new build measured 2.821538 ms median and 3.155421 ms p95. With the
+balanced profile on AC power, only the first two windows met 2.60 ms.
+The [sampling protocol](performance.md#zen-4-power-diagnostic) trims
+100 ms from each end of each window for the sensor medians.
+
+| Calls | Median ms | GHz | PPT (W) | Tctl (°C) |
+| --- | ---: | ---: | ---: | ---: |
+| 1–960 | 2.3254 | 3.169 | 16.78 | 65.6 |
+| 961–1,920 | 2.4957 | 2.954 | 21.89 | 70.3 |
+| 1,921–2,880 | 2.6494 | 2.774 | 21.30 | 71.2 |
+| 2,881–3,840 | 2.7749 | 2.654 | 20.23 | 71.6 |
+| 3,841–4,800 | 2.8607 | 2.575 | 19.20 | 71.6 |
+| 4,801–5,760 | 2.9734 | 2.475 | 18.30 | 71.6 |
+| 5,761–6,720 | 3.0474 | 2.415 | 17.70 | 71.6 |
+| 6,721–7,680 | 3.1386 | 2.346 | 17.14 | 71.4 |
+
 ## GPU conditioning
 
 The [workspace contract](performance.md#gpu-workspace-lifetimes) lets the
