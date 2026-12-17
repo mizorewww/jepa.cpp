@@ -5,6 +5,39 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Compact HIP queries
+
+On the Z1 Extreme, `95b8716` skips the first query in block one and
+the first two in block two. Entire query tiles return before loading
+weights. The key and value layout stays unchanged. The first causal
+output copies its sole visible value. Tests check that skipped
+query slots retain a NaN sentinel and compare the other entries
+against FP64 products.
+
+| FP32 score process series | Median (ms) | p95 (ms) |
+| --- | ---: | ---: |
+| [Six queries](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-queries-c196d26.json) | 1.761427 | 3.310267 |
+| [Three queries](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-queries-95b8716.json) | 1.715763 | 3.306922 |
+| [Three queries after idle](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-idle-95b8716.json) | 1.719469 | 3.314903 |
+
+The first comparison failed the executable digest check. We repeated
+the entire series with one `jepa-bench` executable and two verified
+libraries. Only the matched series appears here. It follows the
+[CUDA query protocol](#compact-cuda-queries). All four paired medians
+improved. The median of process medians fell 2.59%. All calls selected
+candidate 26 with maximum absolute error 0.000061035156.
+
+The [isolated event series](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-queries-95b8716.json)
+showed a regression. The 192-row QKV projection took 15.100 µs
+with all queries, 25.665 µs skipping one and 15.100 µs skipping two.
+The compact tests ran after the wide product, so the measurements
+cannot isolate the effect of retiring tiles from clock changes.
+Only complete synchronous scores support the reported speedup.
+
+With 1,634,893,824 useful FLOPs, the matched
+[product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-queries-95b8716.json) requires at most
+1.446652 ms for 1.5×. All four warmed medians exceed that threshold.
+
 ## Compact CUDA queries
 
 On the RTX 4090 Laptop, `c196d26` projects three queries across the two
