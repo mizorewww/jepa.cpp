@@ -452,9 +452,13 @@ def check_sustained(label, old, new, *, diagnostic=False):
     for key in old.keys() - {"revision", "libjepa_sha256", "target_ms", "series"}:
         if sustained[key] != old[key] or sustained[key] != new[key]:
             raise AssertionError(f"mismatched sustained measurement {key}")
-    runs = sustained["series"]
     # Keep the challenge at 120 calls and audit these longer runs separately.
     expected = ([new] if diagnostic else []) + [(old, new)[i] for i in ORDER]
+    audit_sustained_runs(label, sustained, expected)
+
+
+def audit_sustained_runs(label, sustained, expected):
+    runs = sustained["series"]
     if len(runs) != len(expected) or sustained["calls_per_process"] != 1920:
         raise AssertionError("incomplete sustained campaign")
     for index, (run, source) in enumerate(zip(runs, expected)):
