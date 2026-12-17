@@ -691,3 +691,51 @@ All four scores passed the oracle and kept candidate 26. The CUDA results
 exclude a 1.5× claim even at the 0.35 ms challenge target. ROCm meets the
 2.70 ms budget, but a true ceiling above the observed throughput would
 tighten its 2.5358 ms threshold. The 1.5× claim remains unverified there.
+
+### Closed-loop CUDA and ROCm planning
+
+At `6a0da04`, the [planning archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/gpu-planning-6a0da04.json)
+records 36 runs of 32 episodes each. Both GPUs used the trained FP32
+Toy Square checkpoint and identical initial and goal positions from
+CleanJepa. Seeds 0, 1 and 2 each used 64 samples, three iterations,
+six elites for CEM, an eight-action horizon and a six-action budget.
+The planner timings exclude image encoding and world simulation.
+
+| Planner | Update | Successes per seed on each GPU | Total per GPU | CUDA plan medians (ms) | ROCm plan medians (ms) |
+| --- | --- | --- | ---: | ---: | ---: |
+| CEM | Host | 13, 12, 12 | 37/96 | 1.597–1.985 | 7.690–7.771 |
+| CEM | Resident | 13, 13, 12 | 38/96 | 1.584–1.586 | 7.538–7.658 |
+| CEM | Replay | 13, 12, 12 | 37/96 | 1.632–1.633 | 7.721–7.833 |
+| MPPI | Host | 8, 12, 8 | 28/96 | 1.601–1.603 | 7.703–7.893 |
+| MPPI | Resident | 10, 8, 11 | 29/96 | 1.584–1.584 | 7.652–7.680 |
+| MPPI | Replay | 8, 12, 8 | 28/96 | 1.633–1.634 | 7.748–7.856 |
+
+With matching draws, replay reproduced all 192 host task lengths per GPU
+and every per-seed success count. A length of six can be a success or a
+timeout. The archive does not resolve that distinction for individual tasks.
+Resident sampling used a different random sequence. One additional success
+per method does not establish a quality improvement.
+
+To save the same positions, run the [Metal experiment](#device-planning-on-metal)
+with `--save-cases "cases-$seed.json"` for each seed. At native resolution,
+the saved cases let a NumPy-only host reproduce the same environment.
+For example, after building with GPU scoring, run
+
+```sh
+export JEPA_LIB="$PWD/build/libjepa.so"
+export JEPA_SCORE_MODE=specialized NVIDIA_TF32_OVERRIDE=0
+for seed in 0 1 2; do
+  for method in cem mppi; do
+    for mode in host resident replay; do
+      JEPA_PLAN_MODE=$mode python bench/toy.py "$bundle" model.gguf \
+        --device CUDA0 --cases "cases-$seed.json" --seed "$seed" --tasks 32 \
+        --planner "$method" --iterations 3 --samples 64 --horizon 8
+    done
+  done
+done
+```
+
+Select `ROCm0` for the HIP build. The independent `test-gpu-projection`
+executable also passed on both devices. Every partial dot, including
+the fused bias and GELU where applicable, matched its FP64 reference
+within 0.00000216 for two sets of inputs at 64 and 192 rows.
