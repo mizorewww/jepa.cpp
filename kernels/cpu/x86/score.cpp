@@ -15,8 +15,11 @@ struct packed_projection {
     static constexpr int scratch_width = 512;
     static constexpr auto condition4 = x86::condition4;
     static constexpr int prefix_candidates = 8;
-    static constexpr int projection_rows(int n) { return (n + 7) & ~7; }
-    static constexpr int action_rows(int n) { return projection_rows(H - 1 + n * K); }
+    static constexpr int projection_rows(int n) { return n; }
+    static constexpr int action_rows(int n) {
+        const int steps = H - 1 + n * K;
+        return n == prefix_candidates ? steps : (steps + 7) & ~7;
+    }
     // Five-row panels let the MLP consume the two prefix windows without padding.
     static constexpr int mlp_rows(int n) { return n; }
     static_assert(avx512::mlp_tile <= scratch_width);
@@ -24,6 +27,10 @@ struct packed_projection {
         avx512::pack(weight, out, n, k);
     }
     static void mm(int rows, int n, int k, const float *x, affine w, float *out) {
+        // Only the eight-worker action table and first two output projections
+        // have partial eight-row tiles. Their shapes are fixed by the scorer.
+        if (rows % 8 && avx512::project_compact(x, w.weight, w.bias, out, rows, n, k))
+            return;
         avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
     }
     template <class Workspace> static void attention(Workspace &v, int n, int layer, affine qkv) {

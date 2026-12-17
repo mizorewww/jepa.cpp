@@ -89,8 +89,11 @@ def audit(record):
             actions = run.get("avx512_action_rows")
             if (
                 record["target"] != "zen4-cpu" or mode != "specialized"
-                or rows not in ([[10, 16, 12], [17, 24, 18]], [[10, 16, 10], [17, 24, 17]])
-                or actions != [66, 72]
+                or (rows, actions) not in (
+                    ([[10, 16, 12], [17, 24, 18]], [66, 72]),
+                    ([[10, 16, 10], [17, 24, 17]], [66, 72]),
+                    ([[10, 10, 10], [17, 17, 17]], [66, 66]),
+                )
                 or any(type(n) is not int for group in [*rows, actions] for n in group)
             ):
                 raise ValueError("unexpected AVX-512 prefix schedule")

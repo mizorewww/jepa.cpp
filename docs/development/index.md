@@ -102,6 +102,13 @@ timings. The maximum absolute error goes to stderr. Unsupported CPUs
 return 77. These hot-weight measurements exclude thread coordination
 and the other stages of synchronous scoring.
 
+Filter the JSON lines by `kernel`. After `avx512_mlp`, the
+`avx512_projection` records pair each eight-row padded control with
+an exact projection. Inputs and weights are shared within each pair.
+The input shape is `[rows,k]` and output is `[rows,n]`. The action
+table uses 66 rows, while the first two output projections use 10 and
+17. Bias-free products are also checked outside the timed runs.
+
 ## Time GPU kernels
 
 Build with `JEPA_TESTS=ON`, `JEPA_GPU_SCORE=ON` and one of `GGML_CUDA=ON`
