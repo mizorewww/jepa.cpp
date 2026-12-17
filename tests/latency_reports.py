@@ -1342,6 +1342,25 @@ def check_hip_output():
 check_hip_output()
 
 
+def check_hip_direct_mlp():
+    results = bench / "results"
+    old = json.loads((results / "z1-extreme-direct-74e0afe.json").read_text())
+    original = json.loads((results / "z1-extreme-74e0afe.json").read_text())
+    new = check_pairs("z1-extreme", "direct", "74e0afe", "fb44f73")
+    reference = schedule(original["series"][0])
+    for field in ("libjepa_sha256", "executable_sha256"):
+        if old[field] != original[field]:
+            raise AssertionError("HIP direct comparison changed its baseline")
+    for record, extra in ((old, {}), (new, {"hip_mlp_direct_depth": 32})):
+        if any(schedule(row) != (reference | extra) for row in audit(record)):
+            raise AssertionError("unexpected HIP MLP schedule")
+        check_gpu_events("hip", "direct-" + record["revision"], record, True, True, True)
+    check_paired_duration("z1-extreme-direct", old, new)
+
+
+check_hip_direct_mlp()
+
+
 def check_cuda_vectors():
     results = bench / "results"
     baseline = json.loads((results / "4090-laptop-vectors-7d36438.json").read_text())

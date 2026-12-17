@@ -5,6 +5,39 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## HIP direct MLP weights
+
+On the Z1 Extreme, each thread now reads a vector of weights directly
+and reuses it across eight rows. Only activations use shared memory.
+The [kernel](performance.md) retains the FP32
+accumulation order, GELU and 16 partitions. The private workspace
+remains 6,083,984 bytes.
+
+The same executable alternated the [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-direct-74e0afe.json)
+and [direct loads](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-direct-fb44f73.json) on the trained
+LeWM FP32 S64 H3 K8 D64 workload. Each row pools synchronous scores
+per build. Wins count pairs with a lower process median.
+
+| Calls per build | Baseline median / p95 (ms) | Direct median / p95 (ms) | Median reduction | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 120 | 1.594862 / 3.243214 | 1.530076 / 3.198563 | 4.06% | 4/4 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-direct.json) | 1.822349 / 1.852454 | 1.696697 / 1.751071 | 6.90% | 8/8 |
+
+All 64 costs were checked, with maximum absolute error 6.103516 × 10⁻⁵
+and winner 26. All four short direct medians exceeded the 1.427437 ms
+necessary limit from the [paired product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-direct-fb44f73.json).
+
+Device events isolate the MLP. Each of 120 samples averages 32 launches.
+The 192-row median fell 21.96%. The full score includes the other kernels,
+transfers and synchronization.
+
+| Rows | [Baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-direct-74e0afe.json) median / p95 (µs) | [Direct](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-direct-fb44f73.json) median / p95 (µs) |
+| ---: | ---: | ---: |
+| 64 | 32.3369 / 83.9119 | 29.8920 / 73.8981 |
+| 96 | 34.8107 / 92.3229 | 32.8793 / 85.3326 |
+| 160 | 59.7103 / 111.1554 | 52.8585 / 101.2581 |
+| 192 | 76.7919 / 120.3588 | 59.9282 / 115.1019 |
+
 ## Five-device workspace recheck
 
 At `74e0afe`, **20 of 20 warm medians passed** the absolute

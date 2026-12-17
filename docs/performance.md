@@ -353,8 +353,10 @@ block computes a 32 × 64 FP32 expansion tile, applies bias and GELU
 and contracts the tile into FP32 sums. CUDA assigns a 4 × 4 patch to
 each of 128 threads and stores one partial per tile. HIP assigns an
 8 × 4 patch to each of 64 threads so each thread can reuse four
-weights over eight rows. HIP accumulates two adjacent tiles before storing and limits
-unrolling to four iterations of the inner product to reduce register use.
+weights over eight rows. HIP accumulates two adjacent tiles before storing.
+Since `fb44f73`, each lane reads four aligned weights directly from
+the packed panel for each reduction channel. The inner loop unrolls
+eight channels at a time.
 The shared tile interleaves channels for four-row vector stores and
 restores the original channel order on read.
 This saves 24 kernel launches over the eight steps. The rolling history
@@ -363,7 +365,7 @@ update saves another seven on both backends.
 | Backend | Projection load depth | MLP load depth | 256-channel splits | 2048-channel splits | Partial buffer |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | CUDA | 16 | 16 | 16 | 32 | 1.5 MiB |
-| HIP | 8 for actions and modulation, 16 for attention output | 16 | 8 | 16 | 0.75 MiB |
+| HIP | 8 for actions and modulation, 16 for attention output | 32 | 8 | 16 | 0.75 MiB |
 
 Since `61bc682`, each HIP attention output block reads its 32 input
 channels in two stages of 16. The first stage needs no barrier before
@@ -378,8 +380,17 @@ alternates between two input and weight slots in shared memory. Each
 The same barrier completes reads of the previous slot before reuse.
 Four depth steps per projection guarantee the last expansion and first
 contraction use different weight slots. The first contraction barrier
-also publishes the GELU outputs. HIP uses one slot with explicit barriers
-before overwrites. Both paths keep the existing FP32 reduction order.
+also publishes the GELU outputs. Both paths keep the existing FP32 reduction order.
+
+The [HIP direct MLP](results.md#hip-direct-mlp-weights) stages only
+activations. A 32 × 36 input tile and a 64 × 36 hidden tile use 13,824
+bytes of shared memory per block. Each 64-channel expansion uses two
+input stages. A block barrier publishes each stage, and another before
+the second write protects readers of the first stage. One barrier
+publishes all GELU values before contraction. The first input barrier
+of the next panel retires the previous hidden reads before the next
+GELU writes. No weight exchange or inter-block barrier is needed.
+The trace records `hip_mlp_direct_depth=32` for the direct path.
 
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
