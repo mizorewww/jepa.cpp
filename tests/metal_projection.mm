@@ -87,6 +87,72 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
         std::printf("rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
 
+// Check all four heads against a causal FP64 softmax. The second block
+// reads all K/V rows but the first two Q frames are deliberately absent.
+void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned last) {
+    constexpr unsigned batch = 64, frames = 3, channels = 256, guard = 64;
+    constexpr unsigned total = frames * batch * 3 * channels;
+    constexpr float marker = 123456.f;
+    const unsigned rows = last ? batch : frames * batch, count = rows * channels;
+    auto input = [queue.device newBufferWithLength:total * sizeof(float)
+                                           options:MTLResourceStorageModeShared];
+    auto output = [queue.device newBufferWithLength:(count + 2 * guard) * sizeof(float)
+                                            options:MTLResourceStorageModeShared];
+    if (!input || !output)
+        throw std::runtime_error("Metal attention allocation failed");
+    auto *qkv = static_cast<float *>(input.contents);
+    auto *got = static_cast<float *>(output.contents) + guard;
+    std::mt19937 rng(42);
+    double worst = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const float scale = pass ? 2.f : .25f;
+        std::generate_n(qkv, total, [&] { return scale * (float(rng() >> 8) * 0x1p-23f - 1.f); });
+        if (last)
+            for (unsigned r = 0; r < 2 * batch; ++r)
+                std::fill_n(qkv + r * 3 * channels, channels, NAN);
+        std::fill_n(got - guard, count + 2 * guard, marker);
+        std::fill_n(got, count, NAN);
+        profile.run(queue, pass, "attention", rows, 1, MTLSizeMake(rows, 1, 1), 128,
+                    [&](id<MTLComputeCommandEncoder> enc) {
+                        [enc setComputePipelineState:kernel];
+                        [enc setBuffer:input offset:0 atIndex:0];
+                        [enc setBuffer:output offset:guard * sizeof(float) atIndex:1];
+                        [enc setBytes:&last length:sizeof(last) atIndex:2];
+                    });
+        for (unsigned i = 0; i < guard; ++i)
+            if ((got - guard)[i] != marker || got[count + i] != marker)
+                throw std::runtime_error("Metal attention overwrote guard");
+        for (unsigned r = 0; r < rows; ++r) {
+            const unsigned t = last ? 2 : r / batch;
+            for (unsigned head = 0; head < 4; ++head) {
+                auto at = [&](unsigned frame, unsigned plane) {
+                    return qkv + ((frame * batch + r % batch) * 3 + plane) * channels + head * 64;
+                };
+                double logits[frames] = {};
+                for (unsigned j = 0; j <= t; ++j)
+                    for (unsigned c = 0; c < 64; ++c)
+                        logits[j] += double(at(t, 0)[c]) * at(j, 1)[c] / 8;
+                const double peak = *std::max_element(logits, logits + t + 1);
+                double sum = 0;
+                for (unsigned j = 0; j <= t; ++j)
+                    sum += (logits[j] = std::exp(logits[j] - peak));
+                for (unsigned c = 0; c < 64; ++c) {
+                    double ref = 0;
+                    for (unsigned j = 0; j <= t; ++j)
+                        ref += logits[j] * at(j, 2)[c];
+                    double error = std::abs(got[r * channels + head * 64 + c] - ref / sum);
+                    if (!std::isfinite(error) || error > 1e-5)
+                        throw std::runtime_error("incorrect Metal attention");
+                    worst = std::max(worst, error);
+                }
+            }
+        }
+    }
+    profile.checked(worst);
+    if (!profile.enabled)
+        std::printf("attention rows=%u max_abs=%.9g\n", rows, worst);
+}
+
 // Check the 16 hidden-channel partitions before the residual combines them.
 // The reference uses the original [hidden, input] and [output, hidden] weights.
 void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned rows,
@@ -280,6 +346,14 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             for (unsigned rows : {64u, 192u})
                 check(queue, rollout, rows, 1, 0, groups);
         }
+        auto attn = [lib newFunctionWithName:@"attention"];
+        if (!attn)
+            throw std::runtime_error("missing Metal attention");
+        auto attention = [device newComputePipelineStateWithFunction:attn error:&err];
+        if (!attention || attention.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal attention unavailable");
+        for (unsigned last : {0u, 1u})
+            check_attention(queue, attention, last);
         auto condition = [lib newFunctionWithName:@"condition"];
         if (!condition)
             throw std::runtime_error("missing Metal condition");
