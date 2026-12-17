@@ -471,3 +471,43 @@ returned candidate 26 and had a maximum absolute error of 0.0000611 or less.
 Fusing the bias addition into GELU removed a pass over the hidden layer.
 The median differences between adjacent pairs were only 0.034 and 0.003 ms.
 All four runs met the 2.70 ms gate. The data do not establish a large speedup.
+
+## Checking the compute-only 1.5× claim
+
+Revision `d9745c4` ran two consecutive sequences on M3 Max. Each sequence
+ran the CPU and Metal [FP32 products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-d9745c4.json)
+followed by the CPU and Metal frozen scores. Each median uses 120 warm calls.
+The machine was shared. The one-minute load average read 19.76 shortly after
+the second sequence. It does not identify the cause of the timing variation.
+
+| Path | Product GFLOP/s | Score median (ms) | p95 (ms) | Minimum ratio to dense compute bound |
+| --- | ---: | ---: | ---: | ---: |
+| [4 CPU workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-d9745c4.json) | 1609.78 / 1527.60 | 2.800 / 3.209 | 5.323 / 8.353 | 2.52× / 2.89× |
+| [Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-d9745c4.json) | 2232.87 / 2427.41 | 1.180 / 1.206 | 1.413 / 1.349 | 1.60× / 1.63× |
+
+Both CPU medians missed 2.70 ms. Both Metal medians met 1.50 ms. All four
+series passed strict score checks. Neither path reached 1.5× the compute-only
+bound in these runs. Ratios in the table are rounded down.
+
+To reproduce the diagnostic, enable both Apple scorers and run
+`build/jepa-apple-product`. The independent 1024² dense SGEMM uses four
+single-threaded Accelerate partitions or the scorer's Metal product shader.
+The program changes one input per call and checks 32 output entries against
+FP64 dot products outside the timed interval. It counts 1024 multiplies and
+1023 additions per output. It does not time the LeWM workload.
+
+Let R be the larger measured product rate on that path and P its theoretical
+FP32 ceiling, both in GFLOP/s. Any valid ceiling must allow P ≥ R. Therefore
+the [dense schedule](performance.md#native-scorer-work-counts) with F FLOPs
+and measured latency T in milliseconds has
+
+```text
+L_compute = F / (P × 10⁶) ≤ F / (R × 10⁶)
+T / L_compute ≥ T × R × 10⁶ / F
+```
+
+Using both product measurements tightens the lower limit on P. It does not
+estimate P. Even the optimistic necessary thresholds are at most 1.6632 ms
+for four CPU workers and 1.1036 ms for Metal. Reaching these times alone
+would not prove success. This check concerns the dense compute bound only.
+A bound including memory traffic and dependencies needs independent evidence.
