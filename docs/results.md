@@ -1243,6 +1243,42 @@ python bench/compute_gap.py bench/results/apple-products-ring-f0a92e3.json \
     bench/results/m3-max-metal-ring-f0a92e3.json
 ```
 
+## Zen 4 exact MLP rows
+
+On the Z1 Extreme, [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-mlp5-968e1e8.json)
+used 12 and 18 rows for the first two MLPs.
+[B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-mlp5-f36300e.json)
+used 10 and 17. Five-row panels remove 12,582,912 padded FLOPs per
+score. The [useful work bound](performance.md#eight-worker-avx-512-prefix-reuse)
+stays the same. All 56 arrays matched bit for bit across builds in the
+two-model FP32 score and plan replay.
+
+Four runs of `taskset -c 0 build/test-projection --profile` on the
+candidate measured both panel sizes and the old padded shapes. Each
+entry below is the median of four process statistics in microseconds.
+
+| Rows | Median | p95 |
+| ---: | ---: | ---: |
+| 12 | 43.777 | 46.197 |
+| 10 | 36.719 | 38.723 |
+| 18 | 65.854 | 68.379 |
+| 17 | 61.911 | 64.411 |
+
+We used the same executable and CPUs 0–7 in the
+[two-order protocol](#full-scores-on-eight-workers) below. These are
+pooled synchronous timings for the frozen 64-candidate workload.
+
+| Calls per build | A median (ms) | B median (ms) | A p95 (ms) | B p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 8 × 120 | 2.812875 | 2.790797 | 2.862889 | 2.834867 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-mlp5.json) | 2.819600 | 2.787635 | 2.868682 | 2.986511 |
+
+B won all eight pairs at each duration. Its sustained median fell
+1.13% and its pooled p95 rose 4.11%. One B process had a p95 of
+4.317 ms. Neither build reached 2.60 ms in this campaign. All calls
+verified 64 costs with best candidate 26 and maximum absolute error
+0.00006104.
+
 ## Zen 4 four-row conditioning
 
 At `968e1e8` each AVX-512 worker processes four rows of 64 channels

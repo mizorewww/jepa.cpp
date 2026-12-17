@@ -757,19 +757,18 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
-def check_zen_conditioning():
+def check_zen_schedule(label, revisions, condition_rows, prefix_rows):
     results = bench / "results"
-    label = "zen4-cpu-cond4"
     records = [
         json.loads((results / f"{label}-{rev}.json").read_text())
-        for rev in ("390cb5b", "968e1e8")
+        for rev in revisions
     ]
     sustained = json.loads((results / "sustained" / f"{label}.json").read_text())
     order = ORDER + tuple(1 - i for i in ORDER)
     for i, record in enumerate(records):
         if (
             record["target"] != "zen4-cpu" or record["affinity"] != "0-7"
-            or record["revision"] != ("390cb5b", "968e1e8")[i]
+            or record["revision"] != revisions[i]
             or records[0]["libjepa_sha256"] == records[1]["libjepa_sha256"]
         ):
             raise AssertionError("invalid Zen conditioning build")
@@ -785,11 +784,17 @@ def check_zen_conditioning():
     for runs in (sorted(records[0]["series"] + records[1]["series"], key=lambda r: r["order"]),
                  sustained["series"]):
         for run, build in zip(runs, order):
-            if run.get("avx512_condition_rows") != (4 if build else None):
+            if run.get("avx512_condition_rows") != condition_rows[build]:
                 raise AssertionError("incorrect Zen conditioning dispatch")
+            if "mode" in run or label != "zen4-cpu-cond4":
+                if run["avx512_prefix_rows"] != prefix_rows[build] or run["avx512_action_rows"] != [66, 72]:
+                    raise AssertionError("incorrect Zen panel sizes")
 
 
-check_zen_conditioning()
+padded = [[10, 16, 12], [17, 24, 18]]
+exact = [[10, 16, 10], [17, 24, 17]]
+check_zen_schedule("zen4-cpu-cond4", ("390cb5b", "968e1e8"), (None, 4), (padded, padded))
+check_zen_schedule("zen4-cpu-mlp5", ("968e1e8", "f36300e"), (4, 4), (padded, exact))
 
 
 def check_gpu_duration(revision):
