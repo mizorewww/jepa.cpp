@@ -183,13 +183,15 @@ struct score_pipelines {
                 rollout_threads /= 2;
             if (rollout_threads < 32)
                 fail(nil);
+        } else {
+            // The FP32 persistent kernel executes these stages internally.
+            packed_product = compile(@"packed_product");
+            fused_mlp = compile(@"fused_mlp");
+            condition = compile(@"condition");
+            attention = compile(@"attention");
+            finish = compile(@"finish");
         }
-        packed_product = compile(@"packed_product");
-        fused_mlp = compile(@"fused_mlp");
         activate = compile(@"activate");
-        condition = compile(@"condition");
-        attention = compile(@"attention");
-        finish = compile(@"finish");
         draw = compile(@"draw_plans", false);
         update = compile(@"update_plans", false);
     }
