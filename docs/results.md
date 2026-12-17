@@ -5,6 +5,52 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA MLP double buffering
+
+We compared [53779c7](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-stages-53779c7.json) with
+[84e6300](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-stages-84e6300.json) on the RTX 4090 Laptop
+using the FP32 LeWM 30-epoch S64 H3 K8 D64 workload. TF32 was disabled.
+The SM 89 fused MLP went from 15 to 8 block barriers in the compiled
+code. Shared memory rose from 15,872 to 22,528 bytes per block.
+Registers per thread rose from 79 to 92. Neither kernel used local
+memory according to `cuobjdump --dump-resource-usage`.
+
+| Fused MLP rows | [Single slot (µs)](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-stages-53779c7.json) | [Two slots (µs)](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-stages-84e6300.json) |
+| ---: | ---: | ---: |
+| 64 | 3.869 | 3.712 |
+| 96 | 5.632 | 5.535 |
+| 160 | 7.581 | 7.488 |
+| 192 | 7.7725 | 7.552 |
+
+Kernel medians use 120 GPU event samples of 32 launches each.
+Compute Sanitizer racecheck and synccheck reported no hazards or errors
+on `fused_ffn` in `test-gpu-projection`. The projection suite's maximum
+absolute error against the FP64 oracle was 0.00001522. All 14 FP32
+score, CEM and MPPI arrays matched bit for bit across two models.
+The HIP build retained the single slot and its library SHA-256 matched
+the [earlier HIP binary](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-7bb4c7c.json).
+
+| Synchronous score, ms | Median before | Median after | p95 before | p95 after | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 0.304895 | 0.300116 | 0.306999 | 0.305105 | 4/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-stages.json) | 0.323189 | 0.321446 | 0.329691 | 0.324091 | 8/8 |
+
+Short scores pool 480 samples per version in AB BA BA AB order.
+Sustained scores repeat the sequence in reverse assignment for
+15,360 samples per version. Median latency fell 1.57% on short runs
+and 0.54% on sustained runs. The median of the four individual short
+p95 values rose from 0.305121 to 0.312695 ms even though the pooled
+p95 improved. Every process verified all 64 costs, selected candidate
+26 and had maximum absolute error 0.00008393. The unchanged work count
+and [product controls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-stages-84e6300.json) rule
+out 1.5× for all four short processes (necessary ceiling 0.117081 ms).
+
+```sh
+python bench/gpu_pair.py 4090-laptop model.gguf reference64.bin stages-out \
+    --name stages --compiler "GCC 16.2.1 + NVCC 13.5" \
+    --before 53779c7 build-before --after 84e6300 build-after
+```
+
 ## Shared action history on M3 Max
 
 The `act16` experiment compares `ef4c1d4` with `b7cf673` on the frozen

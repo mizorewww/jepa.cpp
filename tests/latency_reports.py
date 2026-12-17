@@ -1154,6 +1154,29 @@ check_modulation("cuda", "4090-laptop")
 check_modulation("hip", "z1-extreme")
 
 
+def check_cuda_stages():
+    results = bench / "results"
+    target = "4090-laptop"
+    old, new = "53779c7", "84e6300"
+    candidate = check_pairs(target, "stages", old, new)
+    baseline = json.loads((results / f"{target}-stages-{old}.json").read_text())
+    probes = json.loads((results / f"cuda-products-stages-{new}.json").read_text())
+    expected = ["cuda", "cuda-packed", "cuda-tiled"] * 4 + ["cuda-wide"] * 2
+    if [r["target"] for r in probes["series"]] != expected:
+        raise AssertionError("incomplete CUDA MLP product controls")
+    for score in (baseline, candidate):
+        for row in audit(score):
+            if (row["gpu_modulation_grids"] != 1 or row["gpu_action_rows"] != [514, 544]
+                    or row["cuda_qkv_queries"] != 3 or row["post_sm_mhz"] <= 0):
+                raise AssertionError("unexpected paired CUDA MLP schedule")
+        check_gpu_events("cuda", "stages-" + score["revision"], score, True, True, True)
+    limits(probes, candidate)
+    check_sustained(target + "-stages", baseline, candidate, reverse_repeat=True)
+
+
+check_cuda_stages()
+
+
 def check_worker_cycles():
     results = bench / "results"
     data = json.loads((results / "zen4-cpu-team-db75d9e.json").read_text())

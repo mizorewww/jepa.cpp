@@ -289,6 +289,15 @@ update saves another seven on both backends.
 | CUDA | 16 | 16 | 16 | 32 | 1.5 MiB |
 | HIP | 8 | 16 | 8 | 16 | 0.75 MiB |
 
+From `84e6300`, the [CUDA fused MLP](results.md#cuda-mlp-double-buffering)
+alternates between two input and weight slots in shared memory. Each
+16-wide product starts with a block barrier after its cooperative loads.
+The same barrier completes reads of the previous slot before reuse.
+Four depth steps per projection guarantee the last expansion and first
+contraction use different weight slots. The first contraction barrier
+also publishes the GELU outputs. HIP uses one slot with explicit barriers
+before overwrites. Both paths keep the existing FP32 reduction order.
+
 The next residual or history update sums partitions in a fixed order.
 The largest partial buffer holds one 192 × 64 FP32 matrix per split.
 See the [CUDA timing comparison](results.md#fused-cuda-attention) and
