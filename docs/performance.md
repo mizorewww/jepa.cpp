@@ -256,7 +256,10 @@ The [second block](results.md#final-row-attention-on-apple-cpu) computes
 only the newest attention row and writes it directly to the output,
 retaining all three keys and values. With `JEPA_TRACE_DISPATCH=1`,
 `apple attention_pairs=8` identifies this schedule.
-On Apple silicon the scorer uses NEON to add the bias and apply GELU
+On Apple silicon, [NEON conditioning](results.md#neon-conditioning-on-apple-cpu)
+keeps the eight FP32 reduction lanes in two vectors. Both normalization
+stages reduce the lanes in scalar order before applying the reciprocal
+standard deviation. NEON also adds the bias and applies GELU
 in place. It keeps the portable FP32 polynomial of degree eight, its
 evaluation order and three squarings. With four workers, the expansion
 writes `[2048, rows]` directly and the reduction reads it as a transposed
@@ -329,6 +332,13 @@ dispatches into a Metal indirect command buffer owned by that context.
 The scorer updates the input buffer before each submission. It declares
 the resources used indirectly and places a barrier between dependent
 commands. The host still waits for completion and returns all 64 costs.
+On macOS 15 and newer, `metal residency=queue` indicates that the
+context's private command queue owns a [residency set](results.md#metal-queue-residency).
+The context requests residency for the recorded list and its indirect
+bindings until teardown. Earlier systems and set allocation failures use
+`metal residency=encoder` and declare resources at each replay. Direct
+encoding has no residency policy trace.
+
 During device planning, the same recorded score runs between sampling
 and distribution updates. Recording covers the score only.
 

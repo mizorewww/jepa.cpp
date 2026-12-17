@@ -125,16 +125,16 @@ letting each HIP thread process eight rows reduced the median from
 1.9561 to 1.8504 ms. The throughput measurements in that build require
 at most 1.5583 ms to reach the compute goal.
 
-On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#apple-mlp-layout),
-storing each hidden channel contiguously reduced the four-worker warm
-median from 2.0826 to 1.7834 ms. All four pairs improved, including p95.
-The strongest measured throughput still requires at most 1.4641 ms
-for the 1.5× compute goal.
+On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#neon-conditioning-on-apple-cpu),
+NEON conditioning reduced the four-worker warm median from 1.7394 to
+1.6923 ms. All eight paired medians improved. With shared history the
+strongest measured throughput requires at most 1.3810 ms for the compute goal.
 
-On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#fixed-metal-reductions),
-specializing the projection sums reduced the warm median from 0.9072
-to 0.8547 ms. All four pairs improved. The worst p95 rose to 2.625 ms.
-The new product measurements require at most 0.6258 ms for the compute goal.
+On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-queue-residency),
+registering resources once per context cut encoding time from 15.34 to
+7.94 µs. The warm median fell from 0.8763 to 0.8603 ms across eight
+pairs. In longer runs it rose from 0.8379 to 0.8437 ms. The same-revision
+product probe requires at most 0.6149 ms for the compute goal.
 
 In the [earlier Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
 contiguous expansion tiles reduced the warm median from 0.9614 to
