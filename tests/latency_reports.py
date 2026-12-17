@@ -377,32 +377,33 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False):
         raise AssertionError(f"missing GPU event timings {expected}")
 
 
-def check_cuda_queries():
+def check_gpu_queries(backend, target, old, new):
+    key = f"{backend}_qkv_queries"
     results = bench / "results"
-    score = check_pairs("4090-laptop", "queries", "e323592", "c196d26")
-    check_gpu_events("cuda", "queries-c196d26", score, wide=True, prefix=True)
-    idle = json.loads((results / "4090-laptop-idle-c196d26.json").read_text())
+    score = check_pairs(target, "queries", old, new)
+    check_gpu_events(backend, f"queries-{new}", score, wide=True, prefix=True)
+    idle = json.loads((results / f"{target}-idle-{new}.json").read_text())
     if len(audit(idle)) != 4 or any(score[k] != idle[k] for k in score.keys() - {"series"}):
-        raise AssertionError("incorrect compact CUDA idle build")
-    if any(run.get("cuda_qkv_queries") != 3 for run in audit(score) + audit(idle)):
-        raise AssertionError("missing compact CUDA dispatch")
-    base = json.loads((results / "4090-laptop-queries-e323592.json").read_text())
-    prior = json.loads((results / "4090-laptop-history-e323592.json").read_text())
+        raise AssertionError("incorrect compact GPU idle build")
+    if any(run.get(key) != 3 for run in audit(score) + audit(idle)):
+        raise AssertionError("missing compact GPU dispatch")
+    base = json.loads((results / f"{target}-queries-{old}.json").read_text())
+    prior = json.loads((results / f"{target}-history-e323592.json").read_text())
     if base["libjepa_sha256"] != prior["libjepa_sha256"] or any(
-        "cuda_qkv_queries" in run or "gpu_mlp_rows" not in run for run in audit(base)
+        key in run or "gpu_mlp_rows" not in run for run in audit(base)
     ):
-        raise AssertionError("wrong CUDA query baseline")
-    product = json.loads((results / "cuda-products-queries-c196d26.json").read_text())
+        raise AssertionError("wrong GPU query baseline")
+    product = json.loads((results / f"{backend}-products-queries-{new}.json").read_text())
     full = deepcopy(score)
     for run in full["series"]:
-        del run["cuda_qkv_queries"]
+        del run[key]
     ratio = limits(product, score)[0] / limits(product, full)[0]
     saved = 64 * 8 * (3 * 2 * 64 * 256 + 3 * 4 * 256)
     if not math.isclose(ratio, (1686798336 - saved) / 1686798336):
-        raise AssertionError("wrong compact CUDA query work")
+        raise AssertionError("wrong compact GPU query work")
 
 
-check_cuda_queries()
+check_gpu_queries("cuda", "4090-laptop", "e323592", "c196d26")
 
 
 for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
