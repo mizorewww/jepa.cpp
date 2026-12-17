@@ -7,6 +7,9 @@
 #include <random>
 #include <vector>
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include "../../kernels/cpu/arm/gelu.h"
+#endif
 #include "../../kernels/cpu/gelu.h"
 #include "../../kernels/cpu/short_attention.h"
 
@@ -29,12 +32,16 @@ static std::vector<float> random_fp32(std::size_t n, std::mt19937 &rng) {
 }
 
 template <typename Fn>
-static bool bench(const char *name, const void *in, const std::vector<float> &out, int warmup,
-                  int iters, Fn &&fn) {
+static bool bench(const char *name, const void *in, std::vector<float> &out, int warmup, int iters,
+                  Fn &&fn, const std::vector<float> *reset = nullptr) {
+    if (reset && reset->size() != out.size())
+        return false;
     using Clock = std::chrono::steady_clock;
     std::vector<double> us;
     us.reserve(static_cast<std::size_t>(iters));
     for (int i = 0; i < warmup + iters; ++i) {
+        if (reset)
+            std::copy(reset->begin(), reset->end(), out.begin());
         const auto t0 = Clock::now();
         touch(in);
         fn();
@@ -73,5 +80,32 @@ int main() {
     const bool ok2 = bench("short_attn_64x3x4x64", qkv.data(), attn_out, kWarmup, kIters, [&] {
         jepa::short_attention(qkv.data(), attn_out.data(), kGroups, kLength, kHeads, kWidth, 0, 1);
     });
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    // Each Apple worker sees 16 or 48 rows in the four-worker schedule.
+    // Restore the same in-place input before starting each timer.
+    constexpr int width = 2048;
+    const auto bias = random_fp32(width, rng);
+    for (int rows : {16, 48}) {
+        const auto input = random_fp32(rows * width, rng);
+        std::vector<float> y(input.size());
+        for (bool neon : {false, true}) {
+            char name[48];
+            std::snprintf(name, sizeof(name), "gelu_bias_%s_%dx2048", neon ? "neon" : "cpu", rows);
+            if (!bench(
+                    name, bias.data(), y, kWarmup, kIters,
+                    [&] {
+                        for (int i = 0; i < rows; ++i) {
+                            auto *row = y.data() + i * width;
+                            if (neon)
+                                jepa::neon::gelu_bias<width>(row, bias.data());
+                            else
+                                jepa::gelu_rows(row, row, width, bias.data());
+                        }
+                    },
+                    &input))
+                return 1;
+        }
+    }
+#endif
     return (ok1 && ok2) ? 0 : 1;
 }
