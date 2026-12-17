@@ -249,8 +249,8 @@ struct gpu_score final : scorer {
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
 #else
-        gpu::fused_attention<last>
-            <<<dim3(B / 4, 4), gpu::attention_threads, 0, stream>>>(v.h, v.qkv[last], v.mixed);
+        gpu::fused_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(
+            v.h, v.qkv[last], v.mixed);
 #endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
@@ -442,8 +442,12 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     result->w = weights;
     result->init();
     static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
-    if (std::getenv("JEPA_TRACE_DISPATCH"))
+    if (std::getenv("JEPA_TRACE_DISPATCH")) {
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
+#ifndef __HIPCC__
+        std::fprintf(stderr, "jepa: cuda qkv_queries=3\n");
+#endif
+    }
     return result;
 }
 } // namespace jepa::kernels

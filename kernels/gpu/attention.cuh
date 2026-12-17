@@ -51,10 +51,10 @@ __global__ void pack_attention(const float *w, float *packed) {
     packed[((head * 16 + k / 4) * 192 + projection * 64 + d) * 4 + k % 4] = w[i];
 }
 
-// Grid [16,4]. One set of six warps per frame projects four candidates
-// in one head. Input [3,64,64], packed weights and output
-// [last ? 1 : 3,64,256] are contiguous, 16-byte aligned and disjoint.
-inline constexpr int attention_threads = 3 * 192;
+// Grid [16,4]. A block projects four candidates in one head.
+// K and V use four warps per frame. Each live Q needs two more. Input [3,64,64], packed weights and
+// output [last ? 1 : 3,64,256] are contiguous, 16-byte aligned and disjoint.
+template <bool last> inline constexpr int attention_threads = (6 + (last ? 1 : 2)) * 64;
 
 template <bool last>
 __global__ void fused_attention(const float *__restrict__ x, const float *__restrict__ packed,
@@ -79,7 +79,10 @@ __global__ void fused_attention(const float *__restrict__ x, const float *__rest
 
     // Each lane owns one Q, K or V channel for one frame. Keep the
     // original FP32 accumulation order across all 64 input channels.
-    const int channel = tid % 192, base = tid / 192 * group;
+    // Skip Q0 in both blocks and Q1 when only the last output survives.
+    // Map dense thread IDs back to the original [frame, QKV, 64] slots.
+    const int projected = tid + (last && tid >= 128 ? 128 : 64);
+    const int channel = projected % 192, base = projected / 192 * group;
     float acc[group] = {};
 #pragma unroll 8
     for (int k = 0; k < 64; k += 4) {
@@ -103,6 +106,13 @@ __global__ void fused_attention(const float *__restrict__ x, const float *__rest
         const int candidate = r % group, t = last ? 2 : r / group;
         const int offset = candidate * 64 + lane;
         const int dst = r / group * 64 + first + candidate;
+        if (!last && t == 0) {
+            // The first causal softmax has a single probability of one.
+            float *dst_head = out + dst * 256 + head * 64 + lane;
+            dst_head[0] = qkv[2][offset];
+            dst_head[32] = qkv[2][offset + 32];
+            return;
+        }
         mix<group * 64>(qkv[0] + t * group * 64 + offset, qkv[1] + offset, qkv[2] + offset, t,
                         out + dst * 256 + head * 64 + lane);
     }
