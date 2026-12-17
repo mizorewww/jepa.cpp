@@ -197,6 +197,11 @@ def main():
         if qkv != ["jepa: apple qkv_rows=18,33"]:
             raise SystemExit("unexpected Apple QKV schedule")
         record["apple_qkv_rows"] = [18, 33]
+    last = [line for line in result.stderr.splitlines() if line.startswith("jepa: apple last_queries=")]
+    if last:
+        if last != ["jepa: apple last_queries=18,33,16x6"]:
+            raise SystemExit("unexpected Apple final query schedule")
+        record["apple_last_queries"] = [18, 33] + [16] * 6
     for backend in ("cuda", "hip"):
         prefix = f"jepa: {backend} qkv_queries="
         queries = [line for line in result.stderr.splitlines() if line.startswith(prefix)]

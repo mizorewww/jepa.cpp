@@ -69,6 +69,7 @@ if __name__ == "__main__":
             ("apple-prefix", 5 + 3),
             ("apple-actions", 5 + 3),
             ("apple-qkv", 5 + 3),
+            ("apple-last", 5 + 3),
             ("avx512", 5 + 3),
             ("avx512-prefix", 5 + 3),
             ("avx512-exact-mlp", 5 + 3),
@@ -87,16 +88,18 @@ if __name__ == "__main__":
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
             if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
-            if mode in ("apple-prefix", "apple-actions", "apple-qkv"):
+            if mode in ("apple-prefix", "apple-actions", "apple-qkv", "apple-last"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
             if mode in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode in ("gpu-actions", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
                 expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
-            if mode == "apple-qkv":
+            if mode == "apple-last":
+                expected -= 4 * 6 * (48 - 16) * 2 * 64 * 256
+            if mode in ("apple-qkv", "apple-last"):
                 expected -= 4 * 15 * (3 * 2 * 2 * 64 * 768 + 2 * 4 * 256)
-            if mode in ("apple-actions", "apple-qkv"):
+            if mode in ("apple-actions", "apple-qkv", "apple-last"):
                 expected -= 2 * (640 - 4 * 130) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             assert dense_flops(full, 64, 8, specialized=mode) == expected
             try:

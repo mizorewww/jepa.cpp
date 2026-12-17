@@ -56,7 +56,8 @@ def dense_flops(
     avx_prefix = specialized in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact")
     if avx_prefix:
         specialized = "avx512"
-    apple_qkv = specialized == "apple-qkv"
+    apple_last = specialized == "apple-last"
+    apple_qkv = apple_last or specialized == "apple-qkv"
     shared_actions = apple_qkv or specialized == "apple-actions"
     prefix = shared_actions or specialized == "apple-prefix"
     gpu_actions = specialized == "gpu-actions"
@@ -161,6 +162,9 @@ def dense_flops(
             # the first layer saves attention products (two causal pairs).
             total -= removed * 2 * (2 * 64 * 768)
             total -= (samples - 4) * 2 * 4 * 256
+        if apple_last:
+            # Only the six dense steps omit earlier second-block queries.
+            total -= (steps - 2) * samples * (history - 1) * 2 * 64 * 256
         return total
     if avx_prefix:
         # Eight workers share the two past actions and 2 + 1 causal prefixes.
@@ -234,7 +238,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "apple-qkv", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent", *METAL_ACTION_MODES),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "apple-qkv", "apple-last", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "metal", "metal-prefix", "metal-fused", "metal-persistent", *METAL_ACTION_MODES),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -287,7 +291,7 @@ def main():
         if schedule == "gpu-actions":
             padding += (32 - 2) * action_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
-    if args.specialized in ("apple-prefix", "apple-actions", "apple-qkv"):
+    if args.specialized in ("apple-prefix", "apple-actions", "apple-qkv", "apple-last"):
         padding = 4 * ((20 - 18) + (36 - 33)) * prefix_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.packed_gelu:

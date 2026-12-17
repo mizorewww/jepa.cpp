@@ -132,6 +132,13 @@ def limits(product_record, score_record, *, additional=()):
         # Two projections and two causal pairs for each duplicate middle query.
         work -= 4 * (96 - first - second) * 2 * 2 * 64 * 768
         work -= 4 * 15 * 2 * 4 * 256
+    queries = {tuple(r.get("apple_last_queries", ())) for r in runs}
+    if len(queries) != 1:
+        raise ValueError("mixed Apple final query schedules require separate bounds")
+    last = queries.pop()
+    if last:
+        # The final block still projects K/V on every compact input row.
+        work -= 4 * (first + second + 6 * 48 - sum(last)) * 2 * 64 * 256
     compact = {"metal_mlp_rows" in r or "gpu_mlp_rows" in r for r in runs}
     if len(compact) != 1:
         raise ValueError("mixed GPU MLP schedules require separate bounds")

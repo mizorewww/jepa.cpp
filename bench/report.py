@@ -113,6 +113,14 @@ def audit(record):
             rows = run["apple_qkv_rows"]
             if "apple_condition_rows" not in run or rows != [18, 33] or any(type(x) is not int for x in rows):
                 raise ValueError("unexpected Apple QKV schedule")
+        if "apple_last_queries" in run:
+            queries = run["apple_last_queries"]
+            if (
+                "apple_qkv_rows" not in run
+                or queries != [18, 33] + [16] * 6
+                or any(type(x) is not int for x in queries)
+            ):
+                raise ValueError("unexpected Apple final query schedule")
         for backend, name in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
             key = f"{backend}_qkv_queries"
             if key in run and (
