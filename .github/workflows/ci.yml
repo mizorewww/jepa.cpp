@@ -19,7 +19,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -r convert/requirements.txt
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DJEPA_PARITY=ON
+      - run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DJEPA_PARITY=ON
+          ${{ runner.os == 'macOS' && '-DJEPA_APPLE_SCORE=ON' || '' }}
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
       - name: Rust binding

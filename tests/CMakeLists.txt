@@ -112,3 +112,27 @@ if(JEPA_PARITY AND JEPA_TOOLS)
     set_tests_properties(reject_specialized_shape PROPERTIES FIXTURES_REQUIRED reference
         PASS_REGULAR_EXPRESSION "unsupported specialized score shape or model")
 endif()
+
+if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE))
+    set(special "${sample}/score64")
+    add_test(NAME score_model COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/tests/reference.py ${special} --width 64 --heads 4)
+    set_tests_properties(score_model PROPERTIES FIXTURES_SETUP score_model)
+    add_test(NAME score_oracle COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/bench/score_reference.py ${special}/bundle 64 8 ${special}/oracle.bin)
+    set_tests_properties(score_oracle PROPERTIES FIXTURES_REQUIRED score_model FIXTURES_SETUP score_oracle)
+    function(check_scorer device threads)
+        add_test(NAME score_${device} COMMAND ${CMAKE_COMMAND} -E env JEPA_SCORE_MODE=specialized
+            JEPA_TRACE_DISPATCH=1 NVIDIA_TF32_OVERRIDE=0 $<TARGET_FILE:jepa-bench>
+            ${special}/model.gguf ${device} ${threads} 64 8 5 ${special}/oracle.bin)
+        set_tests_properties(score_${device} PROPERTIES FIXTURES_REQUIRED score_oracle)
+    endfunction()
+    if(APPLE AND JEPA_APPLE_SCORE)
+        check_scorer(CPU 4)
+    endif()
+    if(JEPA_GPU_SCORE AND GGML_CUDA)
+        check_scorer(CUDA0 1)
+    elseif(JEPA_GPU_SCORE AND GGML_HIP)
+        check_scorer(ROCm0 1)
+    endif()
+endif()

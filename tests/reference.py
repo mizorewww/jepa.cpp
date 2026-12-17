@@ -48,13 +48,17 @@ NUM_CANDIDATES = 5
 
 
 def _write_f32_bin(path: Path, tensor: torch.Tensor) -> None:
-    arr = np.ascontiguousarray(tensor.detach().cpu().to(dtype=torch.float32).numpy(), dtype="<f4")
+    arr = np.ascontiguousarray(
+        tensor.detach().cpu().to(dtype=torch.float32).numpy(), dtype="<f4"
+    )
     if not np.isfinite(arr).all():
         raise ValueError(f"Refusing to write non-finite values to {path}.")
     arr.tofile(path)
 
 
-def _build_nontrivial_lewm(width: int) -> tuple[JEPAWorldModel, dict[str, object]]:
+def _build_nontrivial_lewm(
+    width: int, heads: int = PRED_HEADS
+) -> tuple[JEPAWorldModel, dict[str, object]]:
     """Build a tiny deterministic LeWM world model with nontrivial norms, BN stats, and AdaLN gates."""
     torch.manual_seed(SEED)
     encoder = ViTEncoder(
@@ -75,7 +79,7 @@ def _build_nontrivial_lewm(width: int) -> tuple[JEPAWorldModel, dict[str, object
         representation="cls",
         head_mode="direct",
         predictor_depth=PRED_DEPTH,
-        predictor_heads=PRED_HEADS,
+        predictor_heads=heads,
         dropout=0.0,
         use_projector=True,
         projector_act="gelu",
@@ -120,19 +124,19 @@ def _build_nontrivial_lewm(width: int) -> tuple[JEPAWorldModel, dict[str, object
         "rep": "cls",
         "head": "direct",
         "pred_depth": PRED_DEPTH,
-        "pred_heads": PRED_HEADS,
+        "pred_heads": heads,
         "projector_act": "gelu",
     }
     return model, wm_args
 
 
-def generate_fixture(out_dir: Path, width: int = 32) -> None:
+def generate_fixture(out_dir: Path, width: int = 32, heads: int = PRED_HEADS) -> None:
     """Save a synthetic LeWM bundle, convert it to GGUF, and write PyTorch parity binaries."""
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle_dir = out_dir / "bundle"
     gguf_path = out_dir / "model.gguf"
 
-    model, wm_args = _build_nontrivial_lewm(width)
+    model, wm_args = _build_nontrivial_lewm(width, heads)
     save_pretrained(model, bundle_dir, wm_args, kind="world_model")
     convert_bundle(bundle_dir, gguf_path, quant_type="f32")
 
@@ -154,7 +158,9 @@ def generate_fixture(out_dir: Path, width: int = 32) -> None:
     with torch.no_grad():
         states = ref_model.encode_pixels(pixels.unsqueeze(0)).squeeze(0)  # [4, D]
         init_states = states[:HISTORY_SIZE].unsqueeze(0)  # [1, 3, D]
-        trajectory = ref_model.rollout(init_states, actions.unsqueeze(0)).squeeze(0)  # [11, D]
+        trajectory = ref_model.rollout(init_states, actions.unsqueeze(0)).squeeze(
+            0
+        )  # [11, D]
 
         past_actions = actions[: HISTORY_SIZE - 1].unsqueeze(0)  # [1, 2, 2]
         goal = states[HISTORY_SIZE]
@@ -167,9 +173,9 @@ def generate_fixture(out_dir: Path, width: int = 32) -> None:
         _write_f32_bin(out_dir / "short.bin", short)
 
         # Verify the fixture is genuinely nontrivial and action-sensitive.
-        zero_traj = ref_model.rollout(init_states, torch.zeros_like(actions).unsqueeze(0)).squeeze(
-            0
-        )
+        zero_traj = ref_model.rollout(
+            init_states, torch.zeros_like(actions).unsqueeze(0)
+        ).squeeze(0)
         action_delta = float(
             (trajectory[HISTORY_SIZE:] - zero_traj[HISTORY_SIZE:]).abs().max().item()
         )
@@ -180,7 +186,9 @@ def generate_fixture(out_dir: Path, width: int = 32) -> None:
     assert torch.equal(trajectory[:HISTORY_SIZE], states[:HISTORY_SIZE])
     assert scores.shape == (NUM_CANDIDATES,)
     if action_delta <= 1e-2:
-        raise RuntimeError(f"Generated fixture is not action-sensitive (delta={action_delta}).")
+        raise RuntimeError(
+            f"Generated fixture is not action-sensitive (delta={action_delta})."
+        )
     if score_span <= 1e-2:
         raise RuntimeError(
             f"Generated fixture candidate scores are degenerate (span={score_span})."
@@ -199,15 +207,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Generate a tiny nontrivial LeWM GGUF fixture and PyTorch parity reference files."
     )
     parser.add_argument(
-        "out_dir", type=Path, metavar="OUT_DIR", help="Output directory for fixture files."
+        "out_dir",
+        type=Path,
+        metavar="OUT_DIR",
+        help="Output directory for fixture files.",
     )
+    parser.add_argument("--heads", type=int, choices=(2, 4), default=PRED_HEADS)
     parser.add_argument("--width", type=int, choices=(32, 64), default=32)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    generate_fixture(args.out_dir, args.width)
+    generate_fixture(args.out_dir, args.width, args.heads)
     return 0
 
 
