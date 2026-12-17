@@ -644,6 +644,7 @@ def check_hip_frame_tile(label, old, new, previous):
 
 
 check_hip_frame_tile("frame64", "d00d34d", "28f138e", "queries-95b8716")
+check_hip_frame_tile("pipeline", "a684302", "bd34b3c", "frame64-28f138e")
 
 
 def check_clock_windows():
