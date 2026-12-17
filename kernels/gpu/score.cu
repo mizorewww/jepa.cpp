@@ -85,23 +85,26 @@ template <int Parts = splits> __device__ float partial(const float *proj, int i,
 }
 
 // branch 0 conditions attention input, branch 1 applies the attention residual
-// then conditions the MLP input, branch 2 applies the MLP residual.
-template <int branch, bool first = false, bool final = false>
+// then conditions the MLP input, branch 2 applies the MLP residual and
+// conditions the next attention input or produces the final normalized row.
+template <int branch, bool final = false>
 __global__ void condition(float *state, float *out, const float *proj, const float *proj_bias,
                           const float *mod, const float *mod_bias, affine norm, const float *pos,
-                          const float *history = nullptr) {
+                          const float *history = nullptr, const float *next = nullptr,
+                          const float *next_bias = nullptr) {
     int row = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
     int lane = threadIdx.x % 32;
     const int i = row * D + lane;
+    constexpr bool first = branch == 0;
     const auto *in = first ? history : state;
     float a = in[i], b = in[i + 32];
     mod += row * 6 * D + lane;
     mod_bias += lane;
-    if (first) {
+    if constexpr (first) {
         a += pos[(row / B) * D + lane];
         b += pos[(row / B) * D + lane + 32];
     }
-    if (branch) {
+    if constexpr (branch) {
         const int gate = (branch * 3 - 1) * D;
         constexpr int parts = branch == 2 ? splits : proj_parts;
         constexpr int rows = final ? B : H * B;
@@ -110,15 +113,17 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
         a += (x + proj_bias[lane]) * (mod[gate] + mod_bias[gate]);
         b += (y + proj_bias[lane + 32]) * (mod[gate + 32] + mod_bias[gate + 32]);
     }
-    if (first || branch) {
+    if constexpr (!(branch == 2 && final)) {
         state[i] = a;
         state[i + 32] = b;
     }
-    if (branch == 2 && !final)
-        return;
-    if (branch != 2) {
+    if constexpr (branch == 2 && !final) {
+        mod = next + row * 6 * D + lane;
+        mod_bias = next_bias + lane;
+    }
+    if constexpr (branch != 2 || !final) {
         normalize(a, b, 1e-6f);
-        const int shift = branch * 3 * D, scale = shift + D;
+        const int shift = branch == 1 ? 3 * D : 0, scale = shift + D;
         a = a * (1.f + (mod[scale] + mod_bias[scale])) + (mod[shift] + mod_bias[shift]);
         b = b * (1.f + (mod[scale + 32] + mod_bias[scale + 32])) +
             (mod[shift + 32] + mod_bias[shift + 32]);
@@ -221,9 +226,10 @@ struct gpu_score final : scorer {
         const float *mod = v.mod[last] + t * B * 384;
         constexpr int rows = last ? B : H * B;
         float *state = v.state + (H * B - rows) * D;
-        condition<0, !last><<<H * B / 4, 128, 0, stream>>>(v.state, v.h, nullptr, nullptr, mod,
-                                                           b.modulation.bias, b.attention_norm,
-                                                           w.position, v.history);
+        if constexpr (!last)
+            condition<0><<<H * B / 4, 128, 0, stream>>>(v.state, v.h, nullptr, nullptr, mod,
+                                                        b.modulation.bias, b.attention_norm,
+                                                        w.position, v.history);
         gpu::tiled_projection<768, D, 1>
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
@@ -231,11 +237,13 @@ struct gpu_score final : scorer {
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
                                                                      v.proj, rows);
         mod += (H * B - rows) * 384;
-        condition<1, false, last><<<rows / 4, 128, 0, stream>>>(
-            state, v.h, v.proj, b.projection.bias, mod, b.modulation.bias, b.mlp_norm, nullptr);
+        condition<1, last><<<rows / 4, 128, 0, stream>>>(state, v.h, v.proj, b.projection.bias, mod,
+                                                         b.modulation.bias, b.mlp_norm, nullptr);
         mlp(rows, b.up, b.down, v);
-        condition<2, false, last><<<rows / 4, 128, 0, stream>>>(
-            state, v.h, v.proj, b.down.bias, mod, b.modulation.bias, w.norm, nullptr);
+        condition<2, last><<<rows / 4, 128, 0, stream>>>(
+            state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
+            last ? w.norm : w.block[1].attention_norm, nullptr, nullptr, v.mod[1] + t * B * 384,
+            w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
         prepare<<<H * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.actions);
