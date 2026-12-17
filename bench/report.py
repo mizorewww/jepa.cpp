@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import statistics
 from collections import defaultdict
 from pathlib import Path
@@ -60,9 +61,32 @@ def audit(record):
     return series
 
 
+def check_challenge(records):
+    """Require one four-process specialized archive per device from one revision."""
+    targets = PROFILE["targets"]
+    if len(records) != len(targets) or {r["target"] for r in records} != set(targets):
+        raise ValueError("expected one archive per challenge target")
+    if len({r["revision"] for r in records}) != 1 or not records[0]["revision"]:
+        raise ValueError("challenge revisions differ or are missing")
+    for record in records:
+        for field in ("executable_sha256", "libjepa_sha256"):
+            if not re.fullmatch("[0-9a-f]{64}", record.get(field, "")):
+                raise ValueError(f"missing or invalid {field}")
+        runs = audit(record)
+        if len(runs) != 4 or any(r["mode"] != "specialized" for r in runs):
+            raise ValueError("expected four specialized processes per target")
+        if len({tuple(r["samples_ms"]) for r in runs}) != len(runs):
+            raise ValueError("duplicate challenge sample series")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="+", type=Path)
+    parser.add_argument(
+        "--challenge",
+        action="store_true",
+        help="Require a complete single-revision challenge and enforce every median",
+    )
     parser.add_argument(
         "--require-target",
         action="store_true",
@@ -70,13 +94,20 @@ def main():
     )
     args = parser.parse_args()
     groups = defaultdict(list)
+    records = []
     for path in args.files:
         try:
             report = json.loads(path.read_text())
+            records.append(report)
             for run in audit(report):
                 groups[report["target"], report["revision"], run["mode"]].append(run)
         except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(f"{path} {e}")
+    if args.challenge:
+        try:
+            check_challenge(records)
+        except (KeyError, ValueError, TypeError) as e:
+            parser.error(str(e))
     print("| Device | Revision | Mode | Median ms | p95 ms | Passed |")
     print("| --- | --- | --- | ---: | ---: | ---: |")
     passed = True
@@ -88,7 +119,7 @@ def main():
         print(
             f"| {device} | {revision} | {mode} | {medians} | {tails} | {count}/{len(runs)} |"
         )
-    if args.require_target and not passed:
+    if (args.require_target or args.challenge) and not passed:
         raise SystemExit(1)
 
 

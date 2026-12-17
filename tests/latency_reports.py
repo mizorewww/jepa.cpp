@@ -9,7 +9,7 @@ bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
 from compare_v1 import compare
 from compute_gap import limits
-from report import PROFILE, audit
+from report import PROFILE, audit, check_challenge
 
 
 def check_rejection(record, **changes):
@@ -94,3 +94,25 @@ for path in sorted((bench / "results").glob("*-4904593.json")):
     print("compared", path.name)
 if paired != set(PROFILE["targets"]):
     raise AssertionError("missing paired v1 comparison")
+
+challenge = [
+    json.loads((bench / "results" / f"{target}-08890c9.json").read_text())
+    for target in PROFILE["targets"]
+]
+check_challenge(challenge)
+if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
+    raise AssertionError("archived challenge missed a median")
+first, *others = challenge
+for bad in (
+    others,
+    [first, *others, first],
+    [first | {"revision": "other"}, *others],
+    [first | {"libjepa_sha256": ""}, *others],
+    [first | {"series": first["series"][:3]}, *others],
+    [first | {"series": first["series"][:1] * 4}, *others],
+):
+    try:
+        check_challenge(bad)
+    except ValueError:
+        continue
+    raise AssertionError("invalid challenge accepted")
