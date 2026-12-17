@@ -822,6 +822,8 @@ def check_cpu_workspace(target, experiment, revisions):
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
+                if ("avx512_kv_rows" in row) != (experiment == "kvshare" and index == 1):
+                    raise AssertionError("incorrect Zen 4 KV trace")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
                 raise AssertionError("unexpected Apple workspace schedule")
             shared = experiment == "lastq" or (experiment == "qkvshare" and index == 1)
@@ -853,6 +855,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
         raise AssertionError("incorrect Apple schedule bound")
 
 
+check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
 check_apple_schedule(

@@ -537,7 +537,8 @@ from `5ce226c`, `--specialized apple-actions`
 for the path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
-`--specialized avx512-exact` for eight AVX-512 workers without row padding,
+`--specialized avx512-kv` for eight AVX-512 workers with shared attention,
+`--specialized avx512-exact` for the preceding path without row padding,
 `--specialized avx512-exact-mlp` for five-row panels with padded projections,
 `--specialized avx512-prefix` for the padded version from `e620b4a`,
 `--specialized avx512` for the earlier compact AVX-512 scorer or `--specialized gpu`
@@ -716,7 +717,21 @@ tile and a nine-row tile. The trace reports
 useful counts are 1,627,918,336 dense FLOPs. This count excludes
 normalization, nonlinearities and memory traffic.
 
-Use this count only for the eight-worker trace. Other supported worker
+For `avx512-kv` from `883c6c0`, each worker holds eight candidates.
+Both blocks now project K/V on 10 and 17 rows in the first two steps,
+down from 24 and 24. The first block projects 9 and 16 queries. The
+second always projects eight newest queries. The trace adds
+`avx512 kv_rows=10,17 first_queries=9,16`. The first frame simply
+copies V. The remaining queries can share storage with their own outputs.
+
+There are 56 duplicate copies of the history across the eight groups.
+Each copy saves K and V for three rows in two blocks, plus one middle
+query in the first block. That removes 56 × 13 × 2 × 64 × 256 FLOPs.
+Omitting two causal pairs per middle query saves 56 × 2 × 4 × 256 more.
+The total saving is 23,969,792 FLOPs, leaving 1,603,948,544 useful and
+executed dense FLOPs.
+
+Use these counts only for the eight-worker trace. Other supported worker
 counts share past actions but retain full per-candidate projection
 and MLP rows.
 

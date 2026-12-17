@@ -39,6 +39,33 @@ python bench/compute_gap.py bench/results/apple-products-act16-b7cf673.json \
     bench/results/m3-max-metal-act16-b7cf673.json
 ```
 
+## Shared KV on Zen 4
+
+At [883c6c0](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-kvshare-883c6c0.json) each AVX-512 worker
+shares the first two K/V rows at step zero and the first row at step
+one. At step zero the middle query and its attention result are also
+common to all eight candidates. The [control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-kvshare-49b510e.json)
+at `49b510e` has the same split attention interface with sharing disabled.
+
+We ran both libraries on the Z1 Extreme with the same benchmark executable,
+eight workers on logical CPUs 0–7, FP32 LeWM 30 epochs, S64 H3 K8 D64.
+After a 4,800-call control warmup, the order was AB BA BA AB and its
+inverse. Each visit used separate 120-call and 1,920-call processes.
+The table pools warm samples across eight visits per build.
+
+| Synchronous score, ms | Median before | Median after | p95 before | p95 after | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 2.763381 | 2.736931 | 2.842678 | 2.790802 | 7/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-kvshare.json) | 2.799688 | 2.759885 | 2.857217 | 2.797514 | 8/8 |
+
+The sustained median fell 1.42%. Every process selected candidate 26
+and checked 64 costs with maximum absolute error 0.00006104. Two-model
+score, CEM and MPPI replay matched bit for bit across 56 FP32 arrays.
+All eight short medians exceeded the 2.60 ms target. The
+[reduced work count](performance.md#native-scorer-work-counts) and
+the [conditional eight-core peak](#a-conditional-ceiling-for-zen-4)
+give a 1.220141 ms compute bound and 1.830211 ms at 1.5×.
+
 ## Five-device recheck with shared history
 
 We repeated the [earlier protocol](#five-device-recheck) at `a6d8b52`
