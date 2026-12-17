@@ -240,6 +240,8 @@ The largest partial buffer holds one 192 × 64 FP32 matrix per split.
 See the [CUDA timing comparison](results.md#fused-cuda-attention) and
 [paired CUDA and HIP measurements](results.md#shared-cuda-and-hip-mlp).
 
+### Specialized CPU scorers
+
 For the same specialized workload on macOS 15+ with a recent SDK, configure
 `-DJEPA_APPLE_SCORE=ON` and use the CPU device. The number of workers must
 divide 64. Each worker scores an independent group of candidates with
@@ -257,6 +259,15 @@ scratch allocation for its 512 key and value channels. See the [paired and
 continuous measurements](results.md#tiled-zen-4-mlp).
 Workers sleep between calls. The default ggml scorer still
 works on processors without AVX-512. The parity test skips unsupported CPUs.
+
+From `5975bbb`, neither CPU scorer allocates a separate QKV buffer.
+Accelerate writes all 768 channels to the MLP workspace before the MLP
+runs. AVX-512 writes up to two 256-channel queries per candidate to the
+action embedding workspace after both modulation projections have finished.
+The [paired CPU measurements](results.md#cpu-workspace-reuse) cover
+four Apple workers and eight Zen 4 workers.
+
+### Metal scorer
 
 On Apple Silicon enable `GGML_METAL` and `JEPA_METAL_SCORE` to test
 `--mode specialized` on `m3-max-metal`. The scorer compiles the embedded

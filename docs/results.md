@@ -69,6 +69,33 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## CPU workspace reuse
+
+The [specialized CPU scorers](performance.md#specialized-cpu-scorers)
+now allocate 64 × 3 × 768 fewer FP32 elements per context. This saves
+576 KiB of scratch capacity across all workers. The calculation excludes
+allocator overhead and does not predict the change in peak resident memory.
+
+We compared the original library A (`f9e32bd`) with B (`5975bbb`) in
+order A B, B A, B A, A B on each CPU. Both variants used the same
+executable and the five-device scoring profile. We checked the loaded
+library in each process. All 16 processes selected candidate 26 with
+maximum absolute error 0.00006104. Every median met its budget.
+
+| CPU and samples | Median of four medians (ms) | p95 range (ms) |
+| --- | ---: | ---: |
+| [M3 Max A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-reuse-f9e32bd.json) | 2.147396 | 2.211–2.297 |
+| [M3 Max B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-reuse-5975bbb.json) | 2.154573 | 2.223–2.281 |
+| [Zen 4 A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-reuse-f9e32bd.json) | 2.562535 | 2.582–2.642 |
+| [Zen 4 B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-reuse-5975bbb.json) | 2.564857 | 2.583–2.618 |
+
+Median latency increased by 0.33% on M3 Max and 0.09% on Zen 4.
+Both differences were smaller than the spread within each group.
+
+```sh
+python bench/report.py --require-target bench/results/*-reuse-*.json
+```
+
 ## Fused CUDA attention
 
 On the RTX 4090 Laptop, we compared the five-device baseline (A),
