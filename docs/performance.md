@@ -396,9 +396,9 @@ to audit the complete matrix from the repository root.
 
 ```sh
 python bench/report.py --challenge \
-    bench/results/4090-laptop-08890c9.json bench/results/z1-extreme-08890c9.json \
-    bench/results/m3-max-metal-08890c9.json bench/results/m3-max-cpu-08890c9.json \
-    bench/results/zen4-cpu-08890c9.json
+    bench/results/4090-laptop-f9e32bd.json bench/results/z1-extreme-f9e32bd.json \
+    bench/results/m3-max-metal-f9e32bd.json bench/results/m3-max-cpu-f9e32bd.json \
+    bench/results/zen4-cpu-f9e32bd.json
 ```
 
 The command requires one archive per target and four distinct specialized
@@ -414,8 +414,8 @@ From the repository root, recompute the necessary thresholds for the M3 Max
 FP32 score runs with
 
 ```sh
-python bench/compute_gap.py bench/results/apple-products-08890c9.json \
-    bench/results/m3-max-cpu-08890c9.json bench/results/m3-max-metal-08890c9.json
+python bench/compute_gap.py bench/results/apple-products-f9e32bd.json \
+    bench/results/m3-max-cpu-f9e32bd.json bench/results/m3-max-metal-f9e32bd.json
 ```
 
 The script pairs records by revision, compiler and platform. It checks the
@@ -432,12 +432,12 @@ Input changes, buffer poisoning and readback are outside product timing.
 Full score timing includes the transfers required by the API.
 
 ```sh
-python bench/compute_gap.py bench/results/cuda-products-08890c9.json \
-    bench/results/4090-laptop-08890c9.json
-python bench/compute_gap.py bench/results/hip-products-08890c9.json \
-    bench/results/z1-extreme-08890c9.json
+python bench/compute_gap.py bench/results/cuda-products-f9e32bd.json \
+    bench/results/4090-laptop-f9e32bd.json
+python bench/compute_gap.py bench/results/hip-products-f9e32bd.json \
+    bench/results/z1-extreme-f9e32bd.json
 python bench/bound.py model.gguf 64 8 --specialized avx512 --peak-gflops 1314.56 \
-    --median-ms 2.55350925 --packed-gelu
+    --median-ms 2.56076325 --packed-gelu
 ```
 
 ## Compare with v1.0.0
