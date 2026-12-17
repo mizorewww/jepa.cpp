@@ -5,6 +5,52 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Continuous scoring on five devices
+
+One specialized process per device at `20609f2` ran 7,680 synchronous
+FP32 scores on LeWM 30 epochs, Toy Square S64 H3 K8 D64. These
+[continuous diagnostics](performance.md#continuous-scoring) exclude
+the first call and three warmups. Each window below covers 960 consecutive
+calls in that same process. The [short-run gate](#five-device-grouped-hip-recheck)
+uses independent 120-call processes and a different revision.
+
+| Device | First call (ms) | Median (ms) | p95 (ms) | Median budget (ms) | Windows within budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/continuous/4090-laptop-20609f2.json) | 3.006 | 0.321206 | 0.373517 | 0.35 | 7/8 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/continuous/z1-extreme-20609f2.json) | 13.757 | 1.642992 | 1.659743 | 2.70 | 8/8 |
+| [M3 Max Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/continuous/m3-max-metal-20609f2.json) | 5.934 | 0.738875 | 2.195166 | 1.50 | 8/8 |
+| [M3 Max CPU, four workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/continuous/m3-max-cpu-20609f2.json) | 2.414 | 1.555500 | 1.637333 | 2.70 | 8/8 |
+| [Zen 4 CPU, eight workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/continuous/zen4-cpu-20609f2.json) | 6.542 | 2.704322 | 2.748683 | 2.60 | 3/8 |
+
+The first CUDA window missed 0.35 ms, then every subsequent window
+passed. Metal p95 exceeded the median budget. Zen 4 exceeded 2.60 ms
+in each of the last five windows and across the entire process.
+ROCm stayed within budget as its window medians rose from 1.514 to
+1.651 ms. These timings alone do not identify the cause of a change.
+See the separate [Zen 4 power traces](#zen-4-power-and-clocks).
+
+| Calls | CUDA | ROCm | Metal | Apple CPU | Zen 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1–960 | 0.373 | 1.514 | 0.740 | 1.555 | 2.314 |
+| 961–1,920 | 0.316 | 1.636 | 0.743 | 1.556 | 2.311 |
+| 1,921–2,880 | 0.316 | 1.641 | 0.743 | 1.556 | 2.310 |
+| 2,881–3,840 | 0.323 | 1.642 | 0.738 | 1.554 | 2.706 |
+| 3,841–4,800 | 0.321 | 1.644 | 0.724 | 1.556 | 2.724 |
+| 4,801–5,760 | 0.320 | 1.646 | 0.738 | 1.556 | 2.711 |
+| 5,761–6,720 | 0.321 | 1.648 | 0.742 | 1.553 | 2.719 |
+| 6,721–7,680 | 0.322 | 1.651 | 0.742 | 1.557 | 2.724 |
+
+Apple CPU preceded Metal. Linux ran Zen 4 on CPUs 0–7, then CUDA,
+then ROCm under the balanced profile. Each process verified 64 costs
+and selected candidate 26. Maximum absolute error was 8.392334 × 10⁻⁵.
+The ROCm library matches the [bias preload experiment](#four-channel-hip-mlp-bias-loads)
+by digest. CUDA rebuilt the common GPU source. The CPU and Metal library
+digests match the earlier short-run gate.
+
+```sh
+python bench/report.py --continuous bench/results/continuous/*-20609f2.json
+```
+
 ## Five-device grouped HIP recheck
 
 At `6e4afa2`, **20 of 20 warm medians passed** the absolute

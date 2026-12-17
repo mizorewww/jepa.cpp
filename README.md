@@ -110,6 +110,12 @@ in the separate initial process. ROCm and Metal exceeded their median
 budgets at p95. Zen 4 used one logical CPU per core and passed the short
 test. At `74e0afe`, two [7,680-call runs](https://mizorewww.github.io/jepa.cpp/results/#zen-4-power-and-clocks)
 exceeded 2.60 ms at 2.723 and 2.735 ms.
+
+In a [7,680-call check on all five devices](https://mizorewww.github.io/jepa.cpp/results/#continuous-scoring-on-five-devices)
+at `20609f2`, four full-process medians passed. Zen 4 rose from 2.314 ms
+in the first 960 calls to 2.724 ms in the last 960. Its overall median was
+2.704 ms. CUDA exceeded its median budget in the first window only.
+
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
 made it possible to rule out the goal on ROCm too.

@@ -66,6 +66,41 @@ def check_continuous_windows():
 check_continuous_windows()
 
 
+def check_continuous_archive(revision):
+    root = bench / "results"
+    seen = set()
+    for target in PROFILE["targets"]:
+        path = root / "continuous" / f"{target}-{revision}.json"
+        data = json.loads(path.read_text())
+        if data["target"] != target or data["revision"] != revision:
+            raise AssertionError("mislabeled continuous process")
+        source = "bias4-0d2256f" if target == "z1-extreme" else "6e4afa2"
+        reference = json.loads((root / f"{target}-{source}.json").read_text())
+        for key in ("compiler", "platform", "build", "executable_sha256", "driver"):
+            if data.get(key) != reference.get(key):
+                raise AssertionError(f"continuous {target} changed {key}")
+        # CUDA also rebuilt the common translation unit for the HIP change.
+        if target != "4090-laptop" and data["libjepa_sha256"] != reference["libjepa_sha256"]:
+            raise AssertionError("unexpected continuous runtime")
+        if schedule(data) != schedule(reference["series"][0]):
+            raise AssertionError("continuous dispatch or workspace changed")
+        if target == "zen4-cpu" and data["logical_cpus"] != list(range(8)):
+            raise AssertionError("incorrect continuous Zen 4 placement")
+        windows = continuous_windows(data)
+        over = {i for i, ms in enumerate(windows) if ms > data["target_ms"]}
+        expected = {"zen4-cpu": set(range(3, 8)), "4090-laptop": {0}}.get(target, set())
+        if over != expected or data["met_latency_target"] != (target != "zen4-cpu"):
+            raise AssertionError("continuous window or full-process verdict changed")
+        samples = tuple(data["samples_ms"])
+        if samples in seen:
+            raise AssertionError("duplicate continuous samples")
+        seen.add(samples)
+        print("checked", path.relative_to(root))
+
+
+check_continuous_archive("20609f2")
+
+
 def check_team_counts():
     raw = "team_runtime=0 running_ns=31,64"
     if team_counts(raw, 1, 2, runtime=True) != [[31, 64]]:
