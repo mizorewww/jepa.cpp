@@ -743,20 +743,21 @@ check_apple_schedule(
 )
 
 
+def check_apple_followup(label, old, new, previous):
+    updated = check_apple_cpu_pair(label, old, new, previous)
+    original = check_apple_cpu_pair(label + "rev", new, old, updated)
+    if original["libjepa_sha256"] != previous["libjepa_sha256"]:
+        raise AssertionError(f"incorrect reverse {label} baseline")
+    check_sustained(f"m3-max-cpu-{label}", original, updated)
+    for record in (original, updated):
+        if any(run.get("apple_prefix_rows") != [[18, 20], [33, 36]] for run in audit(record)):
+            raise AssertionError("incorrect four-worker prefix schedule")
+    return updated
+
+
 queue_score = json.loads((bench / "results/m3-max-metal-queue-9239b8a.json").read_text())
-normalized = check_apple_cpu_pair("norm64", "93193f5", "5a88aa6", queue_score)
-original = check_apple_cpu_pair("norm64rev", "5a88aa6", "93193f5", normalized)
-if original["libjepa_sha256"] != queue_score["libjepa_sha256"]:
-    raise AssertionError("incorrect reverse normalization baseline")
-check_sustained("m3-max-cpu-norm64", original, normalized)
-interleaved = check_apple_cpu_pair("chains", "ebae283", "6f5429d", normalized)
-baseline_chains = check_apple_cpu_pair("chainsrev", "6f5429d", "ebae283", interleaved)
-if baseline_chains["libjepa_sha256"] != normalized["libjepa_sha256"]:
-    raise AssertionError("incorrect reverse GELU baseline")
-check_sustained("m3-max-cpu-chains", baseline_chains, interleaved)
-for record in (original, normalized, baseline_chains, interleaved):
-    if any(run.get("apple_prefix_rows") != [[18, 20], [33, 36]] for run in audit(record)):
-        raise AssertionError("incorrect four-worker prefix schedule")
+normalized = check_apple_followup("norm64", "93193f5", "5a88aa6", queue_score)
+interleaved = check_apple_followup("chains", "ebae283", "6f5429d", normalized)
 
 
 def check_repeated_products():
