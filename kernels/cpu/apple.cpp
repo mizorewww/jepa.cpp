@@ -1,4 +1,8 @@
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include "arm/gelu.h"
+#else
 #include "gelu.h"
+#endif
 #include "score.h"
 #include <Accelerate/Accelerate.h>
 #include <dispatch/dispatch.h>
@@ -35,7 +39,11 @@ struct accelerate {
         mm(n, W, D, x, {up.weight, nullptr}, hidden);
         for (int r = 0; r < n; ++r) {
             float *row = hidden + r * W;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            neon::gelu_bias<W>(row, up.bias);
+#else
             gelu_rows(row, row, W, up.bias);
+#endif
         }
         mm(n, D, W, hidden, down, out);
     }
