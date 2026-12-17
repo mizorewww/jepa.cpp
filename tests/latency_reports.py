@@ -912,7 +912,7 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
-            if experiment in ("scratch", "tail"):
+            if experiment in ("scratch", "tail", "bias"):
                 continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
@@ -929,12 +929,21 @@ def check_cpu_workspace(target, experiment, revisions):
     if experiment == "scratch":
         check_cpu_storage(target, records)
         check_paired_duration(label, *records)
-    elif experiment == "tail":
+    elif experiment in ("tail", "bias"):
         reference = schedule(records[0]["series"][0])
         if any(schedule(row) != reference for record in records for row in audit(record)):
-            raise AssertionError("GELU experiment changed the CPU schedule")
+            raise AssertionError(f"{experiment} experiment changed the CPU schedule")
         check_paired_duration(label, *records)
-        probe = results / f"apple-products-tail-{revisions[1]}.json"
+        if experiment == "bias":
+            control = json.loads((results / "m3-max-metal-bias-3343764.json").read_text())
+            if control["libjepa_sha256"] != records[1]["libjepa_sha256"]:
+                raise AssertionError("Metal control differs from the bias library")
+            previous = json.loads((results / "m3-max-cpu-fb44f73.json").read_text())
+            if any(records[0][k] != previous[k] for k in ("libjepa_sha256", "executable_sha256")):
+                raise AssertionError("Apple bias comparison changed the baseline")
+            if reference != schedule(previous["series"][0]):
+                raise AssertionError("Apple bias comparison changed dispatch or workspace")
+        probe = results / f"apple-products-{experiment}-{revisions[1]}.json"
         limits(json.loads(probe.read_text()), records[1])
     else:
         check_sustained(label, *records, reverse_repeat=True)
@@ -1263,6 +1272,7 @@ for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "scratch", ("58be583", "5ab3f21"))
 
 
+check_cpu_workspace("m3-max-cpu", "bias", ("dfa36c1", "3343764"))
 check_cpu_workspace("m3-max-cpu", "tail", ("e584d11", "b78fa04"))
 
 

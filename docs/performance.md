@@ -1012,8 +1012,8 @@ From the repository root, recompute the necessary thresholds for the M3 Max
 FP32 score runs with
 
 ```sh
-python bench/compute_gap.py bench/results/apple-products-beadd36.json \
-    bench/results/m3-max-cpu-beadd36.json bench/results/m3-max-metal-beadd36.json
+python bench/compute_gap.py bench/results/apple-products-bias-3343764.json \
+    bench/results/m3-max-cpu-bias-3343764.json bench/results/m3-max-metal-bias-3343764.json
 ```
 
 The script pairs records by revision, compiler and platform. It checks the

@@ -5,6 +5,51 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Shared Apple projection bias loop
+
+At `3343764` the CPU scorer uses one strided FP32 loop for dense rows,
+the key/value slice of every frame and the last query of each candidate.
+A separate test checks unaligned storage and untouched query slots.
+The loop keeps Clang from duplicating vector code and alias checks
+across the 16 and 20 row MLPs. With Apple clang 21.0.0 in Release mode,
+`size` reported 75,108 → 50,236 bytes of `__TEXT` in
+`CMakeFiles/jepa.dir/kernels/cpu/apple.cpp.o`. The shared library
+shrank from 342,864 to 326,224 bytes. These sizes depend on the build.
+The four-worker private workspace stayed at 3,465,216 bytes.
+
+The [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-bias-dfa36c1.json) matches the earlier
+[five-device run](#five-device-hip-recheck) by library and executable
+digest. The [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-bias-3343764.json) used the same
+benchmark, FP32 LeWM S64 H3 K8 D64 inputs and dispatch. Pooling calls
+per build gives the following results. Wins compare adjacent process medians.
+
+| Calls per build | Baseline median / p95 (ms) | Shared loop median / p95 (ms) | Wins |
+| --- | ---: | ---: | ---: |
+| 8 × 120 | 1.573688 / 1.668542 | 1.567562 / 1.654625 | 5/8 |
+| [8 × 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-bias.json) | 1.561792 / 1.651875 | 1.562750 / 1.648958 | 4/8 |
+
+The short median fell 0.39% and the sustained median rose 0.06%.
+The benefit is smaller code. There was no consistent speedup.
+All scores selected candidate 26 and the maximum CPU error was
+6.8664551 × 10⁻⁵. Two models, seven worker counts and score,
+CEM and MPPI replays gave 98 bitwise identical arrays.
+
+In two ABBA-ordered runs per build of `test-apple-mlp --profile`,
+the 16-row median increased from 23.791–23.875 to 25.291–25.875 µs.
+The 48-row median increased from 56.875–57.041 to 57.375–58.292 µs.
+The largest absolute error across all four shapes was 5.628 × 10⁻⁶.
+
+The fastest of four [product probes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-bias-3343764.json)
+reached 1,974 GFLOP/s on four workers. This tightens the necessary
+1.5× limit to 1.223196 ms. All eight CPU short medians missed it.
+The [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-bias-3343764.json) also missed
+its 0.562641 ms limit with a median of process medians of 0.738895 ms.
+The throughput probes vary across runs, so do not attribute these
+changes in the limits to the bias loop.
+
+Repeat the [paired CPU protocol](performance.md#paired-cpu-measurements)
+with `--name bias --before dfa36c1 build-before --after 3343764 build-after`.
+
 ## Five-device HIP recheck
 
 At `fb44f73`, **20 of 20 warm medians passed** the absolute
