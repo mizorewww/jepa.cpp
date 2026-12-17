@@ -3,6 +3,9 @@
 using namespace jepa::runtime;
 
 int main() {
+    if (!native_score(parse_policy("persistent")) || !native_score(parse_policy("specialized")) ||
+        native_score(parse_policy("resident")) || native_score(policy::automatic))
+        return 8;
     const score_shape target{64, 3, 3, 8, 2, 64, true, true};
     for (auto gpu : {classify("CUDA"), classify("ROCm")}) {
         auto check = [&](score_shape s) { return graph_steps(policy::automatic, gpu, false, s); };

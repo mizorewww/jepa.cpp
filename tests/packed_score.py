@@ -1,5 +1,6 @@
 """Compare native packed Metal projections to independently decoded weights."""
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -48,6 +49,15 @@ with TemporaryDirectory() as tmp:
     for encoding in ("f16", "q8_0", "q4_0"):
         packed = Path(tmp) / f"{encoding}.gguf"
         convert_bundle(bundle, packed, quant_type=encoding)
+        os.environ["JEPA_SCORE_MODE"] = "persistent"
+        try:
+            score(packed, samples[:1])
+        except jepa.JepaError as exc:
+            assert "persistent scoring requires FP32 Metal" in str(exc)
+        else:
+            raise AssertionError(f"persistent accepted {encoding}")
+        finally:
+            os.environ["JEPA_SCORE_MODE"] = "specialized"
         expand(packed, f32, decoded)
         expected = score(decoded, samples)
         actual = score(packed, samples)

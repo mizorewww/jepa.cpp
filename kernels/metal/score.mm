@@ -1,7 +1,9 @@
 #include "../common/score.h"
 #include "jepa-metal-source.h"
+#include "rollout.h"
 #import <Metal/Metal.h>
 #include <cstring>
+#include <new>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -27,6 +29,9 @@ struct metal_score final : scorer {
         draw, update;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
+    pipeline rollout = nil;
+    buffer rollout_data;
+    unsigned rollout_threads = 0;
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
@@ -81,7 +86,37 @@ struct metal_score final : scorer {
             upload(a.bias, n);
     }
     buffer get(const float *p) { return weights.at(p); }
-    explicit metal_score(const predictor64 &weights) : w(weights) {
+    void pack_rollout() {
+        rollout_data = alloc(sizeof(rollout_weights) / sizeof(float), true);
+        auto &r = *new (rollout_data.contents) rollout_weights;
+        auto copy = [](auto &dst, const float *src) { std::memcpy(dst, src, sizeof(dst)); };
+        auto mlp = [&](rollout_mlp &dst, affine up, affine down) {
+            copy(dst.up, up.weight);
+            copy(dst.bias, up.bias);
+            for (unsigned i = 0; i < W; ++i)
+                for (unsigned j = 0; j < D; ++j)
+                    dst.down[i * D + j] = down.weight[j * W + i];
+            copy(dst.output_bias, down.bias);
+        };
+        copy(r.position, w.position);
+        for (unsigned l = 0; l < 2; ++l) {
+            auto &dst = r.blocks[l];
+            const auto &b = w.block[l];
+            copy(dst.modulation_bias, b.modulation.bias);
+            copy(dst.attention_gain, b.attention_norm.weight);
+            copy(dst.attention_bias, b.attention_norm.bias);
+            copy(dst.qkv, b.qkv.weight);
+            copy(dst.projection, b.projection.weight);
+            copy(dst.projection_bias, b.projection.bias);
+            copy(dst.mlp_gain, b.mlp_norm.weight);
+            copy(dst.mlp_bias, b.mlp_norm.bias);
+            mlp(dst.mlp, b.up, b.down);
+        }
+        mlp(r.head, w.up, w.down);
+        copy(r.gain, w.norm.weight);
+        copy(r.bias, w.norm.bias);
+    }
+    explicit metal_score(const predictor64 &weights, bool persistent) : w(weights) {
         @autoreleasepool {
             device = MTLCreateSystemDefaultDevice();
             queue = [device newCommandQueue];
@@ -95,10 +130,11 @@ struct metal_score final : scorer {
                 options.fastMathEnabled = NO;
             }
             NSError *error = nil;
-            auto lib =
-                [device newLibraryWithSource:[NSString stringWithUTF8String:jepa_metal_source]
-                                     options:options
-                                       error:&error];
+            NSString *source = [NSString stringWithUTF8String:jepa_metal_source];
+            if (persistent)
+                source = [source
+                    stringByAppendingString:[NSString stringWithUTF8String:jepa_metal_rollout]];
+            auto lib = [device newLibraryWithSource:source options:options error:&error];
             if (!lib)
                 fail(error);
             auto compile = [&](NSString *name) {
@@ -113,6 +149,14 @@ struct metal_score final : scorer {
             };
             prepare = compile(@"prepare");
             product = compile(@"product");
+            if (persistent) {
+                rollout = compile(@"persistent_rollout");
+                rollout_threads = 512;
+                while (rollout_threads > rollout.maxTotalThreadsPerThreadgroup)
+                    rollout_threads /= 2;
+                if (rollout_threads < 32)
+                    fail(nil);
+            }
             packed_product = compile(@"packed_product");
             fused_mlp = compile(@"fused_mlp");
             activate = compile(@"activate");
@@ -135,13 +179,16 @@ struct metal_score final : scorer {
             if (w.up.format != encoding::f32 || w.down.format != encoding::f32)
                 hidden = alloc(H * B * W);
             proj = alloc(H * B * D * splits);
-            upload(w.position, H * D);
+            if (!persistent)
+                upload(w.position, H * D);
             layer(w.action_in, D, 2);
             layer(w.action_out, D, D);
             for (unsigned l = 0; l < 2; ++l) {
                 const auto &b = w.block[l];
                 mod[l] = alloc(T * B * 384);
                 layer(b.modulation, 384, D);
+                if (persistent)
+                    continue;
                 layer(b.attention_norm, D, 1);
                 layer(b.qkv, 768, D);
                 layer(b.projection, D, 256);
@@ -150,6 +197,10 @@ struct metal_score final : scorer {
                     hidden = alloc(H * B * W);
                 layer(b.up, W, D);
                 layer(b.down, D, W, b.up.format == encoding::f32);
+            }
+            if (persistent) {
+                pack_rollout();
+                return;
             }
             layer(w.norm, D, 1);
             layer(w.up, W, D);
@@ -203,6 +254,14 @@ struct metal_score final : scorer {
         bias(enc, act, w.action_out, T * B, D);
         for (int l = 0; l < 2; ++l)
             mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
+        if (rollout) {
+            bind(enc, rollout,
+                 {rollout_data, input, history, mod[0], mod[1], state, h, qkv, mixed, proj, cost});
+            [enc setBytes:&splits length:sizeof(splits) atIndex:11];
+            [enc dispatchThreadgroups:MTLSizeMake(B / 8, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(rollout_threads, 1, 1)];
+            return;
+        }
         for (unsigned t = 0; t < 8; ++t) {
             for (unsigned l = 0; l < 2; ++l) {
                 auto &b = w.block[l];
@@ -295,7 +354,7 @@ struct metal_score final : scorer {
     }
 };
 } // namespace
-std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights) {
-    return std::make_unique<metal_score>(weights);
+std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights, bool persistent) {
+    return std::make_unique<metal_score>(weights, persistent);
 }
 } // namespace jepa::kernels

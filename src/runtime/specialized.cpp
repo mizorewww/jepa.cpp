@@ -62,12 +62,15 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
                 (ctx.fp32 || ctx.device == device::metal) && !m.token && !m.ac && !m.residual &&
                 !m.silu,
             "unsupported specialized score shape or model");
+    const bool persistent = ctx.score_mode == policy::persistent;
+    require(!persistent || (ctx.fp32 && ctx.device == device::metal),
+            "persistent scoring requires FP32 Metal");
     if (ctx.scorer)
         return *ctx.scorer;
 #ifdef JEPA_METAL_SCORE
     if (ctx.device == device::metal && std::string_view(ggml_backend_dev_name(
                                            ggml_backend_get_device(ctx.backend.get()))) == "MTL0")
-        ctx.scorer = make_metal_scorer(map_predictor(ctx.model.tensors));
+        ctx.scorer = make_metal_scorer(map_predictor(ctx.model.tensors), persistent);
 #endif
 #ifdef JEPA_AVX512
     if (ctx.device == device::cpu && has_avx512())
@@ -83,7 +86,8 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
 #endif
     require(ctx.scorer != nullptr, "specialized score unavailable for this build or device");
     if (ctx.trace)
-        std::fprintf(stderr, "jepa: executor=specialized batch=64 history=3 graph_steps=8\n");
+        std::fprintf(stderr, "jepa: executor=%s batch=64 history=3 graph_steps=8\n",
+                     persistent ? "persistent" : "specialized");
     return *ctx.scorer;
 }
 } // namespace jepa::runtime

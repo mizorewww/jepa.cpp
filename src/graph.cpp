@@ -41,7 +41,7 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         supported = supported || device == jepa::runtime::device::cuda ||
                     device == jepa::runtime::device::hip;
 #endif
-        require(!device_plan || (supported && score_mode == jepa::runtime::policy::specialized),
+        require(!device_plan || (supported && jepa::runtime::native_score(score_mode)),
                 "resident planning requires a specialized GPU scorer");
     }
     trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;

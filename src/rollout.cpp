@@ -334,7 +334,7 @@ int jepa_score(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input
                     candidates.size % product(costs.size, c.action_dim) == 0,
                 "invalid scoring buffer size");
         const size_t k = candidates.size / costs.size / c.action_dim;
-        if (ctx->score_mode == jepa::runtime::policy::specialized) {
+        if (jepa::runtime::native_score(ctx->score_mode)) {
             jepa::runtime::specialized(*ctx, h, costs.size, k)
                 .score(states.data, past.data, candidates.data, goal.data, costs.data);
             return;

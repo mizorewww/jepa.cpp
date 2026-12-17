@@ -151,6 +151,10 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
     add_test(NAME score_oracle COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/bench/score_reference.py ${special}/bundle 64 8 ${special}/oracle.bin)
     set_tests_properties(score_oracle PROPERTIES FIXTURES_REQUIRED score_model FIXTURES_SETUP score_oracle)
+    add_test(NAME reject_persistent_cpu COMMAND ${CMAKE_COMMAND} -E env JEPA_SCORE_MODE=persistent
+        $<TARGET_FILE:jepa-bench> ${special}/model.gguf CPU 4 64 8 5)
+    set_tests_properties(reject_persistent_cpu PROPERTIES FIXTURES_REQUIRED score_model
+        PASS_REGULAR_EXPRESSION "persistent scoring requires FP32 Metal")
     function(check_scorer device threads)
         add_test(NAME score_${device} COMMAND ${CMAKE_COMMAND} -E env JEPA_SCORE_MODE=specialized
             JEPA_TRACE_DISPATCH=1 NVIDIA_TF32_OVERRIDE=0 $<TARGET_FILE:jepa-bench>
@@ -166,6 +170,10 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
     endif()
     if(APPLE AND JEPA_METAL_SCORE)
         check_scorer(MTL0 1)
+        add_test(NAME score_persistent COMMAND ${CMAKE_COMMAND} -E env JEPA_SCORE_MODE=persistent
+            JEPA_TRACE_DISPATCH=1 $<TARGET_FILE:jepa-bench>
+            ${special}/model.gguf MTL0 1 64 8 5 ${special}/oracle.bin)
+        set_tests_properties(score_persistent PROPERTIES FIXTURES_REQUIRED score_oracle)
     endif()
     if(JEPA_GPU_SCORE AND GGML_CUDA)
         check_scorer(CUDA0 1)
@@ -181,7 +189,13 @@ if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LI
     add_test(NAME metal_packed_score COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         JEPA_SCORE_MODE=specialized
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packed_score.py ${special}/bundle)
-    set_tests_properties(metal_planning metal_packed_score PROPERTIES FIXTURES_REQUIRED score_model)
+    add_test(NAME persistent_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        JEPA_SCORE_MODE=persistent JEPA_PLAN_MODE=resident
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf MTL0)
+    add_test(NAME persistent_inputs COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/persistent_score.py ${special}/model.gguf)
+    set_tests_properties(metal_planning metal_packed_score persistent_planning persistent_inputs
+        PROPERTIES FIXTURES_REQUIRED score_model)
 endif()
 
 if(JEPA_GPU_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
