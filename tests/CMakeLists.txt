@@ -24,6 +24,10 @@ add_executable(test-attention short_attention.cpp)
 target_compile_features(test-attention PRIVATE cxx_std_17)
 add_test(NAME short_attention COMMAND test-attention)
 
+add_executable(test-normalize normalize.cpp)
+target_compile_features(test-normalize PRIVATE cxx_std_17)
+add_test(NAME normalize COMMAND test-normalize)
+
 add_executable(test-gelu gelu.cpp)
 if(jepa_native_x86)
     set_source_files_properties(gelu.cpp PROPERTIES COMPILE_OPTIONS "-march=native")

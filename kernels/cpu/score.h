@@ -10,17 +10,27 @@ namespace jepa::kernels::cpu {
 inline constexpr int D = 64, H = 3, K = 8, T = 10, W = 2048;
 inline void normalize(const float *x, float *out, float eps) {
     float sum[8]{};
-    for (int j = 0; j < D; ++j)
-        sum[j % 8] += x[j];
+    // Expose the eight independent accumulators to the vectorizer without
+    // changing either the order within a lane or the final scalar reduction.
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+    for (int j = 0; j < D; j += 8)
+        for (int lane = 0; lane < 8; ++lane)
+            sum[lane] += x[j + lane];
     float mean = 0;
     for (float a : sum)
         mean += a;
     mean /= D;
     float ss[8]{};
-    for (int j = 0; j < D; ++j) {
-        const float d = x[j] - mean;
-        ss[j % 8] += d * d;
-    }
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+    for (int j = 0; j < D; j += 8)
+        for (int lane = 0; lane < 8; ++lane) {
+            const float d = x[j + lane] - mean;
+            ss[lane] += d * d;
+        }
     float var = 0;
     for (float s : ss)
         var += s;
