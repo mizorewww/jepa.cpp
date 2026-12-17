@@ -162,6 +162,11 @@ for path in sorted((bench / "results").glob("*.json")):
             check_rejection(record, metal_indirect_commands=125)
             check_rejection(record, metal_qkv_queries=4)
             check_rejection(record, mode="persistent", trace=trace)
+        if record["target"] == "m3-max-cpu" and record["mode"] == "specialized":
+            for value in (8.0, True, 6, 9, 10):
+                check_rejection(record, apple_attention_pairs=value)
+        else:
+            check_rejection(record, apple_attention_pairs=8)
         check_rejection(record, best=8)
         check_rejection(record, model_sha256="0" * 64)
     print("checked", path.name)
@@ -619,6 +624,40 @@ def check_apple_cpu_pair(label, old, new, previous):
         if products[key] != after[key]:
             raise AssertionError(f"unmatched {label} product {key}")
     return after
+
+
+def check_apple_last_row():
+    results = bench / "results"
+    old, new = "5ae508a", "6d73e1e"
+    previous = json.loads((results / f"m3-max-cpu-causal-{old}.json").read_text())
+    candidate = check_apple_cpu_pair("lastrow", old, new, previous)
+    check_pairs("m3-max-cpu", "lastrowrev", new, old)
+    for rev, ref in ((old, previous), (new, candidate)):
+        for label in ("lastrow", "lastrowrev"):
+            path = results / f"m3-max-cpu-{label}-{rev}.json"
+            data = json.loads(path.read_text())
+            if data["libjepa_sha256"] != ref["libjepa_sha256"]:
+                raise AssertionError("incorrect Apple attention binary")
+            for run in audit(data):
+                if run.get("apple_attention_pairs") != (8 if rev == new else None):
+                    raise AssertionError("incorrect Apple attention count")
+
+    product = json.loads((results / f"apple-products-lastrow-{new}.json").read_text())
+    full = deepcopy(candidate)
+    for run in full["series"]:
+        del run["apple_attention_pairs"]
+    ratio = limits(product, candidate)[0] / limits(product, full)[0]
+    if not math.isclose(ratio, 1_783_791_616 / 1_784_840_192):
+        raise AssertionError("incorrect Apple attention work ratio")
+    full["series"][0]["apple_attention_pairs"] = 8
+    try:
+        limits(product, full)
+    except ValueError:
+        return
+    raise AssertionError("mixed attention counts accepted")
+
+
+check_apple_last_row()
 
 
 neon = check_apple_cpu_pair("neon", "f0a92e3", "8a68712", rotated)
