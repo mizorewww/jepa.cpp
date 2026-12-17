@@ -1,4 +1,4 @@
-"""Require bitwise replay of FP32 CPU scores and iterative host plans across two builds."""
+"""Require bitwise replay of FP32 scores and iterative plans across two builds."""
 
 import argparse
 import os
@@ -17,7 +17,11 @@ WORKERS = (1, 2, 4, 8, 16, 32, 64) if platform.system() == "Darwin" else (1, 2, 
 ITERATIONS = (1, 3, 32)
 
 
-def capture(library, models, output):
+def workers(device):
+    return WORKERS if device == "CPU" else (1,)
+
+
+def capture(library, models, output, device):
     rng = np.random.default_rng(42)
     samples = [
         tuple(
@@ -28,9 +32,10 @@ def capture(library, models, output):
     ]
     states, past, _, goal = samples[0]
     arrays = {}
+    threads = 4 if device == "CPU" else 1
     for i, path in enumerate(models):
-        with jepa.Model(path, device="CPU", threads=4, lib_path=library) as model:
-            for n in WORKERS:
+        with jepa.Model(path, device=device, threads=threads, lib_path=library) as model:
+            for n in workers(device):
                 with model.context(threads=n) as ctx:
                     key = f"model_{i}_workers_{n}"
                     arrays[f"{key}_scores"] = np.stack([ctx.score(*args) for args in samples])
@@ -71,6 +76,9 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("models", nargs="+", type=Path)
+    parser.add_argument(
+        "--device", default="CPU", help="CPU uses host plans, GPUs use resident plans"
+    )
     args = parser.parse_args()
     # Separate processes keep the two runtimes and their dependent libraries isolated.
     with tempfile.TemporaryDirectory() as temp:
@@ -79,7 +87,7 @@ def main():
             env = dict(
                 os.environ,
                 JEPA_SCORE_MODE="specialized",
-                JEPA_PLAN_MODE="host",
+                JEPA_PLAN_MODE="host" if args.device == "CPU" else "resident",
                 JEPA_TRACE_DISPATCH="1",
             )
             result = subprocess.run(
@@ -89,6 +97,7 @@ def main():
                     "--capture",
                     library.resolve(strict=True),
                     output,
+                    args.device,
                     *args.models,
                 ],
                 env=env,
@@ -96,18 +105,21 @@ def main():
                 text=True,
             )
             trace = "jepa: executor=specialized batch=64 history=3 graph_steps=8"
+            expected = len(workers(args.device)) * len(args.models)
             if (
                 result.returncode
-                or result.stderr.splitlines().count(trace) != len(WORKERS) * len(args.models)
+                or result.stderr.splitlines().count(trace) != expected
                 or "executor=ggml" in result.stderr
             ):
-                raise RuntimeError(f"specialized CPU replay failed for {library}\n{result.stderr}")
+                raise RuntimeError(
+                    f"specialized {args.device} replay failed for {library}\n{result.stderr}"
+                )
         with np.load(files[0]) as before, np.load(files[1]) as after:
             compare(before, after)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--capture"]:
-        capture(sys.argv[2], sys.argv[4:], sys.argv[3])
+        capture(sys.argv[2], sys.argv[5:], sys.argv[3], sys.argv[4])
     else:
         main()
