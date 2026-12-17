@@ -39,10 +39,18 @@ def audit(record):
         if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
             raise ValueError("invalid score summary")
         mode = run["mode"]
-        if mode not in {"auto", "step", "resident", "specialized"}:
+        if mode not in {"auto", "step", "resident", "specialized", "persistent"}:
             raise ValueError("invalid score mode")
-        executor = "specialized" if mode == "specialized" else "ggml"
-        steps = {"step": [1], "auto": [1, 8], "resident": [8], "specialized": [8]}[mode]
+        if mode == "persistent" and record["target"] != "m3-max-metal":
+            raise ValueError("persistent scoring requires FP32 Metal")
+        executor = mode if mode in {"specialized", "persistent"} else "ggml"
+        steps = {
+            "step": [1],
+            "auto": [1, 8],
+            "resident": [8],
+            "specialized": [8],
+            "persistent": [8],
+        }[mode]
         expected = {
             f"jepa: executor={executor} batch=64 history=3 graph_steps={n}"
             for n in steps

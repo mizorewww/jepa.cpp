@@ -52,7 +52,7 @@ def limits(product_record, score_record):
     blocks = 6 * 64 * 768 + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     work = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
     runs = audit(score_record)
-    if any(r["mode"] != "specialized" for r in runs):
+    if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
     upper_ms = work / (1e6 * rates[kind])
     return 1.5 * upper_ms, [r["median_ms"] / upper_ms for r in runs]

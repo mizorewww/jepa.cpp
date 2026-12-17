@@ -35,6 +35,12 @@ for path in sorted((bench / "results").glob("*.json")):
         check_rejection(record, median_ms=float("nan"))
         check_rejection(record, met_latency_target=not run["met_latency_target"])
         check_rejection(record, trace=["jepa: executor=unknown"])
+        trace = ["jepa: executor=persistent batch=64 history=3 graph_steps=8"]
+        if record["target"] == "m3-max-metal":
+            audit(record | {"mode": "persistent", "trace": trace})
+            check_rejection(record, mode="specialized", trace=trace)
+        else:
+            check_rejection(record, mode="persistent", trace=trace)
         check_rejection(record, best=8)
         check_rejection(record, model_sha256="0" * 64)
     print("checked", path.name)

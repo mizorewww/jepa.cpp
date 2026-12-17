@@ -29,10 +29,14 @@ def main():
         "--revision", required=True, help="commit used to build the executable"
     )
     parser.add_argument(
-        "--mode", choices=["auto", "step", "resident", "specialized"], default="auto"
+        "--mode",
+        choices=["auto", "step", "resident", "specialized", "persistent"],
+        default="auto",
     )
     parser.add_argument("--require-target", action="store_true")
     args = parser.parse_args()
+    if args.mode == "persistent" and args.target != "m3-max-metal":
+        parser.error("persistent scoring requires FP32 Metal")
     for key in ("model", "reference"):
         if digest(getattr(args, key)) != profile[key + "_sha256"]:
             parser.error(f"{key} SHA-256 does not match the frozen profile")
