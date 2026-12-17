@@ -180,6 +180,12 @@ template <bool last> __global__ void attention(const float *qkv, float *out) {
     const float *base = qkv + (row % B) * 768 + head * D + lane;
     const float *q = base + t * B * 768;
     const int i = row * 256 + head * D + lane;
+    if (!last && t == 0) {
+        // Q0 is absent. Its only visible value has probability one.
+        out[i] = base[512];
+        out[i + 32] = base[512 + 32];
+        return;
+    }
     gpu::mix<B * 768>(q, base + 256, base + 512, t, out + i);
 }
 #endif
@@ -245,7 +251,7 @@ struct gpu_score final : scorer {
                                                    b.modulation.bias, b.attention_norm, w.position,
                                                    v.history, nullptr, nullptr, t);
 #ifdef __HIPCC__
-        gpu::tiled_projection<768, D, 1>
+        gpu::tiled_projection<768, D, 1, false, false, last ? 2 : 1>
             <<<dim3(768 / 32, H * B / 32), 64, 0, stream>>>(v.h, b.qkv.weight, v.qkv, H * B);
         attention<last><<<rows, 128, 0, stream>>>(v.qkv, v.mixed);
 #else
@@ -446,6 +452,8 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__
         std::fprintf(stderr, "jepa: cuda qkv_queries=3\n");
+#else
+        std::fprintf(stderr, "jepa: hip qkv_queries=3\n");
 #endif
     }
     return result;
