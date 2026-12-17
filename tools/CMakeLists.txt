@@ -2,7 +2,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
 add_executable(jepa-bench bench.cpp)
 target_compile_features(jepa-bench PRIVATE cxx_std_17)
-target_link_libraries(jepa-bench PRIVATE jepa)
+target_link_libraries(jepa-bench PRIVATE jepa ${CMAKE_DL_LIBS})
 add_executable(jepa-cli infer.cpp)
 target_compile_features(jepa-cli PRIVATE cxx_std_17)
 target_link_libraries(jepa-cli PRIVATE jepa)

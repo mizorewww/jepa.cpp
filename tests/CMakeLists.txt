@@ -131,6 +131,16 @@ if(JEPA_PARITY)
         add_test(NAME checked_bench COMMAND jepa-bench ${sample}/model.gguf CPU
             2 64 8 3 ${sample}/bench-reference.bin)
         set_tests_properties(checked_bench PROPERTIES FIXTURES_REQUIRED "reference;score_reference")
+        if(BUILD_SHARED_LIBS AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+            set_tests_properties(checked_bench PROPERTIES
+                ENVIRONMENT "JEPA_BENCH_EXPECT_LIBRARY=$<TARGET_FILE:jepa>"
+                PASS_REGULAR_EXPRESSION "verified_library=1")
+            add_test(NAME wrong_bench_library COMMAND ${CMAKE_COMMAND} -E env
+                JEPA_BENCH_EXPECT_LIBRARY=$<TARGET_FILE:jepa-bench> $<TARGET_FILE:jepa-bench>
+                ${sample}/model.gguf CPU 2 64 8 3)
+            set_tests_properties(wrong_bench_library PROPERTIES FIXTURES_REQUIRED reference
+                PASS_REGULAR_EXPRESSION "unexpected scoring library")
+        endif()
         add_test(NAME cli COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:jepa-cli> ${sample})
         set_tests_properties(cli PROPERTIES FIXTURES_REQUIRED reference)

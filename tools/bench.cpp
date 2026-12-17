@@ -16,7 +16,9 @@
 #include <string>
 #include <vector>
 #if defined(__APPLE__) || defined(__linux__)
+#include <dlfcn.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #endif
 
 using clock_type = std::chrono::steady_clock;
@@ -93,6 +95,19 @@ int main(int argc, char **argv) try {
         if (!input.seekg(0).read(reinterpret_cast<char *>(reference.data()), s * sizeof(float)))
             throw std::runtime_error("cannot read reference costs");
     }
+#if defined(__APPLE__) || defined(__linux__)
+    // Check the library that actually supplies the timed API, before starting
+    // any measurements. A loader override can silently select a different build.
+    if (const char *expected = std::getenv("JEPA_BENCH_EXPECT_LIBRARY")) {
+        Dl_info info{};
+        struct stat loaded{}, requested{};
+        if (!dladdr(reinterpret_cast<const void *>(&jepa_score), &info) || !info.dli_fname ||
+            stat(info.dli_fname, &loaded) || stat(expected, &requested) ||
+            loaded.st_dev != requested.st_dev || loaded.st_ino != requested.st_ino)
+            throw std::runtime_error("unexpected scoring library");
+        std::puts("verified_library=1");
+    }
+#endif
     auto start = clock_type::now();
     jepa_model *raw = nullptr;
     check(jepa_model_load(argv[1], &raw));

@@ -33,6 +33,13 @@ def main():
     source.write_text(
         "#include <cstdio>\n#include <cstdlib>\n" + text.replace(marker, marker + TRACE)
     )
+    cmake = args.export / "CMakeLists.txt"
+    cmake.write_text(
+        cmake.read_text().replace(
+            "target_link_libraries(jepa-bench PRIVATE jepa)",
+            "target_link_libraries(jepa-bench PRIVATE jepa ${CMAKE_DL_LIBS})",
+        )
+    )
     shutil.copyfile(root / "tools/bench.cpp", args.export / "tools/bench.cpp")
 
 
