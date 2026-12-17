@@ -126,6 +126,12 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")
+        if "metal_fixed_products" in run:
+            count = run["metal_fixed_products"]
+            if (run.get("metal_condition_pipelines") != 5
+                    or run.get("metal_indirect_commands") != 118
+                    or type(count) is not int or count != 35):
+                raise ValueError("unexpected Metal fixed projection count")
         if "metal_condition_pipelines" in run:
             count = run["metal_condition_pipelines"]
             if (mode != "specialized" or run.get("metal_qkv_queries") != 4

@@ -1,5 +1,6 @@
 #include "../bench/kernels/metal_profile.h"
 #include "../kernels/metal/mlp.h"
+#include "../kernels/metal/projection.h"
 #include "jepa-metal-source.h"
 #import <Metal/Metal.h>
 #include <algorithm>
@@ -16,7 +17,8 @@ jepa::bench::metal_profile profile;
 // The scorer stores partial dot products as [partition, row, output]. Check
 // each partition independently so an ordering error cannot cancel in the sum.
 void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsigned rows,
-           unsigned parts, unsigned skipped = 0, unsigned groups = 0, unsigned channels = 0) {
+           unsigned parts, unsigned skipped = 0, unsigned groups = 0, unsigned channels = 0,
+           bool fixed = false) {
     constexpr unsigned guard = 64;
     const unsigned width = skipped ? 768 : channels ? channels : 64;
     const unsigned inner = skipped || channels ? 64 : 256;
@@ -61,7 +63,8 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
                         unsigned shape[] = {rows, width, inner,
                                             groups ? unsigned(skipped == 2)
                                                    : (skipped ? 0u : parts)};
-                        [enc setBytes:shape length:sizeof(shape) atIndex:3];
+                        if (!fixed)
+                            [enc setBytes:shape length:sizeof(shape) atIndex:3];
                     });
         for (unsigned i = 0; i < guard; ++i)
             if ((result - guard)[i] != sentinel || result[count + i] != sentinel)
@@ -605,13 +608,27 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         if (!queue || !ps || ps.threadExecutionWidth != 32)
             throw std::runtime_error(err ? err.localizedDescription.UTF8String
                                          : "Metal unavailable");
-        for (unsigned rows : {64u, 192u})
-            for (unsigned parts : {1u, 4u, 8u})
-                check(queue, ps, rows, parts);
-        check(queue, ps, 192, 1, 0, 0, 768);
-        check(queue, ps, 192, 1, 2);
-        for (unsigned channels : {64u, 384u})
-            check(queue, ps, 640, 1, 0, 0, channels);
+        if (!profile.enabled) {
+            for (unsigned rows : {64u, 192u})
+                for (unsigned parts : {1u, 4u, 8u})
+                    check(queue, ps, rows, parts);
+            check(queue, ps, 192, 1, 0, 0, 768);
+            check(queue, ps, 192, 1, 2);
+            for (unsigned channels : {64u, 384u})
+                check(queue, ps, 640, 1, 0, 0, channels);
+        }
+        for (const auto &shape : jepa::kernels::metal::projections) {
+            auto fn = jepa::kernels::metal::fixed_product(lib, shape, &err);
+            if (!fn)
+                throw std::runtime_error(err ? err.localizedDescription.UTF8String
+                                             : "missing fixed product");
+            auto fixed = [device newComputePipelineStateWithFunction:fn error:&err];
+            if (!fixed || fixed.threadExecutionWidth != 32)
+                throw std::runtime_error("missing Metal fixed product");
+            auto [rows, width, inner, parts] = shape;
+            check(queue, fixed, rows, parts ? parts : 1, parts ? 0 : 2, 0, inner == 64 ? width : 0,
+                  true);
+        }
         auto wrapper = [lib newFunctionWithName:@"test_rollout_product"];
         if (!wrapper)
             throw std::runtime_error("missing Metal rollout projection");

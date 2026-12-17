@@ -31,9 +31,8 @@ inline float unpack_value(device const uchar *w, uint idx, uint format) {
 }
 
 template <bool packed>
-inline void multiply(device const float *x, device const uchar *w, device float *out,
-                     constant uint4 &shape, uint3 group, uint lane, uint format,
-                     threadgroup float *tile) {
+inline void multiply(device const float *x, device const uchar *w, device float *out, uint4 shape,
+                     uint3 group, uint lane, uint format, threadgroup float *tile) {
     const uint m = shape.x, n = shape.y, k = shape.z, splits = max(1u, shape.w);
     if (!shape.w) {
         // Block two reads Q only for frame 2. Preserve the [3,B,768]
@@ -81,6 +80,14 @@ inline void multiply(device const float *x, device const uchar *w, device float 
 kernel void product(device const float *x, device const uchar *w, device float *out,
                     constant uint4 &shape, uint3 group [[threadgroup_position_in_grid]]) {
     multiply<false>(x, w, out, shape, group, 0, 0, nullptr);
+}
+
+// Specialize the six FP32 shapes used by the recorded scorer. The dense
+// product above still accepts dynamic shapes for the fallback and probe.
+constant uint4 fixed_shape [[function_constant(0)]];
+kernel void fixed_product(device const float *x, device const uchar *w, device float *out,
+                          uint3 group [[threadgroup_position_in_grid]]) {
+    multiply<false>(x, w, out, fixed_shape, group, 0, 0, nullptr);
 }
 
 kernel void packed_product(device const float *x, device const uchar *w, device float *out,

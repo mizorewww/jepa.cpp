@@ -1,6 +1,7 @@
 #include "../common/score.h"
 #include "jepa-metal-source.h"
 #include "mlp.h"
+#include "projection.h"
 #include "rollout.h"
 #import <Metal/Metal.h>
 #ifdef JEPA_METAL_TIMING
@@ -15,6 +16,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 namespace jepa::kernels {
@@ -64,7 +66,7 @@ struct recorded_score {
     // The set belongs to this scorer's private queue, never to shared pipelines.
     id residency = nil;
     buffer constants = nil;
-    unsigned count = 0, bytes = 0;
+    unsigned count = 0, bytes = 0, fixed_products = 0;
 
     bool create(id<MTLDevice> device) {
         auto desc = [MTLIndirectCommandBufferDescriptor new];
@@ -159,6 +161,7 @@ struct recorded_score {
 struct score_pipelines {
     pipeline prepare, product, packed_product, fused_mlp, activate, attention, finish, draw, update;
     pipeline history, attention_residual[2], mlp_residual[2];
+    pipeline fixed[metal::projections.size()];
     pipeline rollout = nil;
     unsigned rollout_threads = 0;
     bool indirect;
@@ -180,11 +183,13 @@ struct score_pipelines {
         if (!lib)
             fail(error);
         indirect = !persistent;
-        auto compile = [&](NSString *name, bool record = true) {
-            auto fn = [lib newFunctionWithName:name];
-            if (!fn)
-                fail(nil);
+        auto compile = [&](NSString *name, bool record = true,
+                           const metal::projection_shape *shape = nullptr) {
             NSError *err = nil;
+            auto fn =
+                shape ? metal::fixed_product(lib, *shape, &err) : [lib newFunctionWithName:name];
+            if (!fn)
+                fail(err);
             pipeline ps = nil;
             if (record && indirect) {
                 auto desc = [MTLComputePipelineDescriptor new];
@@ -214,6 +219,8 @@ struct score_pipelines {
                 fail(nil);
         } else {
             // The FP32 persistent kernel executes these stages internally.
+            for (size_t i = 0; i < metal::projections.size(); ++i)
+                fixed[i] = compile(nil, true, &metal::projections[i]);
             packed_product = compile(@"packed_product");
             fused_mlp = compile(@"fused_mlp");
             history = compile(@"condition_history");
@@ -418,6 +425,9 @@ struct metal_score final : scorer {
                 encode_score(recording);
                 recording.attach(queue);
                 if (std::getenv("JEPA_TRACE_DISPATCH"))
+                    std::fprintf(stderr, "jepa: metal fixed_products=%u\n",
+                                 recording.fixed_products);
+                if (std::getenv("JEPA_TRACE_DISPATCH"))
                     std::fprintf(stderr, "jepa: metal residency=%s\n",
                                  recording.residency ? "queue" : "encoder");
             }
@@ -433,15 +443,25 @@ struct metal_score final : scorer {
     template <class Encoder>
     void mm(Encoder &enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
             unsigned parts = 1, bool last_query = false) {
-        enc.bind(a.format == encoding::f32 ? programs->product : programs->packed_product,
-                 {x, get(a.weight), y});
-        if (a.format != encoding::f32) {
+        const metal::projection_shape shape{m, n, k, last_query ? 0u : parts};
+        const bool packed = a.format != encoding::f32;
+        pipeline fixed = nil;
+        if (!packed && !programs->rollout)
+            for (size_t i = 0; i < metal::projections.size(); ++i)
+                if (shape == metal::projections[i]) {
+                    fixed = programs->fixed[i];
+                    break;
+                }
+        auto ps = packed ? programs->packed_product : (fixed ? fixed : programs->product);
+        enc.bind(ps, {x, get(a.weight), y});
+        if (!fixed)
+            enc.constant(3, shape);
+        else if constexpr (std::is_same_v<Encoder, recorded_score>)
+            ++enc.fixed_products;
+        if (packed) {
             const auto format = static_cast<uint32_t>(a.format);
             enc.constant(4, format);
         }
-        // A zero split count tags the compact second-block QKV grid.
-        unsigned params[] = {m, n, k, last_query ? 0u : parts};
-        enc.constant(3, params);
         // 8 rows of 16 KV tiles, then 6 rows holding 4 * 24 QKV tiles.
         enc.groups(last_query ? MTLSizeMake(16, 14, 1) : MTLSizeMake(n / 32, m / 16, parts), 32);
     }
