@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -317,6 +318,15 @@ int main() {
     if (!check_causality(gen))
         return 1;
     if (!check_argmax_and_ties(worst_abs, worst_rel))
+        return 1;
+
+    // A single frame is a direct value copy, even with unusable Q and K.
+    float single[48], copied[16];
+    std::fill_n(single, 32, std::numeric_limits<float>::quiet_NaN());
+    for (int i = 0; i < 16; ++i)
+        single[32 + i] = i % 2 ? -0.f : std::numeric_limits<float>::denorm_min();
+    jepa::short_attention<true>(single, copied, 1, 1, 1, 16, 0, 1);
+    if (std::memcmp(single + 32, copied, sizeof(copied)) != 0)
         return 1;
 
     // No-op edge cases: zero groups or out-of-range thread IDs must not touch output.
