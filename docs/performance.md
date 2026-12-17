@@ -377,14 +377,33 @@ layouts of V-JEPA 2-AC. The patch-state tests use generated weights. Check
 trained-model accuracy and workspace size before enabling this on larger
 patch grids. The rollout graph is independent of the fixed-shape scorer.
 
+## Check the five-device challenge
+
+Use the [single-revision series](results.md#five-device-latency-challenge)
+to audit the complete matrix from the repository root.
+
+```sh
+python bench/report.py --challenge \
+    bench/results/4090-laptop-08890c9.json bench/results/z1-extreme-08890c9.json \
+    bench/results/m3-max-metal-08890c9.json bench/results/m3-max-cpu-08890c9.json \
+    bench/results/zen4-cpu-08890c9.json
+```
+
+The command requires one archive per target and four distinct specialized
+process series in each archive. It checks revision agreement, presence of
+binary digests, workload hashes, dispatch, samples and summary values.
+A single median over budget fails the command. The first call and p95
+remain separate diagnostics. This audit cannot verify the provenance of
+the supplied revision or reproduce the recorded hardware conditions.
+
 ## Check compute-gap evidence
 
 From the repository root, recompute the necessary thresholds for the M3 Max
 FP32 score runs with
 
 ```sh
-python bench/compute_gap.py bench/results/apple-products-811ca50.json \
-    bench/results/m3-max-cpu-811ca50.json bench/results/m3-max-metal-811ca50.json
+python bench/compute_gap.py bench/results/apple-products-08890c9.json \
+    bench/results/m3-max-cpu-08890c9.json bench/results/m3-max-metal-08890c9.json
 ```
 
 The script pairs records by revision, compiler and platform. It checks the
@@ -401,10 +420,12 @@ Input changes, buffer poisoning and readback are outside product timing.
 Full score timing includes the transfers required by the API.
 
 ```sh
-python bench/compute_gap.py bench/results/cuda-products-5a16026.json \
-    bench/results/4090-laptop-5a16026.json
-python bench/compute_gap.py bench/results/hip-products-5a16026.json \
-    bench/results/z1-extreme-5a16026.json
+python bench/compute_gap.py bench/results/cuda-products-08890c9.json \
+    bench/results/4090-laptop-08890c9.json
+python bench/compute_gap.py bench/results/hip-products-08890c9.json \
+    bench/results/z1-extreme-08890c9.json
+python bench/bound.py model.gguf 64 8 --specialized avx512 --peak-gflops 1314.56 \
+    --median-ms 2.55350925 --packed-gelu
 ```
 
 ## Compare with v1.0.0

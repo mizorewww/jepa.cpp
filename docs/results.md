@@ -5,6 +5,43 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device latency challenge
+
+At [`08890c9`](https://github.com/mizorewww/jepa.cpp/tree/08890c9), all
+20 process medians passed the [frozen latency budgets](performance.md#check-the-five-device-challenge).
+Each process timed 120 synchronous FP32 calls after warmup. Each call scored
+64 eight-step sequences from a three-frame history using the 30-epoch
+Toy Square LeWM. Timing includes transfers and reading back all 64 costs.
+Image encoding and outer planning are excluded. All runs selected candidate 26.
+
+| Device and samples | Median of four medians (ms) | p95 range (ms) | Median budget (ms) | Maximum absolute error |
+| --- | ---: | ---: | ---: | ---: |
+| [RTX 4090 Laptop CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-08890c9.json) | 0.344333 | 0.344–0.361 | 0.35 | 0.00008393 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-08890c9.json) | 2.288392 | 3.677–3.754 | 2.70 | 0.00006104 |
+| [M3 Max Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-08890c9.json) | 1.048844 | 1.546–1.663 | 1.50 | 0.00009919 |
+| [M3 Max CPU, 4 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-08890c9.json) | 2.110938 | 2.202–2.230 | 2.70 | 0.00006104 |
+| [Zen 4 CPU, 8 workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-08890c9.json) | 2.553509 | 2.589–2.616 | 2.60 | 0.00006104 |
+
+The Linux builds ran four CPU processes under `taskset -c 0-7`, then CUDA
+and ROCm. Each GPU ran two rounds of independent FP32 products followed
+by two score processes per round. Each Apple round ran the products,
+CPU, Metal, Metal and CPU. CUDA used `NVIDIA_TF32_OVERRIDE=0`.
+All five builds used the opt-in specialized path.
+
+The separate [compute audit](performance.md#check-compute-gap-evidence)
+gives necessary thresholds for reaching 1.5× the dense compute floor.
+Independent product rates only give a lower limit on peak throughput.
+The [Zen 4 ceiling](#compact-zen-4-queries) instead uses the conditional
+architectural peak of 1,314.56 GFLOP/s.
+
+| Evidence | Required median (ms) | Result for 1.5× |
+| --- | ---: | --- |
+| [CUDA products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-08890c9.json) | ≤ 0.128622 | Excluded |
+| [ROCm products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-08890c9.json) | ≤ 2.570621 | Inconclusive |
+| [Metal products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 0.707221 | Excluded |
+| [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
+| Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
+
 ## Candidate scoring
 
 The workload is a trained FP32 LeWM with a three-frame history, 64 candidates, eight future

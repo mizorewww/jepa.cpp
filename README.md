@@ -89,8 +89,8 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-The table shows all warm medians for the specialized path in each
-linked series. Each process measures 120 synchronous FP32 calls on the
+All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-latency-challenge)
+at `08890c9`. Each process measures 120 synchronous FP32 calls on the
 same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
 sequences of eight actions from three 64-channel states and returns all
 64 costs. Timing includes transfers and excludes image encoding and
@@ -98,20 +98,20 @@ sequences of eight actions from three 64-channel states and returns all
 
 | Device | Median latency (ms) | Challenge (ms) | Passing runs |
 | --- | ---: | ---: | ---: |
-| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#rolling-history-and-fused-mlp) | 0.345935 / 0.345940 / 0.346020 / 0.346060 | 0.35 | 4/4 |
-| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#rolling-history-and-fused-mlp) | 2.327 / 2.328 / 2.324 / 2.330 | 2.70 | 4/4 |
-| [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 1.101 / 1.068 / 1.258 / 1.159 | 1.50 | 4/4 |
-| [M3 Max CPU, 4 workers](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100) | 2.076 / 2.124 / 2.132 / 2.180 | 2.70 | 4/4 |
-| [Z1 Extreme CPU, 8 workers](https://mizorewww.github.io/jepa.cpp/results/#tiled-zen-4-mlp) | 2.563 / 2.554 / 2.558 / 2.558 | 2.60 | 4/4 |
+| [RTX 4090 Laptop CUDA](bench/results/4090-laptop-08890c9.json) | 0.343996 / 0.344279 / 0.344387 / 0.344476 | 0.35 | 4/4 |
+| [Z1 Extreme ROCm](bench/results/z1-extreme-08890c9.json) | 2.281 / 2.285 / 2.293 / 2.292 | 2.70 | 4/4 |
+| [M3 Max Metal](bench/results/m3-max-metal-08890c9.json) | 1.043 / 1.046 / 1.056 / 1.051 | 1.50 | 4/4 |
+| [M3 Max CPU, 4 workers](bench/results/m3-max-cpu-08890c9.json) | 2.088 / 2.118 / 2.104 / 2.123 | 2.70 | 4/4 |
+| [Z1 Extreme CPU, 8 workers](bench/results/zen4-cpu-08890c9.json) | 2.552 / 2.555 / 2.557 / 2.552 | 2.60 | 4/4 |
+
+All 20 medians passed. The slowest p95 reached 3.754 ms on ROCm and
+1.663 ms on Metal. These budgets apply to warm medians only.
+The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
+remains unmet on CUDA, Metal and both CPUs. ROCm is inconclusive.
 
 In [paired runs against v1.0.0](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100),
 the specialized scorer at `fb1604b` achieved speedups of 4.37× on Metal,
 4.34× on CUDA, 3.76× on ROCm, 2.18× on M3 Max CPU and 1.18× on Zen 4 CPU.
-The CUDA and ROCm rows above use the later `42ce6c4` build. Their p95
-latencies exceeded the median targets in every run. The Zen 4 row uses
-`2a41668`. Eight more back-to-back Zen 4 processes passed. The separate
-[1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
-remains unverified for all five configurations.
 
 ### Earlier release measurements
 
