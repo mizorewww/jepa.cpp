@@ -50,6 +50,13 @@ def capture(library, models, output, device):
                                 seed=12,
                             )
                             arrays[f"{key}_{method}_{count}"] = ctx.plan(states, past, goal, params)
+                            # A resident plan replays the same scorer with different
+                            # candidates. Check the first score after that handoff.
+                            if device != "CPU":
+                                idx = count % len(samples)
+                                actual = ctx.score(*samples[idx])
+                                if actual.tobytes() != arrays[f"{key}_scores"][idx].tobytes():
+                                    raise ValueError(f"score changed after {key} {method} {count}")
     np.savez(output, **arrays)
 
 
