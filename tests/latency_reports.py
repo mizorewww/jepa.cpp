@@ -61,6 +61,44 @@ def check_metal_timings():
 check_metal_timings()
 
 
+def check_metal_contexts():
+    results = bench / "results"
+    data = json.loads((results / "apple-contexts-09710a3.json").read_text())
+    base = json.loads((results / "m3-max-metal-sums-fb58013.json").read_text())
+    if data["build"]["JEPA_METAL_TIMING"] != "OFF":
+        raise AssertionError("instrumented first score")
+    old, new = "0d6daa2", "09710a3"
+    order = [old, new, new, old, new, old, old, new]
+    identities = {old: base["libjepa_sha256"]}
+    if len(data["series"]) != 16:
+        raise AssertionError("incomplete context comparison")
+    for mode in ("specialized", "persistent"):
+        runs = [r for r in data["series"] if r["mode"] == mode]
+        for i, (run, rev) in enumerate(zip(runs, order, strict=True), 1):
+            if run["revision"] != rev or run["order"] != i:
+                raise AssertionError("wrong Metal context comparison order")
+            if any(run[k] != base[k] for k in ("profile", "model_sha256", "reference_sha256")):
+                raise AssertionError("unexpected context workload")
+            digest = run["libjepa_sha256"]
+            if identities.setdefault(rev, digest) != digest or not 0 <= run["max_abs"] <= 1e-4:
+                raise AssertionError("inconsistent context binary or costs")
+            expected = ["created"] + ["shared"] * 17 if rev == new else []
+            if run["pipeline_trace"] != expected:
+                raise AssertionError("missing pipeline reuse")
+            for key, n in (("first", 16), ("warm", PROFILE["iterations"])):
+                samples = sorted(run[f"{key}_ms"])
+                if len(samples) != n or not all(math.isfinite(x) and x > 0 for x in samples):
+                    raise AssertionError("invalid context samples")
+                if (statistics.median(samples) != run[f"{key}_median_ms"]
+                        or samples[math.ceil(.95 * n) - 1] != run[f"{key}_p95_ms"]):
+                    raise AssertionError("incorrect context summary")
+    if identities[old] == identities[new]:
+        raise AssertionError("identical context binaries")
+
+
+check_metal_contexts()
+
+
 def check_metal_comparisons():
     a, b = "specialized", "persistent"
     order = [a, b, b, a, b, a, a, b]
