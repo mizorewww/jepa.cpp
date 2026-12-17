@@ -124,10 +124,13 @@ struct apple_score final : cpu_score<accelerate, share_prefix> {
     }
 };
 } // namespace
-std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int workers) {
+std::shared_ptr<const cpu::panels> pack_apple(const predictor64 &weights) {
+    return std::make_shared<cpu::panels>(weights, accelerate::pack);
+}
+std::unique_ptr<scorer> make_apple_scorer(std::shared_ptr<const cpu::panels> weights, int workers) {
     if (__builtin_available(macOS 15.0, *)) {
         if (workers > 0 && 64 % workers == 0) {
-            auto result = std::make_unique<apple_score>(weights, workers);
+            auto result = std::make_unique<apple_score>(std::move(weights), workers);
             if (std::getenv("JEPA_TRACE_DISPATCH")) {
                 std::fprintf(stderr, "jepa: cpu workspace_bytes=%zu\n", result->workspace_bytes());
                 std::fprintf(stderr, "jepa: apple attention_pairs=8\n");

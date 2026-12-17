@@ -92,7 +92,8 @@ struct packed_projection {
 
 struct x86_score final : cpu_score<packed_projection, true> {
     team pool;
-    x86_score(predictor64 weights, int n) : cpu_score(weights, n), pool(n) {}
+    x86_score(std::shared_ptr<const cpu::panels> weights, int n)
+        : cpu_score(std::move(weights), n), pool(n) {}
     void score(const float *states, const float *past, const float *plans, const float *goal,
                float *costs) override {
         struct job {
@@ -110,11 +111,15 @@ struct x86_score final : cpu_score<packed_projection, true> {
 };
 } // namespace
 
-std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int workers) {
+std::shared_ptr<const cpu::panels> pack_avx512(const predictor64 &weights) {
+    return std::make_shared<cpu::panels>(weights, packed_projection::pack);
+}
+std::unique_ptr<scorer> make_avx512_scorer(std::shared_ptr<const cpu::panels> weights,
+                                           int workers) {
     // Every candidate group must contain a whole number of eight-row tiles.
     if (workers < 1 || 8 % workers)
         throw std::invalid_argument("AVX-512 scoring requires 1, 2, 4 or 8 workers");
-    auto result = std::make_unique<x86_score>(weights, workers);
+    auto result = std::make_unique<x86_score>(std::move(weights), workers);
     if (std::getenv("JEPA_TRACE_DISPATCH"))
         std::fprintf(stderr, "jepa: cpu workspace_bytes=%zu\n", result->workspace_bytes());
     if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {

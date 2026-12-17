@@ -2,9 +2,15 @@
 #include "jepa.h"
 #include <cstdio>
 #include <ggml-cpp.h>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+
+namespace jepa::kernels::cpu {
+struct panels;
+}
 
 using weights = std::unordered_map<std::string, ggml_tensor *>;
 struct jepa_model {
@@ -20,6 +26,10 @@ struct jepa_model {
     bool silu = false;
     ggml_context_ptr storage;
     weights tensors;
+    // Each build has at most one native CPU packing format. Live
+    // scorers own the panels, so an idle model retains no packed copy.
+    mutable std::mutex panel_mutex;
+    mutable std::weak_ptr<const jepa::kernels::cpu::panels> cpu_panels;
 };
 
 namespace jepa {

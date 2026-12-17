@@ -62,11 +62,43 @@ inline void condition(const float *x, float *out, const float *mod, affine norm)
 
 #endif
 
+// All worker counts use the same immutable matrix layout. The model owns
+// the original biases and position data. Only the matrix copies live here.
+struct panels {
+    predictor64 w;
+    std::vector<std::vector<float>> packed;
+    using pack_fn = void (*)(const float *, float *, int, int);
+    panels(predictor64 weights, pack_fn transform) : w(weights) {
+        auto pack = [&](affine &a, int n, int k) {
+            // Keep 16-float panel loads within one cache line. Reserve enough
+            // scalar padding to advance to any 64-byte boundary.
+            auto &v = packed.emplace_back(n * k + 15);
+            void *start = v.data();
+            size_t bytes = v.size() * sizeof(float);
+            auto *dst = static_cast<float *>(std::align(64, n * k * sizeof(float), start, bytes));
+            transform(a.weight, dst, n, k);
+            a.weight = dst;
+        };
+        pack(w.action_in, D, 2);
+        pack(w.action_out, D, D);
+        for (auto &b : w.block) {
+            pack(b.modulation, 384, D);
+            pack(b.qkv, 768, D);
+            pack(b.projection, D, 256);
+            pack(b.up, W, D);
+            pack(b.down, D, W);
+        }
+        pack(w.up, W, D);
+        pack(w.down, D, W);
+    }
+};
+
 // The scheduler assigns complete candidate ranges to workers. A worker owns
 // one workspace and runs all eight steps without cross-worker synchronization.
 // Projection supplies a matched weight layout, matmul and fused activation.
 template <class Projection, bool SharePrefix = false> struct cpu_score : scorer {
-    predictor64 w;
+    std::shared_ptr<const panels> storage;
+    const predictor64 w;
     int workers;
     static constexpr int action_rows(int n) {
         return SharePrefix ? Projection::action_rows(n) : n * T;
@@ -97,29 +129,8 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                         v.mixed.size() + v.hidden.size();
         return elements * sizeof(float);
     }
-    std::vector<std::vector<float>> packed;
-    void pack(affine &a, int n, int k) {
-        // Keep 16-float panel loads within one cache line. Reserve enough
-        // scalar padding to advance to any 64-byte boundary.
-        auto &v = packed.emplace_back(n * k + 15);
-        void *start = v.data();
-        size_t bytes = v.size() * sizeof(float);
-        auto *dst = static_cast<float *>(std::align(64, n * k * sizeof(float), start, bytes));
-        Projection::pack(a.weight, dst, n, k);
-        a.weight = dst;
-    }
-    cpu_score(predictor64 weights, int n) : w(weights), workers(n) {
-        pack(w.action_in, D, 2);
-        pack(w.action_out, D, D);
-        for (auto &b : w.block) {
-            pack(b.modulation, 384, D);
-            pack(b.qkv, 768, D);
-            pack(b.projection, D, 256);
-            pack(b.up, W, D);
-            pack(b.down, D, W);
-        }
-        pack(w.up, W, D);
-        pack(w.down, D, W);
+    cpu_score(std::shared_ptr<const panels> weights, int n)
+        : storage(std::move(weights)), w(storage->w), workers(n) {
         for (int i = 0; i < n; ++i)
             buffers.emplace_back(64 / n);
     }

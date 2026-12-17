@@ -54,6 +54,23 @@ using namespace kernels;
     return w;
 }
 
+#if defined(JEPA_AVX512) || defined(JEPA_APPLE_SCORE)
+static auto acquire_panels(const jepa_context &ctx,
+                           std::shared_ptr<const cpu::panels> (*pack)(const predictor64 &)) {
+    const auto &model = ctx.model;
+    std::lock_guard<std::mutex> guard(model.panel_mutex);
+    auto result = model.cpu_panels.lock();
+    const bool shared = bool(result);
+    if (!result) {
+        result = pack(map_predictor(model.tensors));
+        model.cpu_panels = result;
+    }
+    if (ctx.trace)
+        std::fprintf(stderr, "jepa: cpu panels=%s\n", shared ? "shared" : "created");
+    return result;
+}
+#endif
+
 scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
     const auto &m = ctx.model;
     const auto &c = m.cfg;
@@ -74,11 +91,11 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
 #endif
 #ifdef JEPA_AVX512
     if (ctx.device == device::cpu && has_avx512())
-        ctx.scorer = make_avx512_scorer(map_predictor(ctx.params), ctx.threads);
+        ctx.scorer = make_avx512_scorer(acquire_panels(ctx, pack_avx512), ctx.threads);
 #endif
 #ifdef JEPA_APPLE_SCORE
     if (ctx.device == device::cpu)
-        ctx.scorer = make_apple_scorer(map_predictor(ctx.params), ctx.threads);
+        ctx.scorer = make_apple_scorer(acquire_panels(ctx, pack_apple), ctx.threads);
 #endif
 #ifdef JEPA_GPU_SCORE
     if (ctx.device == device::cuda || ctx.device == device::hip)

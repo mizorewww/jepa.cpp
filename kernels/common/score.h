@@ -37,7 +37,12 @@ struct scorer {
                        const float *goal, float *costs) = 0;
 };
 std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights, bool persistent);
-std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int workers);
-std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int workers);
+namespace cpu {
+struct panels;
+}
+std::shared_ptr<const cpu::panels> pack_avx512(const predictor64 &weights);
+std::unique_ptr<scorer> make_avx512_scorer(std::shared_ptr<const cpu::panels> weights, int workers);
+std::shared_ptr<const cpu::panels> pack_apple(const predictor64 &weights);
+std::unique_ptr<scorer> make_apple_scorer(std::shared_ptr<const cpu::panels> weights, int workers);
 std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights);
 } // namespace jepa::kernels

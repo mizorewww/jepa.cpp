@@ -209,6 +209,12 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
         set_tests_properties(score_CPU PROPERTIES SKIP_REGULAR_EXPRESSION
             "specialized score unavailable for this build or device")
     endif()
+    if(BUILD_SHARED_LIBS AND (JEPA_APPLE_SCORE OR jepa_x86_kernels))
+        add_test(NAME cpu_contexts COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+            ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/cpu_contexts.py ${special}/model.gguf)
+        set_tests_properties(cpu_contexts PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120
+            SKIP_REGULAR_EXPRESSION "specialized score unavailable for this build or device")
+    endif()
     if(APPLE AND JEPA_METAL_SCORE)
         check_scorer(MTL0 1)
         add_test(NAME score_persistent COMMAND ${CMAKE_COMMAND} -E env JEPA_SCORE_MODE=persistent
