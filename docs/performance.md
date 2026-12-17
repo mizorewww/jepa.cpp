@@ -297,10 +297,18 @@ and numerical reference comparisons occur in the benchmark itself.
 ## Resident trajectories
 
 Set `JEPA_ROLLOUT_MODE=resident` before context creation to return a complete
-LeWM or Token WM trajectory with one ggml execution. This path accepts full histories and
+LeWM, Token WM or V-JEPA 2-AC trajectory with one ggml execution.
+This path accepts full histories and
 2–16 predictions with depth × horizon at most 128. It returns the original
 history followed by each predicted state. It reuses a separate graph across
 calls of the same horizon and fetches the entire sequence once. This path
 does not fuse all layers into a single persistent kernel. A one-step request
 uses the original graph. The default `step` handles partial histories and
 unbounded horizons. `JEPA_SCORE_MODE` remains independent.
+
+Use `ctest -R trajectory_` with a shared parity build to check full histories
+against generated PyTorch fixtures and changing inputs against the step path.
+CPU and Metal tests cover LeWM, joint and factorized Token WM and both RoPE
+layouts of V-JEPA 2-AC. The patch-state tests use generated weights. Check
+trained-model accuracy and workspace size before enabling this on larger
+patch grids. The rollout graph is independent of the fixed-shape scorer.

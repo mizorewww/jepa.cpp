@@ -17,16 +17,17 @@ void set_causal_mask(graph &f, int64_t block) {
     ggml_backend_tensor_set(f.mask, causal.data(), 0, ggml_nbytes(f.mask));
 }
 
-void build_ac(graph &f, const jepa_model &m) {
+tensor predict_ac(graph &f, const jepa_model &m, tensor input, tensor action, int64_t step) {
     auto *g = f.g;
     const auto &c = m.cfg;
     const int64_t n = m.patches, d = m.width, rows = f.steps * f.batch;
     const int64_t length = f.steps * (n + 1);
-    product(product(length, length), product(c.pred_heads, f.batch));
-    f.mask = f.argument(length, length);
-    ggml_set_output(f.mask);
-    auto *patch = f.linear("predictor.predictor_embed", ggml_reshape_2d(g, f.input, d, rows * n));
-    auto *action = f.linear("predictor.action_encoder", f.actions);
+    auto *patch = f.linear("predictor.predictor_embed", ggml_reshape_2d(g, input, d, rows * n));
+    if (f.horizon > 1) {
+        // All action tokens are projected once. Each single-trajectory window
+        // consumes the next contiguous slice of this table.
+        action = ggml_view_2d(g, action, action->ne[0], rows, action->nb[1], step * action->nb[1]);
+    }
     const int64_t p = action->ne[0];
     auto *x = ggml_concat(g, ggml_reshape_3d(g, action, p, 1, rows),
                           ggml_reshape_3d(g, patch, p, n, rows), 1);
@@ -42,8 +43,7 @@ void build_ac(graph &f, const jepa_model &m) {
     x = ggml_view_2d(g, x, p * n, f.batch, length * x->nb[1], (length - n) * x->nb[1]);
     x = ggml_cont_2d(g, x, p, n * f.batch);
     x = f.linear("predictor.proj", f.norm("predictor.norm", x, 1e-6f));
-    f.finish(m.normalize ? ggml_norm(g, x, 1e-5f) : x);
-    set_causal_mask(f, n + 1);
+    return m.normalize ? ggml_norm(g, x, 1e-5f) : x;
 }
 
 // Read the shift, scale and gate directly from the strided AdaLN views.
@@ -172,25 +172,29 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
     f.input = f.argument(c.dim, rows);
     f.horizon = horizon;
     f.actions = f.argument(c.action_dim, (t + horizon - 1) * batch);
-    if (m.ac) {
-        build_ac(f, m);
-        return ptr;
-    }
-    const auto length = m.factorized ? t : t * n;
+    const auto mask_block = m.ac ? n + 1 : m.factorized ? 1 : n;
+    const auto length = t * mask_block;
     product(product(length, length), product(batch, c.pred_heads));
     f.mask = f.argument(length, length);
     // The activation allocator may overwrite inputs after their last use. Preserve this constant.
     ggml_set_output(f.mask);
-    auto *act = f.linear("action_encoder.net.0", f.actions);
-    auto *cond = ggml_silu(g, f.linear("action_encoder.net.2", ggml_silu(g, act)));
-    // Precompute per-action modulation once across all overlapping windows.
+    tensor ac_actions = nullptr;
     std::vector<tensor> modulation;
-    for (uint32_t i = 0; i < c.pred_depth; ++i)
-        modulation.push_back(f.linear("predictor.layers." + std::to_string(i) + ".ada.1", cond));
+    if (m.ac) {
+        ac_actions = f.linear("predictor.action_encoder", f.actions);
+    } else {
+        auto *act = f.linear("action_encoder.net.0", f.actions);
+        auto *cond = ggml_silu(g, f.linear("action_encoder.net.2", ggml_silu(g, act)));
+        // Precompute per-action modulation once across all overlapping windows.
+        for (uint32_t i = 0; i < c.pred_depth; ++i)
+            modulation.push_back(
+                f.linear("predictor.layers." + std::to_string(i) + ".ada.1", cond));
+    }
     auto *input = f.input;
     auto *sequence = input;
     for (int64_t step = 0; step < horizon; ++step) {
-        auto *next = predict(f, m, input, modulation, step);
+        auto *next = m.ac ? predict_ac(f, m, input, ac_actions, step)
+                          : predict(f, m, input, modulation, step);
         if (trajectory) {
             // Single-candidate trajectory. Keep every prefix in the graph and
             // view its final t frames as the next predictor input.
@@ -217,7 +221,7 @@ std::unique_ptr<graph> build_predictor(jepa_context &ctx, int64_t t, int64_t bat
         input = ggml_concat(g, tail, next, 0);
         input = ggml_reshape_2d(g, input, c.dim, rows);
     }
-    set_causal_mask(f, m.factorized ? 1 : n);
+    set_causal_mask(f, mask_block);
     return ptr;
 }
 
@@ -302,7 +306,7 @@ int jepa_rollout(jepa_context *ctx, jepa_input states, jepa_input actions, jepa_
                 "invalid rollout buffer size");
         const size_t horizon = n + 1 - h;
         if (ctx->resident_rollout && horizon > 1) {
-            require(!ctx->model.ac && runtime::resident_window(h, c.history, horizon, c.pred_depth),
+            require(runtime::resident_window(h, c.history, horizon, c.pred_depth),
                     "unsupported resident rollout shape");
             auto &graph = ctx->rollout;
             if (!graph || size_t(graph->horizon) != horizon) {
