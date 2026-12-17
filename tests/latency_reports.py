@@ -178,13 +178,27 @@ def check_gpu_events(backend, target):
 check_gpu_events("hip", "z1-extreme")
 check_gpu_events("cuda", "4090-laptop")
 
-challenge = [
-    json.loads((bench / "results" / f"{target}-08890c9.json").read_text())
-    for target in PROFILE["targets"]
-]
-check_challenge(challenge)
-if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
-    raise AssertionError("archived challenge missed a median")
+for revision in ("08890c9", "f9e32bd"):
+    challenge = []
+    for target in PROFILE["targets"]:
+        path = bench / "results" / f"{target}-{revision}.json"
+        data = json.loads(path.read_text())
+        if data["target"] != target or data["revision"] != revision:
+            raise AssertionError(f"mislabeled challenge archive {path.name}")
+        challenge.append(data)
+    check_challenge(challenge)
+    if not all(run["met_latency_target"] for data in challenge for run in data["series"]):
+        raise AssertionError(f"archived challenge {revision} missed a median")
+    for backend, order in (
+        ("apple", ["cpu-4", "metal"]),
+        ("cuda", ["cuda", "cuda-packed", "cuda-tiled"]),
+        ("hip", ["hip", "hip-packed", "hip-tiled"]),
+    ):
+        path = bench / "results" / f"{backend}-products-{revision}.json"
+        products = json.loads(path.read_text())["series"]
+        if [run["target"] for run in products] != order * 2:
+            raise AssertionError(f"expected two complete product rounds in {path.name}")
+
 first, *others = challenge
 for bad in (
     others,
