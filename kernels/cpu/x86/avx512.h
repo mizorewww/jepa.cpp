@@ -156,6 +156,7 @@ inline void mlp_panel(size_t rows, const float *x, const float *w, const float *
             for (int j = 0; j < 4; ++j)
                 sum[i][j] = _mm512_loadu_ps(initial + j * 16);
         }
+#pragma GCC unroll 2
         for (size_t k = 0; k < 64; ++k) {
             const float *p = w + k * 32;
             const __m512 weights[] = {_mm512_loadu_ps(p), _mm512_loadu_ps(p + 16),
