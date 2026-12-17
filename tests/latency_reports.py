@@ -47,12 +47,16 @@ for path in sorted((bench / "results").glob("*.json")):
 if seen != set(PROFILE["targets"]):
     raise AssertionError("missing device measurements")
 
-for path in sorted((bench / "results").glob("apple-products-*.json")):
+for path in sorted((bench / "results").glob("*-products-*.json")):
     product = json.loads(path.read_text())
-    for kind in ("cpu", "metal"):
-        score_path = path.with_name(
-            path.name.replace("apple-products", f"m3-max-{kind}")
-        )
+    prefix, revision = path.name.split("-products-")
+    targets = {
+        "apple": ["m3-max-cpu", "m3-max-metal"],
+        "cuda": ["4090-laptop"],
+        "hip": ["z1-extreme"],
+    }
+    for kind in targets[prefix]:
+        score_path = path.with_name(f"{kind}-{revision}")
         score = json.loads(score_path.read_text())
         limits(product, score)
         bad = deepcopy(product)

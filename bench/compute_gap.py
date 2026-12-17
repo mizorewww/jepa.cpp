@@ -10,9 +10,15 @@ from report import audit
 
 
 def products(record):
-    if record["device"] != "Apple M3 Max":
-        raise ValueError("expected M3 Max product evidence")
-    rates = {"cpu-4": [], "metal": []}
+    kinds = {
+        "Apple M3 Max": ("cpu-4", "metal"),
+        "NVIDIA GeForce RTX 4090 Laptop GPU": ("cuda",),
+        "AMD Ryzen Z1 Extreme": ("hip",),
+    }.get(record["device"])
+    if not kinds:
+        raise ValueError("unrecognized product device")
+    rates = {k: [] for k in kinds}
+    seen = set()
     for run in record["series"]:
         samples = run["samples_ms"]
         if len(samples) != 120 or not all(math.isfinite(x) and x > 0 for x in samples):
@@ -26,9 +32,18 @@ def products(record):
             rate, run["observed_gflops"], rel_tol=1e-7
         ):
             raise ValueError("product rate disagrees with samples")
-        rates[run["target"]].append(rate)
-    if not all(rates.values()):
-        raise ValueError("missing CPU or Metal product measurements")
+        name = run["target"]
+        kind = name.removesuffix("-packed").removesuffix("-tiled")
+        if kind not in rates:
+            raise ValueError("wrong product backend")
+        rates[kind].append(rate)
+        seen.add(name)
+    required = set(kinds)
+    for k in ("cuda", "hip"):
+        if k in rates:
+            required.update((k + "-packed", k + "-tiled"))
+    if seen != required:
+        raise ValueError("missing or unexpected product measurements")
     return {target: max(values) for target, values in rates.items()}
 
 
@@ -46,7 +61,14 @@ def limits(product_record, score_record):
     if configuration(product_record) != configuration(score_record):
         raise ValueError("product and score configurations differ")
     target = score_record["target"]
-    kind, pairs = {"m3-max-cpu": ("cpu-4", 10), "m3-max-metal": ("metal", 12)}[target]
+    kind, pairs = {
+        "m3-max-cpu": ("cpu-4", 10),
+        "m3-max-metal": ("metal", 12),
+        "4090-laptop": ("cuda", 12),
+        "z1-extreme": ("hip", 12),
+    }[target]
+    if kind not in rates or product_record.get("driver") != score_record.get("driver"):
+        raise ValueError("product and score hardware differ")
     # Independent count for the frozen 64-candidate full-history predictor.
     actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
     blocks = 6 * 64 * 768 + 4 * 256 * 64 + 5 * 2 * 64 * 2048
