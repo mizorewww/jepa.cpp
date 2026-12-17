@@ -371,12 +371,33 @@ On Apple silicon, [NEON conditioning](results.md#neon-conditioning-on-apple-cpu)
 keeps the eight FP32 reduction lanes in two vectors. Both normalization
 stages reduce the lanes in scalar order before applying the reciprocal
 standard deviation. NEON also adds the bias and applies GELU
-in place. It keeps the portable FP32 polynomial of degree eight, its
-evaluation order and three squarings. With four workers, the expansion
+in place using a [degree-eight FP32 fit](#neon-gelu-tail). With four
+workers, the expansion
 writes `[2048, rows]` directly and the reduction reads it as a transposed
 operand. This [channel-major layout](results.md#apple-mlp-layout) lets
 each worker broadcast one bias across 16, 20, 36 or 48 rows. Other worker
 counts use `[rows, 2048]`. Other Apple CPUs use the portable activation loop.
+
+#### NEON GELU tail
+
+For finite inputs let `a = abs(x)` and let Φ denote the normal CDF.
+GELU equals `max(x, 0) - a Φ(-a)`. The NEON kernel evaluates an
+eighth-degree polynomial in `a` using eight FP32 fused Horner steps.
+Three squarings recover the tail probability. The last fused subtraction
+uses `a` directly. This removes both centering and scaling from every
+lane. Masking `a >= 6` to zero preserves the cutoff and handles infinities.
+The portable polynomial is unchanged. Rounding can differ between paths.
+
+To reproduce the coefficients, form 2,001 equally spaced FP64 points on
+[0, 6]. At each point set `z = Φ(-a)^(1/8)` and
+`w = max(8 a z^7, 0.0003)`. This weights root error by the derivative
+of the GELU correction with a floor for the tails. Minimize the largest
+absolute `w (P(a - 3) - z)` by linear programming with nine free
+coefficients and one error bound. The fit used SciPy 1.18.1
+`linprog` with both signed residuals scaled by 100,000. Translate the
+result to powers of `a` in FP64 before rounding once to FP32.
+The GELU test checks peak and RMS errors against FP64 erfc inside
+the interval, bias broadcasting, guards, the cutoff and special values.
 
 **Shared causal history on Apple CPU**
 
