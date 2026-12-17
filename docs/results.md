@@ -312,3 +312,23 @@ They measure batch scoring only. CUDA encoder parity remains a separate issue.
 Build with GCC 16.2.1, Release, native CPU flags and BLAS off. For the GPU
 builds enable `JEPA_GPU_SCORE` and ggml graphs for that device. CUDA used
 SM 89 and toolkit 13.5.79. HIP used gfx1103 and HIP 7.17.0.
+
+## M3 Max Metal scoring
+
+At `b5f0c7f` the FP32 Metal scorer on macOS 27.2.1 passed two consecutive
+120-call series below the 1.50 ms median target. The second p95 exceeded
+1.50 ms. Both controls used ggml resident execution on the same GPU.
+The maximum absolute score error across specialized calls was 0.0000992
+or less and the winner was 26. The lower-bound ratio is unverified.
+
+| Order | Mode | Median (ms) | p95 (ms) |
+| ---: | --- | ---: | ---: |
+| 1 | auto | 4.599 | 5.256 |
+| 2 | specialized | 1.288 | 1.401 |
+| 3 | specialized | 1.306 | 1.570 |
+| 4 | auto | 4.974 | 5.273 |
+
+Use the [frozen profile](performance.md#frozen-latency-profile) with
+`m3-max-metal`, Apple clang 21, Release and `JEPA_METAL_SCORE=ON`.
+[Raw observations and flags](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-b5f0c7f.json)
+include first-call timing separately.
