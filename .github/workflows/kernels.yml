@@ -30,13 +30,17 @@ jobs:
           cmake --build --preset cpu --parallel 3
       - run: ctest --preset cpu
   metal-build:
+    strategy:
+      matrix:
+        timing: ["OFF", "ON"]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
       - name: Compile the Objective-C++ adapter and package the embedded shader
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF \
-            -DGGML_METAL=ON -DJEPA_METAL_SCORE=ON -DJEPA_APPLE_SCORE=ON
+            -DGGML_METAL=ON -DJEPA_METAL_SCORE=ON -DJEPA_APPLE_SCORE=ON \
+            -DJEPA_METAL_TIMING=${{ matrix.timing }}
           cmake --build build --parallel 3
       - name: Run CPU tests without requiring a Metal device
         run: ctest --test-dir build --output-on-failure
