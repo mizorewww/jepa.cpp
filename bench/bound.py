@@ -39,7 +39,8 @@ def dense_flops(
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
     prefix = specialized == "apple-prefix"
-    gpu_prefix = specialized == "gpu-prefix"
+    compact_cuda = specialized == "cuda-compact"
+    gpu_prefix = compact_cuda or specialized == "gpu-prefix"
     if gpu_prefix:
         specialized = "gpu"
     metal_prefix = specialized == "metal-prefix"
@@ -95,15 +96,15 @@ def dense_flops(
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
-            if specialized in ("avx512", "metal-persistent"):
+            if compact_cuda or specialized in ("avx512", "metal-persistent"):
                 # Both blocks project every K/V. Q at frame zero is
                 # redundant, and only the final query survives block two.
                 last = tensor.name.startswith(f"predictor.layers.{final}.")
                 skipped = history - 1 if last else 1
                 work -= 2 * steps * skipped * inner * int(tensor.shape[0])
-                # Persistent attention still evaluates the masked third key
+                # CUDA and persistent Metal evaluate the masked third key
                 # of the middle row. AVX-512 stops at the causal boundary.
-                pairs = 3 if last else (6 if specialized == "metal-persistent" else 5)
+                pairs = 3 if last else (5 if specialized == "avx512" else 6)
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
             if (
                 (cpu or avx512_single or specialized in ("cpu", "apple"))
@@ -183,7 +184,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "gpu-prefix", "metal", "metal-prefix", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "gpu-prefix", "cuda-compact", "metal", "metal-prefix", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -219,8 +220,8 @@ def main():
     print(
         f"dense_flops={work} lower_ms={lower_ms:.6f} target_ms={1.5 * lower_ms:.6f} ratio={ratio:.3f}"
     )
-    if args.specialized in ("gpu-prefix", "metal-prefix"):
-        first, second = (96, 160) if args.specialized == "gpu-prefix" else (80, 136)
+    if args.specialized in ("gpu-prefix", "cuda-compact", "metal-prefix"):
+        first, second = (80, 136) if args.specialized == "metal-prefix" else (96, 160)
         padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized == "apple-prefix":

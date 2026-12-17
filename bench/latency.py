@@ -165,6 +165,11 @@ def main():
         if prefix != ["jepa: apple prefix_rows=18,33 padded=20,36"]:
             raise SystemExit("unexpected Apple prefix schedule")
         record["apple_prefix_rows"] = [[18, 20], [33, 36]]
+    cuda = [line for line in result.stderr.splitlines() if line.startswith("jepa: cuda qkv_queries=")]
+    if cuda:
+        if cuda != ["jepa: cuda qkv_queries=3"]:
+            raise SystemExit("unexpected CUDA query schedule")
+        record["cuda_qkv_queries"] = 3
     gpu = [line for line in result.stderr.splitlines() if line.startswith("jepa: gpu mlp_rows=")]
     if gpu:
         if gpu != ["jepa: gpu mlp_rows=66,129 padded=96,160"]:

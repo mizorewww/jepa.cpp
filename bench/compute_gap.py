@@ -98,12 +98,12 @@ def limits(product_record, score_record, *, additional=()):
         raise ValueError("mixed attention schedules require separate bounds")
     pairs = counts.pop()
     # Older specialized and persistent Metal scores project all six Q rows.
-    queries = {r.get("metal_qkv_queries", 6) for r in runs}
+    queries = {r.get("metal_qkv_queries", r.get("cuda_qkv_queries", 6)) for r in runs}
     if len(queries) != 1:
         raise ValueError("mixed projection schedules require separate bounds")
     projected = queries.pop()
     if projected == 3:
-        # The persistent kernel copies the first causal value directly.
+        # Both compact CUDA and persistent Metal copy the first causal value directly.
         pairs = 6 + 3
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
