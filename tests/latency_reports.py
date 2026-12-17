@@ -421,6 +421,42 @@ check_hip_projection_order(
 )
 
 
+def check_metal_kernel_samples():
+    path = bench / "results/metal-kernels-ed03d1a.json"
+    data = json.loads(path.read_text())
+    expected = {
+        ("output", 64): 8, ("output", 192): 4,
+        ("qkv", 192): 1, ("qkv_last", 192): 1,
+        ("action", 640): 1, ("modulation", 640): 1,
+        ("attention", 192): 1, ("attention", 64): 1,
+        **{("fused_ffn", rows): 16 for rows in (64, 80, 136, 192)},
+    }
+    if (
+        data["revision"] != "ed03d1a" or data["device"] != "Apple M3 Max"
+        or data["precision"] != "FP32" or data["warmups"] != 4
+        or len(data["series"]) != 4
+    ):
+        raise AssertionError("incorrect Metal kernel experiment")
+    seen = set()
+    for series in data["series"]:
+        check_event_series(series, set(expected))
+        for row in series:
+            key = row["kernel"], row["rows"]
+            if type(row["parts"]) is not int or row["parts"] != expected[key]:
+                raise AssertionError("unexpected Metal partition count")
+            limit = 2e-5 if row["kernel"] == "fused_ffn" else 1e-5
+            error = row["max_abs"]
+            if type(error) not in (float, int) or not 0 <= error <= limit:
+                raise AssertionError("incorrect Metal kernel output")
+            samples = tuple(row["samples_us"])
+            if samples in seen:
+                raise AssertionError("duplicate Metal kernel samples")
+            seen.add(samples)
+
+
+check_metal_kernel_samples()
+
+
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
     results = bench / "results"
     events = json.loads((results / f"{backend}-kernels-{label}.json").read_text())
