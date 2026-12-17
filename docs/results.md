@@ -5,6 +5,51 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device recheck after GPU projection changes
+
+At `93c8da1`, 18 of 20 warm processes passed the absolute median
+budgets in the [five-device protocol](#five-device-recheck). The
+[CUDA attention](#cuda-attention-channel-vectors) and
+[HIP output](#hip-attention-output-projection) libraries match their
+paired experiments by SHA-256. Apple CPU, Metal and Zen 4 match the
+[shared KV round](#five-device-recheck-with-shared-kv). All 25 processes
+verified 64 costs and selected candidate 26 with maximum absolute
+error below 0.000084.
+
+Each initial process measured 120 calls after its first call and
+three warmups. Warm columns give the median of each statistic across
+four additional processes per device. The initial process is diagnostic.
+
+| Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Budget (ms) | Warm passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.372688](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-initial-93c8da1.json) | [0.299689](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-93c8da1.json) | 0.306855 | 0.35 | 4/4 |
+| Z1 Extreme ROCm | [1.581910](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-initial-93c8da1.json) | [1.586058](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-93c8da1.json) | 3.225928 | 2.70 | 4/4 |
+| M3 Max Metal | [0.748584](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-initial-93c8da1.json) | [0.734740](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-93c8da1.json) | 2.296771 | 1.50 | 4/4 |
+| M3 Max CPU, 4 workers | [1.570979](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-initial-93c8da1.json) | [1.562396](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-93c8da1.json) | 1.656521 | 2.70 | 4/4 |
+| Zen 4 CPU, 8 workers | [2.307955](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-initial-93c8da1.json) | [2.630267](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-93c8da1.json) | 2.748835 | 2.60 | 2/4 |
+
+CUDA exceeded its budget in the initial process. Zen 4 warm medians
+rose from 2.315093 through 2.574807 and 2.685727 to 2.707583 ms.
+The last two misses fail the challenge. The ROCm and Metal p95
+values also exceed the median budgets, which do not gate p95.
+
+For 1.5×, the same revision's [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-93c8da1.json),
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-93c8da1.json) and
+[Apple](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-93c8da1.json) product controls require
+at most 0.117207 ms on CUDA, 1.419081 ms on HIP, 0.597791 ms on
+Metal and 1.455726 ms on Apple CPU. These are necessary conditions
+derived from measured throughput. The [conditional Zen 4 threshold](#shared-kv-on-zen-4)
+is 1.830211 ms. All 20 warm processes missed these criteria.
+
+The audit exits with status 1 for the two Zen 4 misses.
+
+```sh
+python bench/report.py --challenge \
+    bench/results/4090-laptop-93c8da1.json bench/results/z1-extreme-93c8da1.json \
+    bench/results/m3-max-metal-93c8da1.json bench/results/m3-max-cpu-93c8da1.json \
+    bench/results/zen4-cpu-93c8da1.json --initial bench/results/*-initial-93c8da1.json
+```
+
 ## CUDA attention channel vectors
 
 On the RTX 4090 Laptop the fused attention kernel keeps each group
