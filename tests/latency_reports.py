@@ -580,6 +580,43 @@ def check_query_schedules():
 check_query_schedules()
 
 
+def check_metal_prefix():
+    old, new = "7f966cd", "7531558"
+    base, compact = check_metal_transition("mtlprefix", old, new, 118, 118)
+    reverse = check_metal_transition("mtlprefixrev", new, old, 118, 118)
+    timed = check_metal_transition("mtlprefixtimed", old, new, 118, 118)
+    for regular, flipped, instrumented in zip((base, compact), reversed(reverse), timed, strict=True):
+        if regular["libjepa_sha256"] != flipped["libjepa_sha256"]:
+            raise AssertionError("different reverse Metal binary")
+        if regular["libjepa_sha256"] == instrumented["libjepa_sha256"]:
+            raise AssertionError("missing instrumented Metal binary")
+        for record in (regular, flipped, instrumented):
+            rows = [[66, 80], [129, 136]] if record["revision"] == new else None
+            for run in audit(record):
+                if run.get("metal_mlp_rows") != rows or run.get("metal_qkv_queries") != 4:
+                    raise AssertionError("incorrect Metal prefix schedule")
+                if ("metal_timing_ms" in run) != (record is instrumented):
+                    raise AssertionError("incorrect Metal timing configuration")
+
+    path = bench / "results" / f"apple-products-mtlprefix-{new}.json"
+    product = json.loads(path.read_text())
+    full = deepcopy(compact)
+    for run in full["series"]:
+        del run["metal_mlp_rows"]
+    ratio = limits(product, compact)[0] / limits(product, full)[0]
+    if not math.isclose(ratio, 1_653_243_904 / 1_752_334_336):
+        raise AssertionError("incorrect Metal MLP work ratio")
+    full["series"][0] = compact["series"][0]
+    try:
+        limits(product, full)
+    except ValueError:
+        return
+    raise AssertionError("mixed Metal MLP schedules accepted")
+
+
+check_metal_prefix()
+
+
 def check_persistent_tiles():
     before = "d9d97f9"
     results = bench / "results"
