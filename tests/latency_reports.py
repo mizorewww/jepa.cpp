@@ -929,7 +929,13 @@ queue_score = json.loads((bench / "results/m3-max-metal-queue-9239b8a.json").rea
 normalized = check_apple_followup("norm64", "93193f5", "5a88aa6", queue_score)
 interleaved = check_apple_followup("chains", "ebae283", "6f5429d", normalized)
 masked = check_apple_followup("cutoff", "58dc182", "3391ed5", interleaved)
-check_apple_followup("fms", "98c1bda", "dfb2cc4", masked)
+fused = check_apple_followup("fms", "98c1bda", "dfb2cc4", masked)
+past = check_apple_schedule(
+    "past", "1d9933b", "4310037", fused, "apple_action_rows", 130,
+    1_670_711_296 / 1_683_521_536,
+)
+previous = check_apple_cpu_pair("pastrev", "4310037", "1d9933b", past)
+check_sustained("m3-max-cpu-past", previous, past)
 
 
 def check_repeated_products():
