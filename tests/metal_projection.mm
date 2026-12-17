@@ -572,9 +572,10 @@ void check_sums(id<MTLCommandQueue> queue, id<MTLComputePipelineState> condition
 } // namespace
 
 int main(int argc, char **argv) try {
-    profile.enabled = argc == 2 && std::string(argv[1]) == "--profile";
+    const bool generic = argc == 2 && std::string(argv[1]) == "--profile-generic";
+    profile.enabled = generic || (argc == 2 && std::string(argv[1]) == "--profile");
     if (argc != 1 && !profile.enabled)
-        throw std::invalid_argument("usage: test-metal-projection [--profile]");
+        throw std::invalid_argument("usage: test-metal-projection [--profile|--profile-generic]");
     @autoreleasepool {
         auto device = MTLCreateSystemDefaultDevice();
         auto queue = [device newCommandQueue];
@@ -617,6 +618,8 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             for (unsigned channels : {64u, 384u})
                 check(queue, ps, 640, 1, 0, 0, channels);
         }
+        // Compile both paths before timing. Keep the order and fixtures identical
+        // when comparing a dynamic shape buffer with function constants.
         for (const auto &shape : jepa::kernels::metal::projections) {
             auto fn = jepa::kernels::metal::fixed_product(lib, shape, &err);
             if (!fn)
@@ -626,8 +629,8 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             if (!fixed || fixed.threadExecutionWidth != 32)
                 throw std::runtime_error("missing Metal fixed product");
             auto [rows, width, inner, parts] = shape;
-            check(queue, fixed, rows, parts ? parts : 1, parts ? 0 : 2, 0, inner == 64 ? width : 0,
-                  true);
+            check(queue, generic ? ps : fixed, rows, parts ? parts : 1, parts ? 0 : 2, 0,
+                  inner == 64 ? width : 0, !generic);
         }
         auto wrapper = [lib newFunctionWithName:@"test_rollout_product"];
         if (!wrapper)
