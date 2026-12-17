@@ -34,7 +34,18 @@ template <bool packed>
 inline void multiply(device const float *x, device const uchar *w, device float *out,
                      constant uint4 &shape, uint3 group, uint lane, uint format,
                      threadgroup float *tile) {
-    const uint m = shape.x, n = shape.y, k = shape.z, splits = shape.w;
+    const uint m = shape.x, n = shape.y, k = shape.z, splits = max(1u, shape.w);
+    if (!shape.w) {
+        // Block two reads Q only for frame 2. Preserve the [3,B,768]
+        // layout shared with attention_tile, leaving the unused Q slots unwritten.
+        if (group.y < 8) {
+            group.x += 8;
+        } else {
+            const uint tile_id = (group.y - 8) * 16 + group.x;
+            group.y = 8 + tile_id / 24;
+            group.x = tile_id % 24;
+        }
+    }
     const uint row = group.y * 16, col = group.x * 32;
     simdgroup_float8x8 acc[2][4];
     for (uint i = 0; i < 2; ++i)

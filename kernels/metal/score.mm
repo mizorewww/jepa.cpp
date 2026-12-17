@@ -379,21 +379,25 @@ struct metal_score final : scorer {
             if (programs->indirect && recording.create(device))
                 encode_score(recording);
             if (std::getenv("JEPA_TRACE_DISPATCH"))
-                std::fprintf(stderr, "jepa: metal indirect_commands=%u\n", recording.count);
+                std::fprintf(stderr,
+                             "jepa: metal qkv_queries=4\njepa: metal indirect_commands=%u\n",
+                             recording.count);
         }
     }
     template <class Encoder>
     void mm(Encoder &enc, unsigned m, unsigned n, unsigned k, buffer x, affine a, buffer y,
-            unsigned parts = 1) {
+            unsigned parts = 1, bool last_query = false) {
         enc.bind(a.format == encoding::f32 ? programs->product : programs->packed_product,
                  {x, get(a.weight), y});
         if (a.format != encoding::f32) {
             const auto format = static_cast<uint32_t>(a.format);
             enc.constant(4, format);
         }
-        unsigned params[] = {m, n, k, parts};
+        // A zero split count tags the compact second-block QKV grid.
+        unsigned params[] = {m, n, k, last_query ? 0u : parts};
         enc.constant(3, params);
-        enc.groups(MTLSizeMake(n / 32, m / 16, parts), 32);
+        // 8 rows of 16 KV tiles, then 6 rows holding 4 * 24 QKV tiles.
+        enc.groups(last_query ? MTLSizeMake(16, 14, 1) : MTLSizeMake(n / 32, m / 16, parts), 32);
     }
     template <class Encoder>
     void bias(Encoder &enc, buffer x, affine w, unsigned rows, unsigned width) {
@@ -449,7 +453,7 @@ struct metal_score final : scorer {
                 };
                 if (!l)
                     norm(0, b.attention_norm, w.down.bias);
-                mm(enc, H * B, 768, D, h, b.qkv, qkv);
+                mm(enc, H * B, 768, D, h, b.qkv, qkv, 1, l == 1);
                 enc.bind(programs->attention, {qkv, mixed});
                 enc.constant(2, l);
                 enc.run(rows * 128);
