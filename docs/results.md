@@ -511,3 +511,22 @@ estimate P. Even the optimistic necessary thresholds are at most 1.6632 ms
 for four CPU workers and 1.1036 ms for Metal. Reaching these times alone
 would not prove success. This check concerns the dense compute bound only.
 A bound including memory traffic and dependencies needs independent evidence.
+
+### Repeat after the Metal layout change
+
+At `811ca50`, the fused MLP loads the output weights in transposed layout.
+The last residual of the first block also prepares inputs for the next
+attention. The CPU score implementation is unchanged from `d9745c4`.
+Repeat the same protocol using both observed
+[product rates](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-811ca50.json).
+
+| Path | Product GFLOP/s | Score median (ms) | p95 (ms) | Minimum ratio to dense compute bound |
+| --- | ---: | ---: | ---: | ---: |
+| [4 CPU workers](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-811ca50.json) | 1718.24 / 1595.00 | 3.432 / 3.127 | 7.479 / 8.286 | 3.30× / 3.01× |
+| [Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-811ca50.json) | 3747.32 / 3906.75 | 1.155 / 1.133 | 2.546 / 1.221 | 2.52× / 2.47× |
+
+All costs passed and the winner remained 26. The CPU missed the latency
+budget under shared load. Metal met the median budget with a large p95
+variation. Faster products tighten the necessary thresholds to at most
+1.5582 ms for CPU and 0.6857 ms for Metal under the same dense schedule.
+These limits supersede the earlier, weaker ones for the same hardware.
