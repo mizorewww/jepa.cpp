@@ -61,6 +61,8 @@ struct recorded_score {
     id<MTLIndirectCommandBuffer> list = nil;
     id<MTLIndirectComputeCommand> current = nil;
     NSMutableSet<id<MTLResource>> *resources = nil;
+    // The set belongs to this scorer's private queue, never to shared pipelines.
+    id residency = nil;
     buffer constants = nil;
     unsigned count = 0, bytes = 0;
 
@@ -118,9 +120,36 @@ struct recorded_score {
             throw std::logic_error("Metal score needs whole threadgroups");
         groups(MTLSizeMake(n / 128, 1, 1), 128);
     }
+    void attach(id<MTLCommandQueue> queue) {
+        if (@available(macOS 15.0, *)) {
+            auto desc = [MTLResidencySetDescriptor new];
+            desc.initialCapacity = resources.count + 1;
+            auto set = [queue.device newResidencySetWithDescriptor:desc error:nullptr];
+            if (!set)
+                return;
+            for (id<MTLResource> b in resources)
+                [set addAllocation:b];
+            [set addAllocation:list];
+            [set commit];
+            [set requestResidency];
+            [queue addResidencySet:set];
+            residency = set;
+        }
+    }
+    void detach(id<MTLCommandQueue> queue) {
+        if (@available(macOS 15.0, *)) {
+            if (residency) {
+                [queue removeResidencySet:residency];
+                [residency endResidency];
+            }
+        }
+    }
     void replay(encoder enc) const {
-        for (id<MTLResource> b in resources)
-            [enc useResource:b usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        // Recorded bindings stay fixed. Dispatch barriers order writes within
+        // the serial encoder and every API call waits for its own completion.
+        if (!residency)
+            for (id<MTLResource> b in resources)
+                [enc useResource:b usage:MTLResourceUsageRead | MTLResourceUsageWrite];
         [enc executeCommandsInBuffer:list withRange:NSMakeRange(0, count)];
     }
 };
@@ -237,7 +266,10 @@ struct metal_score final : scorer {
     const bool trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;
     timing samples[256];
     size_t calls = 0;
+#endif
     ~metal_score() override {
+        recording.detach(queue);
+#ifdef JEPA_METAL_TIMING
         if (!calls)
             return;
         std::fprintf(stderr, "jepa: metal_timing_calls=%zu\n", calls);
@@ -246,8 +278,8 @@ struct metal_score final : scorer {
             std::fprintf(stderr, "jepa: metal_timing_ms=%zu %.9f %.9f %.9f %.9f %.9f\n", i,
                          s.encode, s.commit_wait, s.gpu, s.before_gpu, s.after_gpu);
         }
-    }
 #endif
+    }
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
@@ -378,8 +410,13 @@ struct metal_score final : scorer {
             }
             layer(w.norm, D, 1);
             upload_mlp(w.up, w.down);
-            if (programs->indirect && recording.create(device))
+            if (programs->indirect && recording.create(device)) {
                 encode_score(recording);
+                recording.attach(queue);
+                if (std::getenv("JEPA_TRACE_DISPATCH"))
+                    std::fprintf(stderr, "jepa: metal residency=%s\n",
+                                 recording.residency ? "queue" : "encoder");
+            }
             if (std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr,
                              "jepa: metal qkv_queries=4\njepa: metal indirect_commands=%u\n",
