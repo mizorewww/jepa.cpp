@@ -3,6 +3,9 @@
 #include "mlp.h"
 #include "rollout.h"
 #import <Metal/Metal.h>
+#ifdef JEPA_METAL_TIMING
+#include <chrono>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -131,6 +134,26 @@ struct metal_score final : scorer {
     buffer rollout_data;
     unsigned rollout_threads = 0;
     recorded_score recording;
+#ifdef JEPA_METAL_TIMING
+    // Keep diagnostics out of the default binary. One context owns its trace.
+    // Defer all I/O until teardown so it stays outside the synchronous score.
+    struct timing {
+        double encode, commit_wait, gpu;
+    };
+    const bool trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;
+    timing samples[256];
+    size_t calls = 0;
+    ~metal_score() override {
+        if (!calls)
+            return;
+        std::fprintf(stderr, "jepa: metal_timing_calls=%zu\n", calls);
+        for (size_t i = 0; i < calls && i < 256; ++i) {
+            const auto &s = samples[i];
+            std::fprintf(stderr, "jepa: metal_timing_ms=%zu %.9f %.9f %.9f\n", i, s.encode,
+                         s.commit_wait, s.gpu);
+        }
+    }
+#endif
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
@@ -447,6 +470,11 @@ struct metal_score final : scorer {
     void score(const float *states, const float *past, const float *plans, const float *goal,
                float *costs) override {
         @autoreleasepool {
+#ifdef JEPA_METAL_TIMING
+            using clock = std::chrono::steady_clock;
+            using ms = std::chrono::duration<double, std::milli>;
+            const auto begin = clock::now();
+#endif
             auto *data = static_cast<float *>(input.contents);
             std::memcpy(data, states, H * D * sizeof(float));
             std::memcpy(data + H * D, past, 4 * sizeof(float));
@@ -459,11 +487,22 @@ struct metal_score final : scorer {
             score_encoder commands{enc};
             submit(commands);
             [enc endEncoding];
+#ifdef JEPA_METAL_TIMING
+            const auto encoded = clock::now();
+#endif
             [cmd commit];
             [cmd waitUntilCompleted];
+#ifdef JEPA_METAL_TIMING
+            const auto done = clock::now();
+#endif
             if (cmd.status != MTLCommandBufferStatusCompleted)
                 fail(cmd.error);
             std::memcpy(costs, cost.contents, B * sizeof(float));
+#ifdef JEPA_METAL_TIMING
+            if (trace && calls++ < 256)
+                samples[calls - 1] = {ms(encoded - begin).count(), ms(done - encoded).count(),
+                                      1000. * (cmd.GPUEndTime - cmd.GPUStartTime)};
+#endif
         }
     }
 };
