@@ -45,6 +45,61 @@ is 1.977993 ms. None of the five medians met these thresholds.
 python bench/report.py --challenge bench/results/{4090-laptop,z1-extreme,m3-max-cpu,m3-max-metal,zen4-cpu}-af4dd10.json
 ```
 
+## Fused Metal attention
+
+On M3 Max, `2bc3961` projects Q, K and V and computes causal attention
+in one dispatch per block. Each threadgroup covers one head and eight
+candidates. Sixteen SIMD groups project 32 channels apiece, writing a
+16 KiB tile shared across one barrier. The first frame copies V directly.
+The second block consumes only the final query. The context transposes
+each FP32 head once at load time. It avoids the 576 KiB global QKV buffer.
+
+The [before](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-dbceb29.json)
+and [after](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-2bc3961.json)
+kernel measurements cover four processes per build in AB BA BA AB order.
+Each entry is a median of process statistics in microseconds per dispatch.
+The separate kernels use synthetic inputs and are timed individually.
+
+| Block | Separate projection median | Separate attention median | Fused median | Fused p95 |
+| --- | ---: | ---: | ---: | ---: |
+| All three frames | 4.785 | 2.464 | 4.572 | 5.726 |
+| Final frame | 4.500 | 1.995 | 3.958 | 5.233 |
+
+The fused reference projects the original output-major weights in FP64
+before computing the causal softmax. Maximum absolute error was
+7.030 × 10⁻⁷. The two-model replay matched all 14 Metal score and
+resident planning arrays bit for bit. Separate local test builds forced
+direct command encoding and the original split path. Both matched the
+same baseline on both models.
+
+### Complete FP32 scores
+
+Each process measured 120 warm calls with the frozen LeWM workload.
+The combined columns take the median of eight process statistics.
+All 64 costs were checked. The winner stayed at 26 and maximum absolute
+error was 0.00008392334.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| A · `dbceb29` | [0.773115](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fuse16-dbceb29.json) | [0.785594](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fuse16rev-dbceb29.json) | 0.773250 | 2.317521 |
+| B · `2bc3961` | [0.724833](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fuse16-2bc3961.json) | [0.726635](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fuse16rev-2bc3961.json) | 0.726521 | 2.387459 |
+
+All eight pairs improved in median. Combined median fell 6.04% while
+combined p95 rose 3.02%. Median first call fell from 6.971 to 6.039 ms,
+but maximum first call rose from 9.672 to 90.431 ms. All four
+[sustained pairs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-fuse16.json)
+improved in median. Pooling 7,680 calls per build gave medians of
+0.784250 and 0.726209 ms and p95 of 2.100792 and 1.628375 ms.
+
+The trace records 16 fused dispatches, 19 fixed products and 102 commands.
+The [revised work count](performance.md#native-scorer-work-counts) is
+1,634,893,824 useful FLOPs. The [baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-fuse16rev-dbceb29.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-fuse16-2bc3961.json)
+product runs reached 4,256.51 GFLOP/s at best, requiring at most
+0.576139 ms for 1.5×. The earlier [4,323.31 GFLOP/s observation](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-prod6-9f2a81f.json)
+would imply 0.567236 ms for the same work. That executable has a different
+digest and is kept separate. Neither necessary condition is satisfied.
+
 ## Fixed Metal projection shapes
 
 At `9f2a81f`, six FP32 products use Metal function constants to fix the

@@ -457,7 +457,9 @@ check_hip_projection_order(
 )
 
 
-def check_metal_kernel_samples(revision, *, residuals=False, finish=False, products=None):
+def check_metal_kernel_samples(
+    revision, *, residuals=False, finish=False, products=None, attention=False
+):
     label = f"{products}-{revision}" if products else revision
     path = bench / f"results/metal-kernels-{label}.json"
     data = json.loads(path.read_text())
@@ -478,6 +480,8 @@ def check_metal_kernel_samples(revision, *, residuals=False, finish=False, produ
         })
     if finish:
         expected["finish", 64] = 16
+    if attention:
+        expected.update({("qkv_attention", rows): 1 for rows in (64, 192)})
     if (
         data["revision"] != revision or data["device"] != "Apple M3 Max"
         or data["precision"] != "FP32" or data["warmups"] != 4
@@ -538,6 +542,8 @@ check_metal_kernel_samples("b74dac5", residuals=True)
 check_metal_kernel_samples("95f5db8", residuals=True)
 check_metal_kernel_samples("3474a37", residuals=True, finish=True)
 check_metal_kernel_samples("9f2a81f", residuals=True, finish=True)
+check_metal_kernel_samples("dbceb29", residuals=True, finish=True)
+check_metal_kernel_samples("2bc3961", residuals=True, finish=True, attention=True)
 
 
 def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=False):
@@ -983,9 +989,11 @@ def check_metal_specialization(name, old, new, before, after, *, reverse=False):
                     raise AssertionError("inconsistent Metal specialization comparison")
             for run in audit(record):
                 actual = (run.get("metal_condition_pipelines"), run.get("metal_fixed_products"))
+                fused = schedule == (5, 19)
                 if (actual != schedule
                         or run.get("metal_residency") != "queue"
-                        or run.get("metal_indirect_commands") != 118):
+                        or run.get("metal_fused_attention") != (16 if fused else None)
+                        or run.get("metal_indirect_commands") != (102 if fused else 118)):
                     raise AssertionError("incorrect Metal specialization schedule")
     return original, current
 
@@ -997,6 +1005,26 @@ for first, second in zip(primary, repeat, strict=True):
     for field in ("libjepa_sha256", "executable_sha256", "build", "platform", "compiler"):
         if first[field] != second[field]:
             raise AssertionError("different Metal projection repeat")
+
+
+def check_fused_attention():
+    baseline, candidate = check_metal_specialization(
+        "fuse16", "dbceb29", "2bc3961", (5, 35), (5, 19)
+    )
+    if baseline["libjepa_sha256"] != primary[1]["libjepa_sha256"]:
+        raise AssertionError("incorrect pre-fusion binary")
+    products = json.loads((bench / "results/apple-products-fuse16-2bc3961.json").read_text())
+    # Hold the product rate fixed while comparing useful FLOPs.
+    unfused = deepcopy(candidate)
+    for run in unfused["series"]:
+        del run["metal_fused_attention"]
+        run.update(metal_qkv_queries=4, metal_indirect_commands=118, metal_fixed_products=35)
+    ratio = limits(products, candidate)[0] / limits(products, unfused)[0]
+    if not math.isclose(ratio, 1_634_893_824 / 1_653_243_904):
+        raise AssertionError("incorrect fused Metal work ratio")
+
+
+check_fused_attention()
 
 
 def check_metal_prefix():

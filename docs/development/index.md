@@ -121,7 +121,7 @@ build/test-metal-projection --profile > metal.jsonl
 build/test-metal-projection --profile-generic > metal-generic.jsonl
 ```
 
-Both modes run the same 22 cases in the same order. The first uses
+Both modes run the same cases in the same order. The first uses
 function constants for the six fixed FP32 products. The second passes
 the shapes in a constant buffer. Compare both modes in alternating
 processes to control for the order of kernel dispatches.
@@ -154,7 +154,13 @@ The `finish` case added at `f674640` reduces 16 partitions into all 64
 squared distances. Its FP64 reference reads the target after the original
 history and action arrays. The untimed tests also exercise 1, 4 and 8 parts.
 The earlier [conditioning measurements](../results.md#specialized-metal-conditioning)
-contain 21 cases per process. The current profiler emits 22.
+contain 21 cases per process. From `2bc3961`, the profiler emits 24 cases on devices
+supporting 512 threads per fused attention group. The two extra
+`qkv_attention` cases cover 192 and 64 output rows. They use all three
+input frames, a 16 KiB threadgroup tile and FP32 weights packed by head.
+The FP64 oracle starts from the unpacked projections. A device with a
+smaller pipeline limit skips these two cases and uses separate kernels.
+The scorer also keeps separate kernels for packed QKV weights.
 
 See the [M3 Max measurements](../results.md#metal-kernel-timings).
 Keep the command buffer measurements separate from synchronous scoring.
