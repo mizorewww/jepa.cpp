@@ -4,6 +4,7 @@
 #include <Accelerate/Accelerate.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <dispatch/dispatch.h>
 #include <stdexcept>
 #include <vector>
@@ -149,7 +150,7 @@ struct apple_score final : scorer {
             mlp(v, n, w.up, w.down);
             for (int i = 0; i < n; ++i) {
                 auto *x = v.history.data() + i * H * D;
-                std::copy_n(x + D, (H - 1) * D, x);
+                std::memmove(x, x + D, (H - 1) * D * sizeof(float));
                 std::copy_n(v.proj.data() + i * D, D, x + (H - 1) * D);
             }
         }
