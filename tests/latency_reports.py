@@ -167,6 +167,11 @@ for path in sorted((bench / "results").glob("*.json")):
                 check_rejection(record, apple_attention_pairs=value)
         else:
             check_rejection(record, apple_attention_pairs=8)
+        if "apple_attention_pairs" in run:
+            for rows in ([[18, 20], [33, 32]], [[18.0, 20], [33, 36]], [[20, 20], [36, 36]]):
+                check_rejection(record, apple_prefix_rows=rows)
+        else:
+            check_rejection(record, apple_prefix_rows=[[18, 20], [33, 36]])
         check_rejection(record, best=8)
         check_rejection(record, model_sha256="0" * 64)
     print("checked", path.name)
@@ -626,38 +631,44 @@ def check_apple_cpu_pair(label, old, new, previous):
     return after
 
 
-def check_apple_last_row():
+def check_apple_schedule(label, old, new, previous, key, value, work_ratio):
     results = bench / "results"
-    old, new = "5ae508a", "6d73e1e"
-    previous = json.loads((results / f"m3-max-cpu-causal-{old}.json").read_text())
-    candidate = check_apple_cpu_pair("lastrow", old, new, previous)
-    check_pairs("m3-max-cpu", "lastrowrev", new, old)
+    candidate = check_apple_cpu_pair(label, old, new, previous)
+    check_pairs("m3-max-cpu", label + "rev", new, old)
     for rev, ref in ((old, previous), (new, candidate)):
-        for label in ("lastrow", "lastrowrev"):
-            path = results / f"m3-max-cpu-{label}-{rev}.json"
+        for name in (label, label + "rev"):
+            path = results / f"m3-max-cpu-{name}-{rev}.json"
             data = json.loads(path.read_text())
             if data["libjepa_sha256"] != ref["libjepa_sha256"]:
-                raise AssertionError("incorrect Apple attention binary")
+                raise AssertionError(f"incorrect {label} binary")
             for run in audit(data):
-                if run.get("apple_attention_pairs") != (8 if rev == new else None):
-                    raise AssertionError("incorrect Apple attention count")
+                if run.get(key) != (value if rev == new else None):
+                    raise AssertionError(f"incorrect {label} schedule")
 
-    product = json.loads((results / f"apple-products-lastrow-{new}.json").read_text())
+    product = json.loads((results / f"apple-products-{label}-{new}.json").read_text())
     full = deepcopy(candidate)
     for run in full["series"]:
-        del run["apple_attention_pairs"]
+        del run[key]
     ratio = limits(product, candidate)[0] / limits(product, full)[0]
-    if not math.isclose(ratio, 1_783_791_616 / 1_784_840_192):
-        raise AssertionError("incorrect Apple attention work ratio")
-    full["series"][0]["apple_attention_pairs"] = 8
+    if not math.isclose(ratio, work_ratio):
+        raise AssertionError(f"incorrect {label} work ratio")
+    full["series"][0][key] = value
     try:
         limits(product, full)
     except ValueError:
-        return
-    raise AssertionError("mixed attention counts accepted")
+        return candidate
+    raise AssertionError(f"mixed {label} schedules accepted")
 
 
-check_apple_last_row()
+baseline = json.loads((bench / "results/m3-max-cpu-causal-5ae508a.json").read_text())
+last_row = check_apple_schedule(
+    "lastrow", "5ae508a", "6d73e1e", baseline, "apple_attention_pairs", 8,
+    1_783_791_616 / 1_784_840_192,
+)
+check_apple_schedule(
+    "prefix", "6d73e1e", "b2ffec8", last_row, "apple_prefix_rows", [[18, 20], [33, 36]],
+    1_683_521_536 / 1_783_791_616,
+)
 
 
 neon = check_apple_cpu_pair("neon", "f0a92e3", "8a68712", rotated)
