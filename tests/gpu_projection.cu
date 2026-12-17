@@ -12,8 +12,8 @@
 
 #ifndef __HIPCC__
 #include "../kernels/gpu/attention.cuh"
-#include "../kernels/gpu/mlp.cuh"
 #endif
+#include "../kernels/gpu/mlp.cuh"
 #include "../kernels/gpu/projection.cuh"
 
 namespace {
@@ -236,6 +236,8 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
     return true;
 }
 
+#endif
+
 // Evaluate both projections in the original weight layout. Check every
 // partial sum before the score kernels can mask an error in reduction.
 bool check_mlp(int rows, std::uint64_t &state, double &worst) {
@@ -251,13 +253,13 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     db.upload(bias);
     dd.upload(down);
     gpu::panel_pack<<<W * D / 256, 256>>>(du.ptr, dd.ptr, packed.ptr);
-    check(cudaGetLastError(), "panel_pack");
+    check(GPU(GetLastError)(), "panel_pack");
     std::vector<float> output(count + 2 * kGuard, kNan);
     dy.upload(output);
     for (int pass = 0; pass < 2; ++pass) {
         const auto x = fill(rows * D, pass ? .5 : .25, state);
         dx.upload(x);
-        profile.run(pass, "fused_ffn", rows, [&](cudaStream_t stream) {
+        profile.run(pass, "fused_ffn", rows, [&](GPU(Stream_t) stream) {
             gpu::fused_ffn<<<dim3(rows / gpu::mlp::rows, splits), gpu::mlp::threads, 0, stream>>>(
                 dx.ptr, packed.ptr, db.ptr, packed.ptr + D * W, dy.ptr + kGuard, rows);
         });
@@ -295,7 +297,6 @@ bool check_mlp(int rows, std::uint64_t &state, double &worst) {
     }
     return true;
 }
-#endif
 } // namespace
 
 int main(int argc, char **argv) {
@@ -318,11 +319,11 @@ int main(int argc, char **argv) {
         if (!check_attention<false>(attention_state, worst) ||
             !check_attention<true>(attention_state, worst))
             return 1;
+#endif
         std::uint64_t mlp_state = 0x4a4550414d4c50ULL;
         for (int rows : {B, H * B})
             if (!check_mlp(rows, mlp_state, worst))
                 return 1;
-#endif
         for (int rows : {B, H * B}) {
             if (!check_case<768, D, 1>(rows, state, worst) ||
                 !check_case<D, 256, proj_parts>(rows, state, worst) ||

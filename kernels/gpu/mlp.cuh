@@ -1,4 +1,5 @@
 #pragma once
+#include "projection.cuh"
 
 namespace jepa::kernels::gpu {
 // One thread per (hidden, channel) pair. Pack the two FP32 matrices once
@@ -14,6 +15,8 @@ __global__ void panel_pack(const float *up, const float *down, float *packed) {
 namespace mlp {
 constexpr int rows = 32, width = 64, threads = 128, depth = 16;
 constexpr int stride = width + 4;
+constexpr int panels = 2048 / (splits * width);
+static_assert(panels * splits * width == 2048);
 
 // Load a 16 x 64 panel. Each thread accumulates the same 4 x 4 output
 // patch at every step. The caller synchronizes before reusing scratch.
@@ -29,7 +32,12 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
     }
     __syncthreads();
     const int r = tid / 16 * 4, c = tid % 16 * 4;
+#ifdef __HIPCC__
+    // Fully unrolling this product spills hundreds of registers on gfx1103.
+#pragma unroll 4
+#else
 #pragma unroll
+#endif
     for (int j = 0; j < depth; ++j)
 #pragma unroll
         for (int i = 0; i < 4; ++i)
@@ -39,56 +47,66 @@ __device__ __forceinline__ void product(const float *weights, float (&b)[depth][
 }
 } // namespace mlp
 
-// Grid [count/32,32] with 128 threads. Input [count,64], packed weights,
-// bias [2048] and output [32,count,64] are contiguous and disjoint. The
+// Grid [count/32,splits] with 128 threads. Input [count,64], packed weights,
+// bias [2048] and output [splits,count,64] are contiguous and disjoint. The
 // three matrices and output require 16-byte alignment. No inter-block
-// synchronization. A subsequent residual kernel sums the 32 FP32 slices.
-__global__ void fused_ffn(const float *__restrict__ input, const float *__restrict__ up,
-                          const float *__restrict__ bias, const float *__restrict__ down,
-                          float *__restrict__ out, int count) {
+// synchronization. A subsequent residual kernel sums the FP32 slices.
+__global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restrict__ input,
+                                                          const float *__restrict__ up,
+                                                          const float *__restrict__ bias,
+                                                          const float *__restrict__ down,
+                                                          float *__restrict__ out, int count) {
     using namespace mlp;
     __shared__ float a[depth][rows + 4];
     __shared__ __align__(16) float b[depth][stride];
     __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
-    const int row0 = blockIdx.x * rows, col0 = blockIdx.y * width;
+    const int row0 = blockIdx.x * rows;
     const int r = tid / 16 * 4, c = tid % 16 * 4;
-    float acc[4][4] = {};
-#pragma unroll
-    for (int k = 0; k < width; k += depth) {
-        const int row = tid / 4, offset = tid % 4 * 4;
-        const float4 x =
-            *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
-        if (k)
+    float sums[4][4] = {};
+    // HIP accumulates two adjacent panels before the global store.
+    // Wait for every prior reader of b before starting another panel.
+#pragma unroll 1
+    for (int panel = 0; panel < panels; ++panel) {
+        if (panel)
             __syncthreads();
-        a[offset][row] = x.x;
-        a[offset + 1][row] = x.y;
-        a[offset + 2][row] = x.z;
-        a[offset + 3][row] = x.w;
-        product(up + (col0 + k) * width, b, a, acc);
-    }
-    // Interleave channels so adjacent lanes store adjacent four-row
-    // vectors in different banks. Read them in the original FP32 order.
+        const int col0 = (blockIdx.y * panels + panel) * width;
+        float acc[4][4] = {};
 #pragma unroll
-    for (int l = 0; l < 4; ++l) {
-        float z[4];
-#pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            const float v = acc[i][l] + bias[col0 + c + l];
-            z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
-            acc[i][l] = 0;
+        for (int k = 0; k < width; k += depth) {
+            const int row = tid / 4, offset = tid % 4 * 4;
+            const float4 x =
+                *reinterpret_cast<const float4 *>(input + (row0 + row) * width + k + offset);
+            if (k)
+                __syncthreads();
+            a[offset][row] = x.x;
+            a[offset + 1][row] = x.y;
+            a[offset + 2][row] = x.z;
+            a[offset + 3][row] = x.w;
+            product(up + (col0 + k) * width, b, a, acc);
         }
-        *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r]) =
-            make_float4(z[0], z[1], z[2], z[3]);
-    }
+        // Interleave channels so adjacent lanes store adjacent four-row
+        // vectors in different banks. Read them in the original FP32 order.
 #pragma unroll
-    for (int k = 0; k < width; k += depth) {
-        __syncthreads();
-        product<true>(down + (col0 + k) * width, b, hidden + k / 4, acc);
+        for (int l = 0; l < 4; ++l) {
+            float z[4];
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const float v = acc[i][l] + bias[col0 + c + l];
+                z[i] = .5f * v * (1.f + erff(v * .7071067811865475f));
+            }
+            *reinterpret_cast<float4 *>(&hidden[c / 4 + l * (width / 4)][r]) =
+                make_float4(z[0], z[1], z[2], z[3]);
+        }
+#pragma unroll
+        for (int k = 0; k < width; k += depth) {
+            __syncthreads();
+            product<true>(down + (col0 + k) * width, b, hidden + k / 4, sums);
+        }
     }
 #pragma unroll
     for (int i = 0; i < 4; ++i)
         *reinterpret_cast<float4 *>(out + ((blockIdx.y * count + row0 + r + i) * width + c)) =
-            make_float4(acc[i][0], acc[i][1], acc[i][2], acc[i][3]);
+            make_float4(sums[i][0], sums[i][1], sums[i][2], sums[i][3]);
 }
 } // namespace jepa::kernels::gpu
