@@ -68,13 +68,15 @@ inline void condition(const float *x, float *out, const float *mod, affine norm)
 template <class Projection, bool SharePrefix = false> struct cpu_score : scorer {
     predictor64 w;
     int workers;
+    static constexpr int action_rows(int n) { return SharePrefix ? H - 1 + n * K : n * T; }
     struct workspace {
         std::vector<float> act, actions, mod[2], history, x, h, mixed, hidden, proj;
         explicit workspace(int n)
-            : act(n * T * D), actions(n * T * D), history(n * H * D), x(n * H * D), h(n * H * D),
-              mixed(n * H * 256), hidden(n * H * Projection::scratch_width), proj(n * H * D) {
+            : act(action_rows(n) * D), actions(action_rows(n) * D), history(n * H * D),
+              x(n * H * D), h(n * H * D), mixed(n * H * 256),
+              hidden(n * H * Projection::scratch_width), proj(n * H * D) {
             for (auto &m : mod)
-                m.resize(n * T * 384);
+                m.resize(action_rows(n) * 384);
         }
     };
     std::vector<workspace> buffers;
@@ -113,17 +115,25 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
     }
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,
              const float *goal, float *costs) {
+        const int steps = action_rows(n);
+        if constexpr (SharePrefix) {
+            // Two past actions per worker, then contiguous [candidate, K, 2] plans.
+            std::copy_n(past, (H - 1) * 2, v.actions.data());
+            std::copy_n(plans, n * K * 2, v.actions.data() + (H - 1) * 2);
+        }
         for (int i = 0; i < n; ++i) {
             std::copy_n(states, H * D, v.history.data() + i * H * D);
-            std::copy_n(past, 4, v.actions.data() + i * T * 2);
-            std::copy_n(plans + i * K * 2, K * 2, v.actions.data() + i * T * 2 + 4);
+            if constexpr (!SharePrefix) {
+                std::copy_n(past, 4, v.actions.data() + i * T * 2);
+                std::copy_n(plans + i * K * 2, K * 2, v.actions.data() + i * T * 2 + 4);
+            }
         }
-        Projection::mm(n * T, D, 2, v.actions.data(), w.action_in, v.act.data());
+        Projection::mm(steps, D, 2, v.actions.data(), w.action_in, v.act.data());
         silu(v.act);
-        Projection::mm(n * T, D, D, v.act.data(), w.action_out, v.actions.data());
+        Projection::mm(steps, D, D, v.act.data(), w.action_out, v.actions.data());
         silu(v.actions);
         for (int layer = 0; layer < 2; ++layer)
-            Projection::mm(n * T, 384, D, v.actions.data(), w.block[layer].modulation,
+            Projection::mm(steps, 384, D, v.actions.data(), w.block[layer].modulation,
                            v.mod[layer].data());
         for (int t = 0; t < K; ++t) {
             for (int i = 0; i < n; ++i)
@@ -132,7 +142,11 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
             for (int layer = 0; layer < 2; ++layer) {
                 const auto &b = w.block[layer];
                 auto mod = [&](int row) {
-                    return v.mod[layer].data() + ((row / H) * T + row % H + t) * 384;
+                    const int step = row % H + t;
+                    const int candidate = row / H;
+                    const int offset =
+                        SharePrefix ? (step < H - 1 ? 0 : candidate * K) : candidate * T;
+                    return v.mod[layer].data() + (offset + step) * 384;
                 };
                 // All candidates start with the same states and two past actions.
                 // Causality preserves two common rows at t=0 and one at t=1.
