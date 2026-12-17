@@ -110,9 +110,8 @@ kernel void activate(device float *x, device const float *bias, constant uint &w
 // Each SIMD group owns an 8 x 64 output and a contiguous slice of hidden
 // channels. Broadcast the bias by loading the same row with stride zero.
 // Both products and GELU stay in registers until the partial sum is stored.
-kernel void fused_mlp(device const float *x, device const float *up, device const float *bias,
-                      device const float *down, device float *out, constant uint2 &shape,
-                      uint2 group [[threadgroup_position_in_grid]]) {
+inline void fused_mlp_tile(device const float *x, device const float *up, device const float *bias,
+                           device const float *down, device float *out, uint2 shape, uint2 group) {
     uint row = group.x * 8, start = group.y * W / shape.y;
     simdgroup_float8x8 input[8], acc[8];
     for (uint j = 0; j < 8; ++j) {
@@ -138,18 +137,24 @@ kernel void fused_mlp(device const float *x, device const float *up, device cons
         simdgroup_store(acc[j], out + (group.y * shape.x + row) * D + 8 * j, D);
 }
 
+kernel void fused_mlp(device const float *x, device const float *up, device const float *bias,
+                      device const float *down, device float *out, constant uint2 &shape,
+                      uint2 group [[threadgroup_position_in_grid]]) {
+    fused_mlp_tile(x, up, bias, down, out, shape, group);
+}
+
 inline float2 norm64(float2 x, float eps) {
     float mean = simd_sum(x.x + x.y) / 64;
     x -= mean;
     return x * rsqrt(simd_sum(dot(x, x)) / 64 + eps);
 }
 
-kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
-                      device const float2 *bias, device const float2 *mod, device const float2 *mb,
-                      device const float2 *gain, device const float2 *offset,
-                      device const float2 *pos, device const float2 *history,
-                      device const float2 *next_mod, device const float2 *next_bias,
-                      constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
+inline void condition_tile(device float2 *state, device float2 *out, device const float2 *proj,
+                           device const float2 *bias, device const float2 *mod,
+                           device const float2 *mb, device const float2 *gain,
+                           device const float2 *offset, device const float2 *pos,
+                           device const float2 *history, device const float2 *next_mod,
+                           device const float2 *next_bias, uint4 cfg, uint i) {
     uint branch = cfg.x, layer = cfg.y, step = cfg.z, splits = cfg.w;
     uint lane = i % 32, r = i / 32;
     uint frame = layer && branch ? 2 : r / B;
@@ -180,8 +185,17 @@ kernel void condition(device float2 *state, device float2 *out, device const flo
     out[i] = norm64(a, 1e-5f) * gain[lane] + offset[lane];
 }
 
-kernel void attention(device const float2 *qkv, device float2 *out, constant uint &last,
-                      uint i [[thread_position_in_grid]]) {
+kernel void condition(device float2 *state, device float2 *out, device const float2 *proj,
+                      device const float2 *bias, device const float2 *mod, device const float2 *mb,
+                      device const float2 *gain, device const float2 *offset,
+                      device const float2 *pos, device const float2 *history,
+                      device const float2 *next_mod, device const float2 *next_bias,
+                      constant uint4 &cfg, uint i [[thread_position_in_grid]]) {
+    condition_tile(state, out, proj, bias, mod, mb, gain, offset, pos, history, next_mod, next_bias,
+                   cfg, i);
+}
+
+inline void attention_tile(device const float2 *qkv, device float2 *out, uint last, uint i) {
     uint row = i / 128, t = last ? 2 : row / B;
     device const float2 *base = qkv + row % B * 384 + i % 128;
     float2 q = base[t * B * 384];
@@ -195,9 +209,14 @@ kernel void attention(device const float2 *qkv, device float2 *out, constant uin
     out[i] = base[256] * p.x + base[B * 384 + 256] * p.y + base[2 * B * 384 + 256] * p.z;
 }
 
-kernel void advance(device float2 *history, device const float2 *proj, device const float2 *bias,
-                    device const float2 *input, device float *cost, constant uint2 &cfg,
-                    uint i [[thread_position_in_grid]]) {
+kernel void attention(device const float2 *qkv, device float2 *out, constant uint &last,
+                      uint i [[thread_position_in_grid]]) {
+    attention_tile(qkv, out, last, i);
+}
+
+inline void advance_tile(device float2 *history, device const float2 *proj,
+                         device const float2 *bias, device const float2 *input, device float *cost,
+                         uint2 cfg, uint i) {
     float2 a = proj[i];
     for (uint j = 1; j < cfg.y; ++j)
         a += proj[i + j * B * 32];
@@ -212,6 +231,12 @@ kernel void advance(device float2 *history, device const float2 *proj, device co
         history[i + B * 32] = history[i + 2 * B * 32];
         history[i + 2 * B * 32] = a;
     }
+}
+
+kernel void advance(device float2 *history, device const float2 *proj, device const float2 *bias,
+                    device const float2 *input, device float *cost, constant uint2 &cfg,
+                    uint i [[thread_position_in_grid]]) {
+    advance_tile(history, proj, bias, input, cost, cfg, i);
 }
 
 // Planning works on 64 candidate sequences of 16 action coordinates. The hash
