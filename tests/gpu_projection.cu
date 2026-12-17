@@ -17,6 +17,7 @@
 #endif
 
 #ifndef __HIPCC__
+#include "../kernels/gpu/attention.cuh"
 #include "../kernels/gpu/mlp.cuh"
 #endif
 #include "../kernels/gpu/projection.cuh"
@@ -168,6 +169,75 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
 }
 
 #ifndef __HIPCC__
+// Compare every head against FP64 products and a causal softmax in the
+// original weight layout. Both output shapes reuse the same packed weights.
+template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
+    namespace gpu = jepa::kernels::gpu;
+    constexpr int rows = H * B, cols = 768, outputs = (last ? B : rows) * 256;
+    device_buffer dx(rows * D), dw(cols * D), packed(cols * D), dy(outputs + 2 * kGuard);
+    const auto weight = fill(cols * D, .35, state);
+    dw.upload(weight);
+    gpu::pack_attention<<<cols * D / 256, 256>>>(dw.ptr, packed.ptr);
+    check(cudaGetLastError(), "pack_attention");
+    std::vector<float> got(outputs + 2 * kGuard, kNan), prev;
+    std::vector<double> qkv(rows * cols);
+    dy.upload(got);
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto input = fill(rows * D, pass ? .8 : .25, state);
+        dx.upload(input);
+        gpu::fused_attention<last><<<dim3(16, 4), 192>>>(dx.ptr, packed.ptr, dy.ptr + kGuard);
+        check(cudaGetLastError(), "fused_attention");
+        dy.download(got);
+        for (std::size_t i = 0; i < kGuard; ++i)
+            if (!std::isnan(got[i]) || !std::isnan(got[kGuard + outputs + i]))
+                throw std::runtime_error("fused_attention wrote outside its buffer");
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < cols; ++c) {
+                double ref = 0;
+                for (int k = 0; k < D; ++k)
+                    ref += double(input[r * D + k]) * weight[c * D + k];
+                qkv[r * cols + c] = ref;
+            }
+        double max_delta = 0;
+        for (int row = 0; row < outputs / 256; ++row)
+            for (int head = 0; head < 4; ++head) {
+                auto at = [&](int t, int p) {
+                    return qkv.data() + (t * B + row % B) * cols + p * 256 + head * D;
+                };
+                const int t = last ? H - 1 : row / B;
+                double prob[H]{}, total = 0;
+                for (int j = 0; j <= t; ++j) {
+                    double dot = 0;
+                    for (int d = 0; d < D; ++d)
+                        dot += at(t, 0)[d] * at(j, 1)[d];
+                    // Bounded random inputs keep the unshifted exponent finite.
+                    prob[j] = std::exp(dot / std::sqrt(double(D)));
+                    total += prob[j];
+                }
+                for (int d = 0; d < D; ++d) {
+                    double ref = 0;
+                    for (int j = 0; j <= t; ++j)
+                        ref += prob[j] / total * at(j, 2)[d];
+                    const int i = row * 256 + head * D + d;
+                    const float y = got[kGuard + i];
+                    const double err = std::abs(y - ref);
+                    if (!std::isfinite(err) || err > kTol) {
+                        std::fprintf(stderr, "attention last=%d pass=%d i=%d err=%.9g\n", int(last),
+                                     pass, i, err);
+                        return false;
+                    }
+                    worst = std::max(worst, err);
+                    if (pass)
+                        max_delta = std::max(max_delta, std::abs(double(y) - prev[kGuard + i]));
+                }
+            }
+        if (pass && max_delta <= 1e-2)
+            throw std::runtime_error("fused_attention output unchanged");
+        prev = got;
+    }
+    return true;
+}
+
 // Evaluate both projections in the original weight layout. Check every
 // partial sum before the score kernels can mask an error in reduction.
 bool check_mlp(int rows, std::uint64_t &state, double &worst) {
@@ -242,6 +312,10 @@ int main() {
         std::uint64_t state = 0x4a455041475055ULL;
         double worst = 0.0;
 #ifndef __HIPCC__
+        std::uint64_t attention_state = 0x4a4550414154544eULL;
+        if (!check_attention<false>(attention_state, worst) ||
+            !check_attention<true>(attention_state, worst))
+            return 1;
         std::uint64_t mlp_state = 0x4a4550414d4c50ULL;
         for (int rows : {B, H * B})
             if (!check_mlp(rows, mlp_state, worst))

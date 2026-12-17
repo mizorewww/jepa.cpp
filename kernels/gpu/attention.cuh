@@ -40,4 +40,63 @@ __device__ __forceinline__ void mix(const float *q, const float *keys, const flo
     out[0] = a / total;
     out[32] = b / total;
 }
+
+#ifndef __HIPCC__
+// Convert contiguous [QKV,4,64,64] output-major weights into
+// [head,16,QKV,64,4]. One 256-thread block per 256 weights. The
+// non-overlapping destination remains resident for all eight steps.
+__global__ void pack_attention(const float *w, float *packed) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const int k = i % 64, head = i / 4096 % 4, projection = i / 16384, d = i / 64 % 64;
+    packed[((head * 16 + k / 4) * 192 + projection * 64 + d) * 4 + k % 4] = w[i];
+}
+
+// Grid [16,4], 192 threads. Each block projects three frames for four
+// candidates in one head. Input [3,64,64], packed weights and output
+// [last ? 1 : 3,64,256] are contiguous, 16-byte aligned and disjoint.
+// The six warps share the QKV tile without a global intermediate.
+template <bool last>
+__global__ void fused_attention(const float *__restrict__ x, const float *__restrict__ packed,
+                                float *__restrict__ out) {
+    constexpr int group = 4, rows = 3 * group;
+    const int tid = threadIdx.x, first = blockIdx.x * group, head = blockIdx.y;
+    __shared__ __align__(16) float input[rows][64];
+    __shared__ float qkv[3][rows * 64];
+    const int row = tid / 16, col = tid % 16 * 4;
+    const int src = row / group * 64 + first + row % group;
+    *reinterpret_cast<float4 *>(&input[row][col]) =
+        *reinterpret_cast<const float4 *>(x + src * 64 + col);
+    __syncthreads();
+
+    // Each thread owns one output channel of Q, K or V. Consume the
+    // same four weights for every row, keeping FP32 sums in registers.
+    float acc[rows] = {};
+#pragma unroll 4
+    for (int k = 0; k < 64; k += 4) {
+        const auto v = *reinterpret_cast<const float4 *>(packed + (head * 64 + k) * 192 + tid * 4);
+        const float weights[] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+        for (int j = 0; j < 4; ++j)
+#pragma unroll
+            for (int i = 0; i < rows; ++i)
+                acc[i] += input[i][k + j] * weights[j];
+    }
+#pragma unroll
+    for (int i = 0; i < rows; ++i)
+        qkv[tid / 64][i * 64 + tid % 64] = acc[i];
+    __syncthreads();
+
+    // Block two consumes only the newest frame. All lanes in a warp
+    // select the same row, including when two warps have no output.
+    const int lane = tid % 32;
+#pragma unroll
+    for (int r = tid / 32; r < (last ? group : rows); r += 6) {
+        const int candidate = r % group, t = last ? 2 : r / group;
+        const int offset = candidate * 64 + lane;
+        const int dst = r / group * 64 + first + candidate;
+        mix<group * 64>(qkv[0] + t * group * 64 + offset, qkv[1] + offset, qkv[2] + offset, t,
+                        out + dst * 256 + head * 64 + lane);
+    }
+}
+#endif
 } // namespace jepa::kernels::gpu
