@@ -65,7 +65,40 @@ The converter reads a [CleanJepa](https://github.com/HappyFox001/CleanJepa) v2 b
 I-JEPA, CLS encoders, V-JEPA, V-JEPA 2, LeWM, patch prediction, V-JEPA 2-AC and H-JEPA. The CLI consumes
 normalized tensors. See [file formats and planner options](https://mizorewww.github.io/jepa.cpp/cli/).
 
+## Experimental scoring on main
+
+The default runtime uses ggml. The development branch also has opt-in
+LeWM scorers for AVX-512, Accelerate, Metal, CUDA and HIP. They accept a
+specific model and shape. The 32-channel example above exercises the
+portable runtime. For a 64-channel test on Apple Silicon, use the same
+Python environment on macOS 15 or newer and run
+
+```sh
+cmake -S . -B build-apple -DCMAKE_BUILD_TYPE=Release -DJEPA_PARITY=ON \
+    -DGGML_METAL=ON -DJEPA_METAL_SCORE=ON -DJEPA_APPLE_SCORE=ON \
+    -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python"
+cmake --build build-apple --parallel 4
+ctest --test-dir build-apple -R 'score_MTL0|score_CPU|metal_planning' --output-on-failure
+JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1 build-apple/jepa-bench \
+    build-apple/sample/score64/model.gguf MTL0 1 64 8 120 build-apple/sample/score64/oracle.bin
+```
+
+This checks synthetic weights against a PyTorch reference. See the
+[benchmark protocol](https://mizorewww.github.io/jepa.cpp/performance/)
+for the trained checkpoint, Linux builds and device-side planning.
+
 ## Results and limitations
+
+On M3 Max, two [strict FP32 series](https://mizorewww.github.io/jepa.cpp/results/#same-code-at-lower-system-load)
+on the trained Toy Square model took **1.236 and 1.268 ms on Metal** and
+**2.261 and 2.262 ms on four CPU workers**. Medians include transfers,
+64 eight-step plans and all output costs. Image encoding and the outer
+planner are separate. Under [higher shared load](https://mizorewww.github.io/jepa.cpp/results/#repeat-after-the-metal-layout-change),
+CPU medians exceeded 3 ms. Both devices still miss the 1.5× compute-bound goal.
+The [Linux measurements](https://mizorewww.github.io/jepa.cpp/results/#native-linux-scoring-paths)
+also report the remaining CUDA, ROCm and Zen 4 gaps.
+
+### Earlier release measurements
 
 In a 32-task Toy Square run, CEM reached the goal
 28 times with FP32, FP16 and Q8_0 weights and five times with Q4_0. PushT remains unsolved
