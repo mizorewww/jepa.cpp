@@ -20,7 +20,8 @@
 
 namespace {
 constexpr int B = 64, D = 64, H = 3, W = 2048;
-constexpr int splits = 16, proj_parts = 8;
+using jepa::kernels::gpu::proj_parts;
+using jepa::kernels::gpu::splits;
 constexpr std::size_t kGuard = 32;
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 constexpr double kTol = 2e-5;

@@ -73,7 +73,8 @@ __device__ void normalize(float &a, float &b, float eps) {
 
 // Reduce split-K tiles in a fixed order in the next residual or history
 // update. Both projections share the same context-owned output buffer.
-constexpr int splits = 16, proj_parts = 8;
+using gpu::proj_parts;
+using gpu::splits;
 static_assert(splits >= proj_parts && B % 32 == 0);
 template <int Parts = splits> __device__ float partial(const float *proj, int i, int rows) {
     float a = proj[i];
