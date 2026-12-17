@@ -516,7 +516,8 @@ Use `bench/bound.py MODEL 64 8 --specialized apple-actions` for the
 four-worker Apple silicon path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
-`--specialized avx512-prefix` for eight AVX-512 workers from `e620b4a`,
+`--specialized avx512-exact-mlp` for eight AVX-512 workers with five-row panels,
+`--specialized avx512-prefix` for the padded version from `e620b4a`,
 `--specialized avx512` for the earlier compact AVX-512 scorer or `--specialized gpu`
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.
 Use `--specialized gpu-prefix` for HIP from `e323592` until `95b8716` and CUDA at `e323592`.
@@ -652,6 +653,14 @@ attention output projection. This saves 8 × 7 × 3 copies of the
 **1,627,918,336 useful FLOPs**. Padding adds 21,114,880 for
 1,649,033,216 scheduled dense FLOPs. At the conditional 1,314.56
 GFLOP/s ceiling the 1.5× threshold is 1.857563 ms.
+
+The `avx512-exact-mlp` schedule uses two five-row panels at step zero
+and panels of 6, 6 and 5 rows at step one. It retains the same action
+and attention projection padding. The MLP skips 8 × (2 + 1) rows
+of two 64 × 2,048 products at two FLOPs per multiply-add. That removes
+12,582,912 scheduled FLOPs, leaving 8,531,968 padding FLOPs and
+1,636,450,304 scheduled dense FLOPs. Useful work and its bound stay
+unchanged. The dispatch trace includes `mlp=10,17`.
 
 Use this count only for the eight-worker trace. Other supported worker
 counts share past actions but retain full per-candidate projection

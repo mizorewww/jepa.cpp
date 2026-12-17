@@ -6,7 +6,7 @@ from pathlib import Path
 from gguf import GGUFReader
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bench.bound import dense_flops, packed_gelu_flops
+from bench.bound import avx512_padding, dense_flops, packed_gelu_flops
 
 
 def check(model, samples, horizon, *, causal=False, reuse=False, **backend):
@@ -49,6 +49,8 @@ if __name__ == "__main__":
 
     if len(sys.argv) > 2:
         full = GGUFReader(sys.argv[2])
+        assert avx512_padding(full, exact_mlp=False) == 21_114_880
+        assert avx512_padding(full, exact_mlp=True) == 8_531_968
         for mode, pairs in (
             ("gpu", 9 + 3),
             ("gpu-prefix", 9 + 3),
@@ -65,6 +67,7 @@ if __name__ == "__main__":
             ("apple-actions", 5 + 3),
             ("avx512", 5 + 3),
             ("avx512-prefix", 5 + 3),
+            ("avx512-exact-mlp", 5 + 3),
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
             # and one additional pair of projections in the prediction head.
@@ -81,7 +84,7 @@ if __name__ == "__main__":
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
-            if mode == "avx512-prefix":
+            if mode in ("avx512-prefix", "avx512-exact-mlp"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "gpu-actions":
