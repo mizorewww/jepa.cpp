@@ -74,6 +74,19 @@ It checks the hidden activations and output against FP64 at two input
 scales, then reports single-threaded latency for the two projections
 and activation together. Each shape gets 20 warmups and 201 samples.
 
+On x86 with AVX-512F and FMA, enable `JEPA_AVX512` and `JEPA_TESTS`.
+Run `build/test-projection --profile > mlp.jsonl`. The four single-threaded
+cases match the eight-worker scorer. The last block and head use 8 rows,
+the first two compact windows use 12 and 18 padded rows, and a full
+window uses 24. Each timed call includes both projections, biases and GELU.
+Packing and 64-byte weight alignment take place before the 20 warmups.
+Each JSON line contains 201 samples in microseconds, median and p95.
+The test checks guarded buffers and compares the final output against
+the untimed kernel and an independent FP64 calculation before printing
+timings. The maximum absolute error goes to stderr. Unsupported CPUs
+return 77. These hot-weight measurements exclude thread coordination
+and the other stages of synchronous scoring.
+
 ## Time GPU kernels
 
 Build with `JEPA_TESTS=ON`, `JEPA_GPU_SCORE=ON` and one of `GGML_CUDA=ON`

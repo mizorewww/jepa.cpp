@@ -1,10 +1,13 @@
 #include "../kernels/cpu/x86/avx512.h"
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 namespace {
@@ -55,13 +58,40 @@ bool check_case(const shape &s, const float *x, const float *panel, const float 
     return worst <= 5e-5;
 }
 
-bool check_mlp(uint64_t &seed, double &worst) {
+struct timing {
+    size_t rows;
+    std::array<double, 201> us;
+    void report() const {
+        auto sorted = us;
+        std::sort(sorted.begin(), sorted.end());
+        std::printf("{\"kernel\":\"avx512_mlp\",\"rows\":%zu,\"median_us\":%.9f,"
+                    "\"p95_us\":%.9f,\"samples_us\":[",
+                    rows, sorted[sorted.size() / 2], sorted[(95 * sorted.size() + 99) / 100 - 1]);
+        for (size_t i = 0; i < us.size(); ++i)
+            std::printf("%s%.9f", i ? "," : "", us[i]);
+        std::puts("]}");
+    }
+};
+
+bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
     constexpr size_t width = 64, hidden = 2048;
     auto up = fill(hidden * width, .1, seed), down = fill(width * hidden, .03, seed);
     auto bias = fill(hidden, .5, seed), db = fill(width, .25, seed);
     std::vector<float> p(up.size()), q(down.size());
     jepa::avx512::pack(up.data(), p.data(), hidden, width);
     jepa::avx512::pack(down.data(), q.data(), width, hidden);
+    // Match the scorer's 64-byte weight alignment for the timed calls.
+    auto aligned = [](const std::vector<float> &src, std::vector<float> &storage) {
+        storage.resize(src.size() + 15);
+        void *ptr = storage.data();
+        size_t space = storage.size() * sizeof(float);
+        auto *dst = static_cast<float *>(std::align(64, src.size() * sizeof(float), ptr, space));
+        std::copy(src.begin(), src.end(), dst);
+        return dst;
+    };
+    std::vector<float> a, b;
+    const float *up_panel = profile ? aligned(p, a) : nullptr;
+    const float *down_panel = profile ? aligned(q, b) : nullptr;
     // The two compact prefix MLPs end on six-row boundaries, independently
     // of the preceding eight-row projections.
     for (size_t rows : {8, 16, 24, 32, 48, 64, 96, 192, 12, 18}) {
@@ -71,6 +101,28 @@ bool check_mlp(uint64_t &seed, double &worst) {
             const auto x = fill(rows * width, scale, seed);
             jepa::avx512::mlp(rows, x.data(), p.data(), bias.data(), q.data(), db.data(),
                               scratch.data() + 1, output.data() + 1);
+            if (profile && scale == 1.5 && (rows == 8 || rows == 12 || rows == 18 || rows == 24)) {
+                const auto expected = output;
+                std::fill(output.begin() + 1, output.end() - 1, kNan);
+                auto run = [&] {
+                    jepa::avx512::mlp(rows, x.data(), up_panel, bias.data(), down_panel, db.data(),
+                                      scratch.data() + 1, output.data() + 1);
+                    __asm__ __volatile__("" : : "r"(output.data()) : "memory");
+                };
+                for (int i = 0; i < 20; ++i)
+                    run();
+                profile->push_back({rows, {}});
+                using clock = std::chrono::steady_clock;
+                for (double &us : profile->back().us) {
+                    const auto start = clock::now();
+                    run();
+                    us = std::chrono::duration<double, std::micro>(clock::now() - start).count();
+                    if (!(us > 0) || !std::isfinite(us))
+                        return false;
+                }
+                if (output != expected)
+                    return false;
+            }
             if (scratch.front() != kMark || scratch.back() != kMark || output.front() != kMark ||
                 output.back() != kMark)
                 return false;
@@ -98,7 +150,7 @@ bool check_mlp(uint64_t &seed, double &worst) {
 }
 } // namespace
 
-int check_projection() {
+int check_projection(bool profile) {
     const shape cases[] = {{64, 64, 2, 3},    {192, 2048, 64, 8}, {64, 64, 256, 5},
                            {16, 32, 32, 1},   {16, 32, 63, 3},    {40, 96, 63, 7},
                            {64, 64, 129, 5},  {192, 96, 129, 7},  {16, 2048, 129, 5},
@@ -120,8 +172,11 @@ int check_projection() {
                 !check_case<true>(s, x.data(), panel.data(), b, dot.data(), worst))
                 return 1;
     }
-    if (!check_mlp(state, worst))
+    std::vector<timing> results;
+    if (!check_mlp(state, worst, profile ? &results : nullptr))
         return 1;
-    std::printf("max_abs=%.9g\n", worst);
+    for (const auto &result : results)
+        result.report();
+    std::fprintf(profile ? stderr : stdout, "max_abs=%.9g\n", worst);
     return 0;
 }
