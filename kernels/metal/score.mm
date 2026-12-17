@@ -23,8 +23,8 @@ void fail(NSError *error) {
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    pipeline prepare, product, packed_product, activate, condition, attention, advance, draw,
-        update;
+    pipeline prepare, product, packed_product, fused_mlp, activate, condition, attention, advance,
+        draw, update;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
     predictor64 w;
@@ -104,6 +104,7 @@ struct metal_score final : scorer {
             prepare = compile(@"prepare");
             product = compile(@"product");
             packed_product = compile(@"packed_product");
+            fused_mlp = compile(@"fused_mlp");
             activate = compile(@"activate");
             condition = compile(@"condition");
             attention = compile(@"attention");
@@ -121,7 +122,8 @@ struct metal_score final : scorer {
             h = alloc(H * B * D);
             qkv = alloc(H * B * 768);
             mixed = alloc(H * B * 256);
-            hidden = alloc(H * B * W);
+            if (w.up.format != encoding::f32 || w.down.format != encoding::f32)
+                hidden = alloc(H * B * W);
             proj = alloc(H * B * D * splits);
             upload(w.position, H * D);
             layer(w.action_in, D, 2);
@@ -134,6 +136,8 @@ struct metal_score final : scorer {
                 layer(b.qkv, 768, D);
                 layer(b.projection, D, 256);
                 layer(b.mlp_norm, D, 1);
+                if (!hidden && (b.up.format != encoding::f32 || b.down.format != encoding::f32))
+                    hidden = alloc(H * B * W);
                 layer(b.up, W, D);
                 layer(b.down, D, W);
             }
@@ -169,6 +173,14 @@ struct metal_score final : scorer {
         run(enc, rows * width);
     }
     void mlp(encoder enc, unsigned rows, affine up, affine down) {
+        if (up.format == encoding::f32 && down.format == encoding::f32) {
+            bind(enc, fused_mlp, {h, get(up.weight), get(up.bias), get(down.weight), proj});
+            unsigned cfg[] = {rows, splits};
+            [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
+            [enc dispatchThreadgroups:MTLSizeMake(rows / 8, splits, 1)
+                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            return;
+        }
         mm(enc, rows, W, D, h, up, hidden);
         bias(enc, hidden, up, rows, W);
         mm(enc, rows, D, W, hidden, down, proj, splits);

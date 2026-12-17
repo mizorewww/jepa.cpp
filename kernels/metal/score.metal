@@ -80,13 +80,7 @@ kernel void packed_product(device const float *x, device const uchar *w, device 
     multiply<true>(x, w, out, shape, group, lane, format, tile);
 }
 
-kernel void activate(device float *x, device const float *bias, constant uint &width,
-                     uint i [[thread_position_in_grid]]) {
-    float v = x[i] + bias[i % width];
-    if (width == D) {
-        x[i] = v / (1 + exp(-v));
-        return;
-    }
+inline float gelu(float v) {
     float a = abs(v), t = min(a, 6.f) - 3.f;
     float p = -3.2656277084e-07f;
     p = fma(p, t, 3.3354543133e-07f);
@@ -100,7 +94,48 @@ kernel void activate(device float *x, device const float *bias, constant uint &w
     p *= p;
     p *= p;
     p *= p;
-    x[i] = max(v, 0.f) - (a < 6 ? .5f * a * p : 0.f);
+    return max(v, 0.f) - (a < 6 ? .5f * a * p : 0.f);
+}
+
+kernel void activate(device float *x, device const float *bias, constant uint &width,
+                     uint i [[thread_position_in_grid]]) {
+    float v = x[i] + bias[i % width];
+    if (width == D) {
+        x[i] = v / (1 + exp(-v));
+        return;
+    }
+    x[i] = gelu(v);
+}
+
+// Each SIMD group owns an 8 x 64 output and a contiguous slice of hidden
+// channels. Broadcast the bias by loading the same row with stride zero.
+// Both products and GELU stay in registers until the partial sum is stored.
+kernel void fused_mlp(device const float *x, device const float *up, device const float *bias,
+                      device const float *down, device float *out, constant uint2 &shape,
+                      uint2 group [[threadgroup_position_in_grid]]) {
+    uint row = group.x * 8, start = group.y * W / shape.y;
+    simdgroup_float8x8 input[8], acc[8];
+    for (uint j = 0; j < 8; ++j) {
+        simdgroup_load(input[j], x + row * D + 8 * j, D);
+        acc[j] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
+    }
+    for (uint t = start; t < start + W / shape.y; t += 8) {
+        simdgroup_float8x8 hidden = make_filled_simdgroup_matrix<float, 8, 8>(0.f), weights, offset;
+        for (uint j = 0; j < 8; ++j) {
+            simdgroup_load(weights, up + t * D + 8 * j, D, 0, true);
+            simdgroup_multiply_accumulate(hidden, input[j], weights, hidden);
+        }
+        simdgroup_load(offset, bias + t, 0);
+        for (uint i = 0; i < 2; ++i)
+            hidden.thread_elements()[i] =
+                gelu(hidden.thread_elements()[i] + offset.thread_elements()[i]);
+        for (uint j = 0; j < 8; ++j) {
+            simdgroup_load(weights, down + j * 8 * W + t, W, 0, true);
+            simdgroup_multiply_accumulate(acc[j], hidden, weights, acc[j]);
+        }
+    }
+    for (uint j = 0; j < 8; ++j)
+        simdgroup_store(acc[j], out + (group.y * shape.x + row) * D + 8 * j, D);
 }
 
 inline float2 norm64(float2 x, float eps) {
