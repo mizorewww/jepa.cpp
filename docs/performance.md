@@ -932,6 +932,33 @@ The optional gate fails if any included series misses its target, including
 controls. These are consistency checks on recorded evidence. Device execution
 and numerical reference comparisons occur in the benchmark itself.
 
+## Continuous scoring
+
+Use `--continuous` on any of the five challenge devices to look for
+slowdowns within a single specialized process. Keep the frozen model and
+reference, use a Release build without instrumentation and hold device
+settings fixed. On Zen 4 record the affinity and use one thread per
+physical core. For example, on a machine where CPUs 0–7 map to eight cores,
+
+```sh
+taskset -c 0-7 python bench/latency.py zen4-cpu build model.gguf reference64.bin \
+    --revision "$(git rev-parse --short=7 HEAD)" --mode specialized --continuous > long.json
+python bench/report.py --continuous long.json
+```
+
+The runner records the first call separately, warms up three times, then
+collects 7,680 synchronous scores without restarting. The report checks
+the workload, execution trace, 64-cost comparison summary and sample
+statistics. It prints the whole-process median and nearest-rank p95,
+followed by eight chronological medians of 960 calls each. Retain the
+whole process even if later windows slow down. A window boundary has
+no synchronization effect beyond that of the individual calls.
+
+These measurements are separate from both the 120-call challenge
+and paired 1,920-call diagnostics. The CLI rejects combinations with
+`--challenge`, `--require-target` or `--sustained`. Record power and
+clocks separately before drawing conclusions about a slowdown's cause.
+
 ## Pair two Linux GPU builds
 
 Use Python 3.11 or newer. Build both revisions with the same compiler,

@@ -12,9 +12,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .report import PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
+    from .report import CONTINUOUS_CALLS, PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
 else:
-    from report import PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
+    from report import CONTINUOUS_CALLS, PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
 
 
 def digest(path):
@@ -78,15 +78,16 @@ def main():
     parser.add_argument(
         "--team-cycles", action="store_true", help="Record per-worker Linux CPU cycles outside the challenge"
     )
-    parser.add_argument(
-        "--sustained", action="store_true", help="Collect a separate 1920-call diagnostic"
-    )
+    diagnostic = parser.add_mutually_exclusive_group()
+    diagnostic.add_argument("--sustained", action="store_true", help="Collect a paired 1920-call diagnostic")
+    diagnostic.add_argument("--continuous", action="store_true", help="Collect 7680 calls in one process")
     args = parser.parse_args()
-    if args.sustained:
-        if (args.target not in PAIRED_TARGETS or args.mode != "specialized"
-                or args.require_target or args.team_cycles):
-            parser.error("sustained diagnostics require uninstrumented specialized CPU, CUDA or HIP without --require-target")
-        profile = PROFILE | {"iterations": SUSTAINED_CALLS}
+    if args.sustained or args.continuous:
+        if args.sustained and args.target not in PAIRED_TARGETS:
+            parser.error("paired diagnostics require CPU, CUDA or HIP")
+        if args.mode != "specialized" or args.require_target or args.team_cycles:
+            parser.error("long diagnostics require uninstrumented specialized mode without --require-target")
+        profile = PROFILE | {"iterations": CONTINUOUS_CALLS if args.continuous else SUSTAINED_CALLS}
     if args.team_cycles and (
         sys.platform != "linux" or args.target != "zen4-cpu"
         or args.mode != "specialized" or args.require_target
@@ -344,9 +345,11 @@ def main():
             )
     elif any(key in result.stdout for key in ("team_sample=", "team_runtime=", "median_user_cycles=")):
         raise SystemExit("unexpected CPU cycle diagnostics")
-    if args.sustained:
-        record["calls_per_process"] = SUSTAINED_CALLS
-    audit(record, sustained=args.sustained)
+    if args.sustained or args.continuous:
+        record["calls_per_process"] = profile["iterations"]
+    if args.continuous and args.target == "zen4-cpu" and hasattr(os, "sched_getaffinity"):
+        record["logical_cpus"] = sorted(os.sched_getaffinity(0))
+    audit(record, sustained=args.sustained, continuous=args.continuous)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:
         raise SystemExit(1)

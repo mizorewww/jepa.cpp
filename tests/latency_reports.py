@@ -25,7 +25,10 @@ from gpu_pair import (
 )
 from latency import metal_timings, team_counts
 from zen_power import validate_trace
-from report import PROFILE, audit, check_challenge, metal_medians, schedule, sustained_pair
+from report import (
+    CONTINUOUS_CALLS, PROFILE, WINDOW_CALLS, audit, check_challenge, continuous_windows,
+    metal_medians, schedule, sustained_pair,
+)
 
 
 def check_rejection(record, **changes):
@@ -36,6 +39,31 @@ def check_rejection(record, **changes):
     except ValueError:
         return
     raise AssertionError(f"accepted invalid {list(changes)}")
+
+
+def check_continuous_windows():
+    base = json.loads((bench / "results/m3-max-metal-6e4afa2.json").read_text())
+    row = base.pop("series")[0]
+    # Eight distinct windows make it possible to catch sorting the samples
+    # before splitting them or silently dropping the slower final windows.
+    medians = [1., 3., 2., 4., 6., 5., 8., 7.]
+    samples = [x for x in medians for _ in range(WINDOW_CALLS)]
+    record = dict(base | row, samples_ms=samples, median_ms=4.5, p95_ms=8.,
+                  met_latency_target=False, calls_per_process=CONTINUOUS_CALLS)
+    if continuous_windows(record) != medians:
+        raise AssertionError("continuous windows lost temporal order")
+    check_rejection(record)
+    for change in ({"series": [row]}, {"samples_ms": samples[:-1]}, {"calls_per_process": 1920},
+                   {"mode": "auto"}, {"team_user_cycles": []}, {"max_abs": 0.01},
+                   {"first_ms": 0}, {"median_ms": 1.}, {"p95_ms": 6.}, {"met_latency_target": True}):
+        try:
+            continuous_windows(record | change)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted invalid continuous diagnostic {list(change)}")
+
+
+check_continuous_windows()
 
 
 def check_team_counts():

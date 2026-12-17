@@ -12,10 +12,20 @@ PROFILE = json.loads((Path(__file__).parent / "profiles/lewm-latency.json").read
 
 
 SUSTAINED_CALLS = 1920
+CONTINUOUS_CALLS = 7680
+WINDOW_CALLS = 960
 
 
-def audit(record, *, sustained=False):
+def audit(record, *, sustained=False, continuous=False):
+    if sustained and continuous:
+        raise ValueError("choose one diagnostic length")
     iterations = SUSTAINED_CALLS if sustained else PROFILE["iterations"]
+    if continuous:
+        iterations = CONTINUOUS_CALLS
+        if ("series" in record or record["mode"] != "specialized" or instrumented(record)
+                or record["max_abs"] > 1e-4 or type(record.get("calls_per_process")) is not int
+                or any(not math.isfinite(record[k]) or record[k] <= 0 for k in ("first_ms", "load_ms"))):
+            raise ValueError("expected one uninstrumented specialized continuous process")
     if record.get("calls_per_process", PROFILE["iterations"]) != iterations:
         raise ValueError("wrong timing campaign length")
     target = PROFILE["targets"][record["target"]]
@@ -370,6 +380,14 @@ def check_challenge(records, initial=None):
             seen.add(samples)
 
 
+def continuous_windows(record):
+    """Summarize one process without dropping its slower windows."""
+    audit(record, continuous=True)
+    samples = record["samples_ms"]
+    return [statistics.median(samples[i:i + WINDOW_CALLS])
+            for i in range(0, CONTINUOUS_CALLS, WINDOW_CALLS)]
+
+
 def metal_medians(run):
     rows = run["metal_timing_ms"][5:]
     encode, wait, gpu, *edges = zip(*rows)
@@ -394,10 +412,12 @@ def main():
         "--initial", type=Path, nargs=len(PROFILE["targets"]), metavar="FILE",
         help="With --challenge, audit matching initial processes separately from the warm gate",
     )
-    parser.add_argument("--sustained", action="store_true", help="Summarize paired CPU or GPU diagnostics")
+    diagnostic = parser.add_mutually_exclusive_group()
+    diagnostic.add_argument("--sustained", action="store_true", help="Summarize paired CPU or GPU diagnostics")
+    diagnostic.add_argument("--continuous", action="store_true", help="Show 960-call windows of one long process")
     args = parser.parse_args()
-    if args.sustained and (args.challenge or args.require_target or args.initial):
-        parser.error("sustained diagnostics are separate from latency gates")
+    if (args.sustained or args.continuous) and (args.challenge or args.require_target or args.initial):
+        parser.error("diagnostics are separate from latency gates")
     if args.initial and not args.challenge:
         parser.error("--initial requires --challenge")
     groups = defaultdict(list)
@@ -405,6 +425,9 @@ def main():
     for path in args.files:
         try:
             report = json.loads(path.read_text())
+            if args.continuous:
+                records.append((report, continuous_windows(report)))
+                continue
             if args.sustained:
                 for run in sustained_pair(report):
                     groups[report["target"], run["revision"], "sustained"].append(run)
@@ -415,6 +438,14 @@ def main():
                 groups[report["target"], report["revision"], mode].append(run)
         except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(f"{path} {e}")
+    if args.continuous:
+        print("| Device | Revision | Median ms | p95 ms | Consecutive 960-call medians (ms) |")
+        print("| --- | --- | ---: | ---: | --- |")
+        for record, windows in records:
+            cells = " / ".join(f"{ms:.3f}" for ms in windows)
+            print(f"| {record['target']} | {record['revision']} | {record['median_ms']:.6f} | "
+                  f"{record['p95_ms']:.6f} | {cells} |")
+        return
     if args.challenge:
         try:
             initial = [json.loads(path.read_text()) for path in args.initial] if args.initial else None
