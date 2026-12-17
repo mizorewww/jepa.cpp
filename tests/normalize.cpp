@@ -1,5 +1,6 @@
 #include "../kernels/cpu/score.h"
 #include <array>
+#include <cstdio>
 #include <random>
 
 using namespace jepa::kernels::cpu;
@@ -41,11 +42,19 @@ static bool check_condition(std::mt19937 &rng, bool modulated) {
     };
     run(y.data() + 1);
     run(x.data() + 1);
-    if (x != y || y.front() != 17.f || y.back() != -13.f)
+    if (x.front() != 17.f || x.back() != -13.f || y.front() != 17.f || y.back() != -13.f) {
+        std::fprintf(stderr, "condition overwrote a guard\n");
         return false;
-    for (int j = 0; j < D; ++j)
-        if (std::abs(y[j + 1] - (ref[j] * gain[j] + bias[j])) > 2e-6)
+    }
+    for (int j = 0; j < D; ++j) {
+        const double expected = ref[j] * gain[j] + bias[j];
+        if (x[j + 1] != y[j + 1] || !std::isfinite(y[j + 1]) ||
+            std::abs(y[j + 1] - expected) > 2e-6) {
+            std::fprintf(stderr, "condition mod=%d lane=%d in_place=%.9g out=%.9g fp64=%.12g\n",
+                         modulated, j, x[j + 1], y[j + 1], expected);
             return false;
+        }
+    }
     return true;
 }
 
@@ -65,15 +74,22 @@ int main() {
             normalize(x.data(), out.data(), eps);
             for (int j = 0; j < D; ++j) {
                 double ref = (x[j] - mean) / std::sqrt(var + eps);
-                if (!std::isfinite(out[j]) || std::abs(out[j] - ref) > 1e-6)
+                if (!std::isfinite(out[j]) || std::abs(out[j] - ref) > 1e-6) {
+                    std::fprintf(stderr, "normalize eps=%g sample=%d lane=%d out=%.9g fp64=%.12g\n",
+                                 eps, i, j, out[j], ref);
                     return 1;
+                }
             }
             normalize(x.data(), x.data(), eps);
-            if (x != out)
+            if (x != out) {
+                std::fprintf(stderr, "normalize in-place mismatch eps=%g sample=%d\n", eps, i);
                 return 2;
+            }
         }
     }
     for (int i = 0; i < 512; ++i)
-        if (!check_condition(rng, i % 2 == 0))
+        if (!check_condition(rng, i % 2 == 0)) {
+            std::fprintf(stderr, "condition sample=%d\n", i);
             return 3;
+        }
 }
