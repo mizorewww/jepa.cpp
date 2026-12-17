@@ -89,14 +89,25 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-On M3 Max, two [strict FP32 series](https://mizorewww.github.io/jepa.cpp/results/#same-code-at-lower-system-load)
-on the trained Toy Square model took **1.236 and 1.268 ms on Metal** and
-**2.261 and 2.262 ms on four CPU workers**. Medians include transfers,
-64 eight-step plans and all output costs. Image encoding and the outer
-planner are separate. Under [higher shared load](https://mizorewww.github.io/jepa.cpp/results/#repeat-after-the-metal-layout-change),
-CPU medians exceeded 3 ms. Both devices still miss the 1.5× compute-bound goal.
-The [Linux measurements](https://mizorewww.github.io/jepa.cpp/results/#native-linux-scoring-paths)
-also report the remaining CUDA, ROCm and Zen 4 gaps.
+The table shows all warm medians for the specialized path in each
+linked series. Each process measures 120 synchronous FP32 calls on the
+same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
+sequences of eight actions from three 64-channel states and returns all
+64 costs. Timing includes transfers and excludes image encoding and
+[outer planning](https://mizorewww.github.io/jepa.cpp/results/#closed-loop-cuda-and-rocm-planning).
+
+| Device | Median latency (ms) | Challenge (ms) | Passing runs |
+| --- | ---: | ---: | ---: |
+| [RTX 4090 Laptop CUDA](https://mizorewww.github.io/jepa.cpp/results/#gpu-compute-gap-checks) | 0.514 / 0.514 | 0.35 | 0/2 |
+| [Z1 Extreme ROCm](https://mizorewww.github.io/jepa.cpp/results/#gpu-compute-gap-checks) | 2.355 / 2.365 | 2.70 | 2/2 |
+| [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#persistent-metal-rollout) | 1.066 / 1.048 | 1.50 | 2/2 |
+| [M3 Max CPU, 4 workers](https://mizorewww.github.io/jepa.cpp/results/#four-worker-normalization) | 2.988 / 2.582 / 2.043 / 2.138 | 2.70 | 3/4 |
+| [Z1 Extreme CPU, 8 workers](https://mizorewww.github.io/jepa.cpp/results/#compact-zen-4-queries) | 3.055 / 3.058 / 2.588 / 2.584 | 2.60 | 2/4 |
+
+The Zen 4 series used one hardware thread per physical core. CPU results
+varied across sessions. ROCm p95 exceeded 3.9 ms in both runs. The separate
+[1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
+remains unverified for all five configurations.
 
 ### Earlier release measurements
 
