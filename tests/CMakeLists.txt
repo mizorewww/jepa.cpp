@@ -139,3 +139,10 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
         check_scorer(ROCm0 1)
     endif()
 endif()
+
+if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
+    add_test(NAME metal_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=resident
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf)
+    set_tests_properties(metal_planning PROPERTIES FIXTURES_REQUIRED score_model)
+endif()

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <memory>
 
 namespace jepa::kernels {
@@ -17,8 +18,17 @@ struct predictor64 {
     affine norm, up, down;
 };
 
+struct plan_config {
+    uint32_t iteration, elites, seed_lo, seed_hi;
+    float mean, sigma, floor_std, momentum, temperature, lo, hi;
+};
+static_assert(sizeof(plan_config) == 44);
+
 struct scorer {
     virtual ~scorer() = default;
+    virtual bool plan(const float *, const float *, const float *, plan_config, uint32_t, float *) {
+        return false;
+    }
     // Synchronous host buffers. Shapes [3,64], [2,2], [64,8,2], [64], [64].
     virtual void score(const float *states, const float *past, const float *candidates,
                        const float *goal, float *costs) = 0;

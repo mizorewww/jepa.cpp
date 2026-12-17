@@ -51,6 +51,7 @@ struct jepa_context {
     bool reuse_actions = false;
     bool fp32 = true;
     bool trace = false;
+    bool device_plan = false;
     int threads = 1;
     std::unique_ptr<jepa::graph> encoder, predictor, state_compressor, action_compressor, embedder;
     std::vector<float> patches;

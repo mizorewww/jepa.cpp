@@ -1,7 +1,7 @@
 #include "graph.h"
-#include "dispatch.h"
 #include "../kernels/cpu/gelu.h"
 #include "../kernels/cpu/short_attention.h"
+#include "dispatch.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -24,6 +24,17 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         ggml_backend_dev_backend_reg(ggml_backend_get_device(backend.get()))));
     if (const auto *mode = std::getenv("JEPA_SCORE_MODE"))
         score_mode = jepa::runtime::parse_policy(mode);
+    if (const auto *plan = std::getenv("JEPA_PLAN_MODE")) {
+        device_plan = std::string_view(plan) == "resident";
+        require(device_plan || std::string_view(plan) == "host", "invalid JEPA_PLAN_MODE");
+#ifdef JEPA_METAL_SCORE
+        require(!device_plan || (device == jepa::runtime::device::metal &&
+                                 score_mode == jepa::runtime::policy::specialized),
+                "resident planning requires the specialized Metal scorer");
+#else
+        require(!device_plan, "resident planning unavailable in this build");
+#endif
+    }
     trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;
     fp32 = std::all_of(m.tensors.begin(), m.tensors.end(),
                        [](const auto &t) { return t.second->type == GGML_TYPE_F32; });

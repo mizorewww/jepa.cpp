@@ -133,3 +133,71 @@ kernel void advance(device float2 *history, device const float2 *proj, device co
         history[i + 2 * B * 32] = a;
     }
 }
+
+// Planning works on 64 candidate sequences of 16 action coordinates. The hash
+// maps each (seed, iteration, coordinate) counter to one Box-Muller input.
+struct plan_config {
+    uint iteration, elites, seed_lo, seed_hi;
+    float mean, sigma, floor_std, momentum, temperature, lo, hi;
+};
+
+inline uint scramble(uint x) {
+    x = (x ^ (x >> 16)) * 0x7feb352du;
+    x = (x ^ (x >> 15)) * 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+inline float uniform01(uint counter, constant plan_config &p) {
+    uint bits = scramble(((counter + 2048u * p.iteration) ^ p.seed_lo) + scramble(p.seed_hi));
+    return (float(bits >> 9) + 0.5f) * (1.f / 8388608.f);
+}
+
+kernel void draw_plans(device float *input, device const float *stats, constant plan_config &p,
+                       uint i [[thread_position_in_grid]]) {
+    float u = uniform01(2 * i, p), v = uniform01(2 * i + 1, p);
+    float z = sqrt(-2.f * log(u)) * cos(6.28318530718f * v);
+    float mu = p.iteration ? stats[i % 16] : p.mean;
+    float sigma = p.iteration ? stats[i % 16 + 16] : p.sigma;
+    float x = mu + sigma * z;
+    input[196 + i] = p.lo < p.hi ? clamp(x, p.lo, p.hi) : x;
+}
+
+kernel void update_plans(device const float *input, device const float *cost, device float *stats,
+                         constant plan_config &p, uint lane [[thread_position_in_threadgroup]]) {
+    threadgroup float weights[64];
+    threadgroup uint valid[64];
+    float c = cost[lane], best = c;
+    uint rank = 0;
+    for (uint i = 0; i < 64; ++i) {
+        rank += (cost[i] < c || (cost[i] == c && i < lane)) ? 1u : 0u;
+        best = min(best, cost[i]);
+    }
+    valid[lane] = isfinite(c);
+    weights[lane] = p.elites ? float(rank < p.elites) : exp((best - c) / p.temperature);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane >= 16)
+        return;
+    float sum = 0, weighted = 0;
+    bool ok = true;
+    for (uint i = 0; i < 64; ++i) {
+        ok = ok && valid[i];
+        sum += weights[i];
+        weighted += weights[i] * input[196 + i * 16 + lane];
+    }
+    float mean = weighted / sum, var = 0, concentration = 0;
+    for (uint i = 0; i < 64; ++i) {
+        float d = input[196 + i * 16 + lane] - mean, w = weights[i] / sum;
+        var += w * d * d;
+        concentration += w * w;
+    }
+    float mu = p.iteration ? stats[lane] : p.mean;
+    float sigma = p.iteration ? stats[lane + 16] : p.sigma;
+    if (p.elites > 1)
+        var *= float(p.elites) / float(p.elites - 1);
+    if (!p.elites)
+        var += concentration * sigma * sigma;
+    float next = mix(mean, mu, p.momentum);
+    float sd = mix(sqrt(max(0.f, var)), sigma, p.momentum);
+    bool good = ok && isfinite(next) && isfinite(var) && isfinite(sd);
+    stats[lane] = good ? (p.lo < p.hi ? clamp(next, p.lo, p.hi) : next) : NAN;
+    stats[lane + 16] = good ? max(p.floor_std, sd) : NAN;
+}

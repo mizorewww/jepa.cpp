@@ -1,4 +1,7 @@
 #include "jepa-plan.h"
+#ifdef JEPA_METAL_SCORE
+#include "graph.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -162,6 +165,32 @@ int plan_impl(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input 
                     0.5 * (static_cast<double>(p.action_max) - static_cast<double>(p.action_min));
     }
 
+#ifdef JEPA_METAL_SCORE
+    if (ctx->device_plan) {
+        if (ctx->device != jepa::runtime::device::metal || dim != 64 || history != 3 ||
+            action_dim != 2 || p.horizon != 8 || p.samples != 64 || p.iterations > 32)
+            return fail("jepa_plan: unsupported resident device, shape or iteration count");
+        jepa::kernels::plan_config config{0,
+                                          p.method == JEPA_PLAN_CEM ? p.elites : 0,
+                                          uint32_t(p.seed),
+                                          uint32_t(p.seed >> 32),
+                                          float(init_mean),
+                                          p.init_std,
+                                          p.min_std,
+                                          p.momentum,
+                                          p.temperature,
+                                          p.action_min,
+                                          p.action_max};
+        float result[16];
+        auto &scorer = jepa::runtime::specialized(*ctx, history, p.samples, p.horizon);
+        if (!scorer.plan(states.data, past.data, goal.data, config, p.iterations, result))
+            return fail("jepa_plan: resident planning unavailable");
+        if (!all_finite(result, 16))
+            return fail("jepa_plan: invalid device result");
+        std::copy_n(result, 16, actions.data);
+        return 0;
+    }
+#endif
     std::vector<double> mu(n, init_mean);
     std::vector<double> sigma(n, static_cast<double>(p.init_std));
     std::vector<double> new_mean(n, 0.0);

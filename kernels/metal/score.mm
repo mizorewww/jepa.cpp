@@ -22,8 +22,8 @@ void fail(NSError *error) {
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    pipeline prepare, product, activate, condition, attention, advance;
-    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj;
+    pipeline prepare, product, activate, condition, attention, advance, draw, update;
+    buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats;
     predictor64 w;
     std::unordered_map<const float *, buffer> weights;
 
@@ -82,6 +82,9 @@ struct metal_score final : scorer {
             condition = compile(@"condition");
             attention = compile(@"attention");
             advance = compile(@"advance");
+            draw = compile(@"draw_plans");
+            update = compile(@"update_plans");
+            stats = alloc(32, true);
             input = alloc(H * D + 4 + B * 8 * 2 + D, true);
             cost = alloc(B, true);
             history = alloc(H * B * D);
@@ -139,6 +142,73 @@ struct metal_score final : scorer {
         bias(enc, hidden, up, rows, W);
         mm(enc, rows, D, W, hidden, down, proj, splits);
     }
+    void encode_score(encoder enc) {
+        bind(enc, prepare,
+             {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
+        run(enc, T * B * D);
+        mm(enc, T * B, D, D, actions, w.action_out, act);
+        bias(enc, act, w.action_out, T * B, D);
+        for (int l = 0; l < 2; ++l)
+            mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
+        for (unsigned t = 0; t < 8; ++t) {
+            for (unsigned l = 0; l < 2; ++l) {
+                auto &b = w.block[l];
+                unsigned rows = l ? B : H * B;
+                auto norm = [&](unsigned branch, affine weights, const float *bias) {
+                    bind(enc, condition,
+                         {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
+                          get(weights.weight), get(weights.bias), get(w.position), history});
+                    unsigned cfg[] = {branch, l, t, branch == 2 ? splits : 1u};
+                    [enc setBytes:cfg length:sizeof(cfg) atIndex:10];
+                    run(enc, (branch ? rows : H * B) * 32);
+                };
+                norm(0, b.attention_norm, b.projection.bias);
+                mm(enc, H * B, 768, D, h, b.qkv, qkv);
+                bind(enc, attention, {qkv, mixed});
+                [enc setBytes:&l length:sizeof(l) atIndex:2];
+                run(enc, rows * 128);
+                mm(enc, rows, D, 256, mixed, b.projection, proj);
+                norm(1, b.mlp_norm, b.projection.bias);
+                mlp(enc, rows, b.up, b.down);
+                norm(2, w.norm, b.down.bias);
+            }
+            mlp(enc, B, w.up, w.down);
+            bind(enc, advance, {history, proj, get(w.down.bias), input, cost});
+            unsigned cfg[] = {t == 7, splits};
+            [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
+            run(enc, B * 32);
+        }
+    }
+    bool plan(const float *states, const float *past, const float *goal, plan_config p,
+              uint32_t iterations, float *result) override {
+        @autoreleasepool {
+            auto *data = static_cast<float *>(input.contents);
+            std::memcpy(data, states, H * D * sizeof(float));
+            std::memcpy(data + H * D, past, 4 * sizeof(float));
+            std::memcpy(data + H * D + 4 + B * 8 * 2, goal, D * sizeof(float));
+            auto cmd = [queue commandBuffer];
+            auto enc = [cmd computeCommandEncoder];
+            if (!enc)
+                fail(nil);
+            for (p.iteration = 0; p.iteration < iterations; ++p.iteration) {
+                bind(enc, draw, {input, stats});
+                [enc setBytes:&p length:sizeof(p) atIndex:2];
+                run(enc, 64 * 16);
+                encode_score(enc);
+                bind(enc, update, {input, cost, stats});
+                [enc setBytes:&p length:sizeof(p) atIndex:3];
+                [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            }
+            [enc endEncoding];
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted)
+                fail(cmd.error);
+            std::memcpy(result, stats.contents, 16 * sizeof(float));
+            return true;
+        }
+    }
     void score(const float *states, const float *past, const float *plans, const float *goal,
                float *costs) override {
         @autoreleasepool {
@@ -151,41 +221,7 @@ struct metal_score final : scorer {
             auto enc = [cmd computeCommandEncoder];
             if (!enc)
                 fail(nil);
-            bind(enc, prepare,
-                 {input, history, actions, get(w.action_in.weight), get(w.action_in.bias)});
-            run(enc, T * B * D);
-            mm(enc, T * B, D, D, actions, w.action_out, act);
-            bias(enc, act, w.action_out, T * B, D);
-            for (int l = 0; l < 2; ++l)
-                mm(enc, T * B, 384, D, act, w.block[l].modulation, mod[l]);
-            for (unsigned t = 0; t < 8; ++t) {
-                for (unsigned l = 0; l < 2; ++l) {
-                    auto &b = w.block[l];
-                    unsigned rows = l ? B : H * B;
-                    auto norm = [&](unsigned branch, affine weights, const float *bias) {
-                        bind(enc, condition,
-                             {state, h, proj, get(bias), mod[l], get(b.modulation.bias),
-                              get(weights.weight), get(weights.bias), get(w.position), history});
-                        unsigned cfg[] = {branch, l, t, branch == 2 ? splits : 1u};
-                        [enc setBytes:cfg length:sizeof(cfg) atIndex:10];
-                        run(enc, (branch ? rows : H * B) * 32);
-                    };
-                    norm(0, b.attention_norm, b.projection.bias);
-                    mm(enc, H * B, 768, D, h, b.qkv, qkv);
-                    bind(enc, attention, {qkv, mixed});
-                    [enc setBytes:&l length:sizeof(l) atIndex:2];
-                    run(enc, rows * 128);
-                    mm(enc, rows, D, 256, mixed, b.projection, proj);
-                    norm(1, b.mlp_norm, b.projection.bias);
-                    mlp(enc, rows, b.up, b.down);
-                    norm(2, w.norm, b.down.bias);
-                }
-                mlp(enc, B, w.up, w.down);
-                bind(enc, advance, {history, proj, get(w.down.bias), input, cost});
-                unsigned cfg[] = {t == 7, splits};
-                [enc setBytes:cfg length:sizeof(cfg) atIndex:5];
-                run(enc, B * 32);
-            }
+            encode_score(enc);
             [enc endEncoding];
             [cmd commit];
             [cmd waitUntilCompleted];

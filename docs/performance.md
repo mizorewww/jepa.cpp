@@ -205,3 +205,18 @@ with 32-lane SIMD groups. Projections use FP32 SIMD-group matrix products.
 Sixteen partial sums per output partition the 2048-wide reductions. The
 entire score is encoded into one command buffer with shared host input and
 output. Initial pipeline creation is included in first-call latency.
+
+### Metal planning
+
+With the specialized MTL0 scorer, set `JEPA_PLAN_MODE=resident` before creating
+a context to run CEM or adaptive MPPI in one command buffer. Use 64 candidates,
+eight steps and 1–32 iterations. Each iteration generates candidates, scores them
+and updates the distribution on the device. Only the final normalized actions
+are returned. The default `host` planner works independently of this option.
+
+Device sampling uses a counter-based hash and Box–Muller transform. It is
+repeatable on the same configuration but draws a different sequence from the
+host planner. The update uses FP32 with sample variance for CEM and a
+concentration correction for MPPI. Run `ctest --test-dir build -R metal_planning`
+with parity and shared libraries enabled to check it against NumPy using the
+same samples and public scorer. Assess control quality separately.
