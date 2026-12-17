@@ -285,6 +285,10 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 finish(rows, rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
             }
             mlp(v, n, w.up, w.down);
+            // The cost reads the last prediction directly. Only a following
+            // step consumes the shifted history.
+            if (t + 1 == K)
+                break;
             for (int i = 0; i < n; ++i) {
                 auto *x = v.history.data() + i * H * D;
                 std::memmove(x, x + D, (H - 1) * D * sizeof(float));
