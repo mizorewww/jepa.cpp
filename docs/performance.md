@@ -265,11 +265,10 @@ are copied back once. Replay uploads all host Gaussian draws before the loop.
 Resident mode generates them from the seed on device.
 
 Run `ctest --test-dir build -R gpu_planning --output-on-failure` in a shared
-GPU parity build. Keep `JEPA_PLAN_MODE=host` as the default. The planning
-translation unit compiled for SM 89 with CUDA 12.8 and gfx1103 with HIP
-5.7. Host math tests cover ties, single-elite variance, clamping, invalid costs
-and adaptive MPPI. Device planning parity and control results on both targets
-are still pending. The earlier verified GPU scores exclude planning.
+GPU parity build. Keep `JEPA_PLAN_MODE=host` as the default. See the
+[GPU results](results.md#cuda-rocm-and-eight-worker-zen-4-verification) for
+device planning parity on trained LeWM weights. The test compares action
+coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 

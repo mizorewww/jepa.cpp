@@ -594,3 +594,34 @@ All eight runs returned candidate 26 with maximum absolute error 0.0000611
 or less. The improvement in the second session did not hold across every
 comparison in the first. Even the shortest median exceeded the earlier
 1.5582 ms necessary threshold.
+
+### CUDA, ROCm and eight-worker Zen 4 verification
+
+At `bfec1ae` each Linux Release build passed nine CTests. The native
+scorers and ggml then ran the same trained FP32 score. Each GPU used
+step, auto, specialized, specialized, auto, step. CPU omitted the forced
+step runs. The trace confirmed eight graph steps for GPU auto and one
+for CPU auto. Every series chose candidate 26 with maximum absolute error
+below 0.000092. None met its median target. The eight-worker AVX-512
+scorer had higher p95 latency than ggml on this machine.
+
+| Device | Auto medians (ms) | Specialized medians (ms) | Specialized p95 (ms) |
+| --- | ---: | ---: | ---: |
+| [RTX 4090 Laptop](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-bfec1ae.json) | 1.325 / 1.326 | 0.601 / 0.601 | 0.601 / 0.601 |
+| [Z1 Extreme ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-bfec1ae.json) | 7.397 / 7.772 | 5.341 / 5.379 | 6.287 / 6.281 |
+| [Z1 Extreme CPU](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-bfec1ae.json) | 3.050 / 3.538 | 3.000 / 3.159 | 5.053 / 4.899 |
+
+The separate [planning check](https://github.com/mizorewww/jepa.cpp/blob/main/tests/device_plan.py)
+used the same trained weights, three iterations and deterministic inputs.
+Resident mode was compared against NumPy updates using the public scorer.
+Replay was checked against host planning with matching draws. All 16
+coordinates passed with absolute and relative tolerances of 0.0001.
+Repeating a resident plan with the same seed gave identical actions.
+
+| Maximum absolute action error | Resident CEM | Resident MPPI | Replay CEM | Replay MPPI |
+| --- | ---: | ---: | ---: | ---: |
+| CUDA 13.5 | 1.20e-7 | 1.99e-6 | 5.97e-8 | 6.26e-7 |
+| HIP 7.17 | 1.27e-7 | 2.95e-6 | 5.97e-8 | 1.19e-6 |
+
+The CEM column covers one, eight and 64 elites. The figures round up.
+The score latency above excludes planning and model loading.
