@@ -5,6 +5,48 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## HIP attention output projection
+
+On the Z1 Extreme, [the new HIP tile](performance.md#gpu-workspace-lifetimes)
+halves the number of shared memory loading stages in each attention output
+split. It keeps the same eight FP32 splits, reduction order and 6,083,984
+bytes of workspace. Both builds checked the same LeWM 30-epoch Toy Square
+S64 H3 K8 D64 workload with an identical benchmark executable.
+
+| Device events, median / p95 in µs | [d566507](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-output-d566507.json) | [61bc682](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-output-61bc682.json) |
+| --- | ---: | ---: |
+| 64 rows | 5.024 / 5.092 | 5.120 / 5.249 |
+| 192 rows | 7.508 / 7.871 | 6.840 / 6.907 |
+
+Each entry uses 120 event samples of 32 launches. The 192-row median
+fell 8.9% while the 64-row median rose 1.9%. The largest absolute
+error across the independent kernel checks was 0.00001522 for both builds.
+
+| Synchronous scores, pooled median / p95 in ms | [d566507](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-output-d566507.json) | [61bc682](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-output-61bc682.json) | Faster pairs for 61bc682 |
+| --- | ---: | ---: | ---: |
+| Short, 4 × 120 calls per build | 1.728075 / 3.256727 | 1.592932 / 3.245506 | 4/4 |
+| [Sustained, 8 × 1,920 calls per build](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-output.json) | 1.824929 / 1.853407 | 1.818478 / 1.862785 | 7/8 |
+
+The short baseline had process medians of 1.617, 1.768, 1.612 and
+1.612 ms. The pooled median includes the slower process and is sensitive
+to the distribution of short calls. The sustained median fell only 0.35%
+and sustained p95 increased 0.51%. The last pair favored the baseline.
+All processes verified 64 costs, selected candidate 26 and reported
+maximum absolute error 0.00006104. The absolute median target passed.
+The [product measurements](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-output-61bc682.json)
+exclude 1.5× for each of the four new short processes. Meeting that
+criterion would require at most 1.432432 ms under this control.
+
+```sh
+python bench/gpu_pair.py z1-extreme model.gguf reference64.bin output-run \
+    --name output --compiler 'GCC 16.2.1 + HIP 7.17.0, AMD clang 24.0.0git' \
+    --before d566507 build-before --after 61bc682 build-after --sustained
+python bench/report.py --require-target output-run/z1-extreme-*.json
+python bench/report.py --sustained output-run/sustained/*.json
+python bench/compute_gap.py output-run/hip-products-output-61bc682.json \
+    output-run/z1-extreme-output-61bc682.json
+```
+
 ## CUDA and HIP workspace reuse
 
 The specialized scorer [reuses temporary arrays](performance.md#gpu-workspace-lifetimes)

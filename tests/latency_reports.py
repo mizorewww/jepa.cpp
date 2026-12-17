@@ -1197,6 +1197,16 @@ def check_cuda_stages():
 check_cuda_stages()
 
 
+def check_gpu_duration(label, baseline, candidate):
+    check_sustained(label, baseline, candidate, reverse_repeat=True)
+    comparison = json.loads((bench / "results" / "sustained" / f"{label}.json").read_text())
+    for row in sustained_pair(comparison):
+        origin = baseline if row["revision"] == baseline["revision"] else candidate
+        if schedule(row) != schedule(origin["series"][0]):
+            raise AssertionError("sustained GPU dispatch changed")
+    return comparison
+
+
 def check_gpu_scratch(backend, target):
     results = bench / "results"
     candidate = check_pairs(target, "scratch", "96e5e51", "fc4920b")
@@ -1213,12 +1223,7 @@ def check_gpu_scratch(backend, target):
             raise AssertionError("unexpected GPU workspace footprint")
         check_gpu_events(backend, "scratch-" + score["revision"], score, True, True, True)
     label = target + "-scratch"
-    check_sustained(label, baseline, candidate, reverse_repeat=True)
-    comparison = json.loads((results / "sustained" / f"{label}.json").read_text())
-    for row in sustained_pair(comparison):
-        origin = baseline if row["revision"] == baseline["revision"] else candidate
-        if schedule(row) != schedule(origin["series"][0]):
-            raise AssertionError("sustained GPU dispatch changed")
+    comparison = check_gpu_duration(label, baseline, candidate)
     for change in ({"order": 2}, {"samples_ms": comparison["series"][3]["samples_ms"]},
                    {"gpu_workspace_bytes": 4 * shared}):
         invalid = deepcopy(comparison)
@@ -1232,6 +1237,23 @@ def check_gpu_scratch(backend, target):
 
 check_gpu_scratch("cuda", "4090-laptop")
 check_gpu_scratch("hip", "z1-extreme")
+
+
+def check_hip_output():
+    results = bench / "results"
+    baseline = json.loads((results / "z1-extreme-output-d566507.json").read_text())
+    candidate = check_pairs("z1-extreme", "output", "d566507", "61bc682")
+    original = schedule(baseline["series"][0])
+    if "hip_output_tile" in original or original["gpu_workspace_bytes"] != 6083984:
+        raise AssertionError("unexpected baseline HIP output schedule")
+    for score, expected in ((baseline, original), (candidate, original | {"hip_output_tile": [16, 4]})):
+        if any(schedule(run) != expected for run in audit(score)):
+            raise AssertionError("unexpected HIP output schedule")
+        check_gpu_events("hip", "output-" + score["revision"], score, True, True, True)
+    check_gpu_duration("z1-extreme-output", baseline, candidate)
+
+
+check_hip_output()
 
 
 def check_worker_cycles(revision, *, runtime=False):

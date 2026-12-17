@@ -307,7 +307,14 @@ update saves another seven on both backends.
 | Backend | Projection load depth | MLP load depth | 256-channel splits | 2048-channel splits | Partial buffer |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | CUDA | 16 | 16 | 16 | 32 | 1.5 MiB |
-| HIP | 8 | 16 | 8 | 16 | 0.75 MiB |
+| HIP | 8 for actions and modulation, 16 for attention output | 16 | 8 | 16 | 0.75 MiB |
+
+Since `61bc682`, each HIP attention output block reads its 32 input
+channels in two stages of 16. The first stage needs no barrier before
+writing its shared arrays. A barrier after each load makes the tile visible
+to the block, and another before the second load protects the first tile's
+readers. The inner loop unrolls four channels at a time. The eight partial
+sums keep their FP32 order and layout. See the [paired results](results.md#hip-attention-output-projection).
 
 From `84e6300`, the [CUDA fused MLP](results.md#cuda-mlp-double-buffering)
 alternates between two input and weight slots in shared memory. Each
