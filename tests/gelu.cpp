@@ -1,3 +1,6 @@
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include "../kernels/cpu/arm/gelu.h"
+#endif
 #include "../kernels/cpu/gelu.h"
 #ifdef __AVX512F__
 #include "../kernels/cpu/x86/avx512.h"
@@ -31,6 +34,36 @@ int main() {
     // Dense MLP rows add a contiguous per-channel bias in place.
     for (size_t i = 0; i < x.size(); ++i)
         y[i] = float(int(i % 11) - 5) * .125f;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    // Misalign both rows and leave a poisoned element on each side.
+    constexpr int width = 2048;
+    float row[width + 2], bias[width + 2];
+    double neon_error = 0;
+    for (size_t offset = 0; offset < x.size(); offset += width) {
+        row[0] = row[width + 1] = -123456.f;
+        for (size_t i = 0; i < width; ++i) {
+            row[i + 1] = x[(offset + i) % x.size()];
+            bias[i + 1] = y[(offset + i) % y.size()];
+        }
+        jepa::neon::gelu_bias<width>(row + 1, bias + 1);
+        if (row[0] != -123456.f || row[width + 1] != -123456.f)
+            return 1;
+        for (size_t i = 0; i < width; ++i) {
+            const float z = x[(offset + i) % x.size()] + bias[i + 1];
+            double error = std::abs(row[i + 1] - .5 * z * std::erfc(-z / std::sqrt(2.)));
+            if (!std::isfinite(error) || error > 1e-6)
+                return 1;
+            neon_error = std::max(neon_error, error);
+        }
+    }
+    const float inf = std::numeric_limits<float>::infinity();
+    float edges[] = {-inf, inf, std::numeric_limits<float>::quiet_NaN(), -6.f};
+    const float zeros[4]{};
+    jepa::neon::gelu_bias<4>(edges, zeros);
+    if (edges[0] != 0.f || edges[1] != inf || !std::isnan(edges[2]) || edges[3] != 0.f)
+        return 1;
+    std::printf("neon_bias_max_abs=%.9g\n", neon_error);
+#endif
     jepa::gelu_rows(x.data(), x.data(), x.size(), y.data());
     for (size_t i = 0; i < x.size(); ++i) {
         const float z = (int(i) - 1000000) * 1e-5f + y[i];
