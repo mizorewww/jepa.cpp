@@ -87,6 +87,16 @@ def check(path):
         )
         if result.returncode:
             raise RuntimeError(result.stderr)
+        # Each specialized context owns its resource declarations, including
+        # the two that share pipeline states. Direct encoding has no list.
+        commands = re.findall(r"^jepa: metal indirect_commands=(\d+)$", result.stderr, re.M)
+        policies = re.findall(r"^jepa: metal residency=(.*)$", result.stderr, re.M)
+        if len(commands) != 5 or any(c not in ("0", "118") for c in commands):
+            raise AssertionError(f"unexpected Metal recordings: {commands}")
+        if len(policies) != commands.count("118") or any(
+            policy not in ("queue", "encoder") for policy in policies
+        ):
+            raise AssertionError(f"unexpected Metal residency policies: {policies}")
         for mode in MODES:
             events = re.findall(rf"^jepa: metal pipelines=(\w+) schedule={mode}$", result.stderr, re.M)
             # Two isolated references, a racing pair, and a fresh scorer after teardown.
