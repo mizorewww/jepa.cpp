@@ -9,6 +9,24 @@
 namespace {
 using namespace jepa::kernels::cpu;
 
+// Last-layer QKV adds all keys and values but only the last query.
+// Offset both arrays by one float to exercise unaligned vector loops.
+bool check_strided_bias() {
+    constexpr int frames = 6, width = 256, stride = 3 * width;
+    std::vector<float> out(2 + frames * stride, 3.f), bias(1 + stride);
+    for (int j = 0; j < stride; ++j)
+        bias[1 + j] = float(j + 1);
+    apple_add_bias(out.data() + 1 + width, bias.data() + 1 + width, frames, 2 * width, stride);
+    apple_add_bias(out.data() + 1 + 2 * stride, bias.data() + 1, frames / 3, width, 3 * stride);
+    for (int r = 0; r < frames; ++r)
+        for (int j = 0; j < stride; ++j) {
+            float expected = j < width && r % 3 != 2 ? 3.f : float(j + 4);
+            if (out[1 + r * stride + j] != expected)
+                return false;
+        }
+    return out.front() == 3.f && out.back() == 3.f;
+}
+
 template <int Rows> bool check(bool profile) {
     std::mt19937 rng(42 + Rows);
     auto fill = [&](int n, float limit) {
@@ -81,8 +99,8 @@ int main(int argc, char **argv) {
     if (__builtin_available(macOS 15.0, *)) {
         BLASSetThreading(BLAS_THREADING_SINGLE_THREADED);
         bool profile = argc == 2 && !std::strcmp(argv[1], "--profile");
-        return check<16>(profile) && check<20>(profile) && check<36>(profile) &&
-                       check<48>(profile)
+        return check_strided_bias() && check<16>(profile) && check<20>(profile) &&
+                       check<36>(profile) && check<48>(profile)
                    ? 0
                    : 1;
     }

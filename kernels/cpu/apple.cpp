@@ -1,3 +1,4 @@
+#include "apple_bias.h"
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include "arm/apple_mlp.h"
 #else
@@ -36,9 +37,7 @@ struct accelerate {
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, rows, n, k, 1.f, x, k, w.weight, n,
                     0.f, out, n);
         if (w.bias)
-            for (int i = 0; i < rows; ++i)
-                for (int j = 0; j < n; ++j)
-                    out[i * n + j] += w.bias[j];
+            apple_add_bias(out, w.bias, rows, n, n);
     }
 
     // Disjoint [n,H,D] input and [n,H,768] scratch, with packed [D,768]
@@ -52,12 +51,8 @@ struct accelerate {
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, width, D, 1.f, x + last * D,
                     H * D, w.weight, stride, 0.f, out + last * stride, H * stride);
         if (w.bias) {
-            for (int i = 0; i < n * H; ++i)
-                for (int j = width; j < stride; ++j)
-                    out[i * stride + j] += w.bias[j];
-            for (int i = 0; i < n; ++i)
-                for (int j = 0; j < width; ++j)
-                    out[(i * H + last) * stride + j] += w.bias[j];
+            apple_add_bias(out + width, w.bias + width, n * H, 2 * width, stride);
+            apple_add_bias(out + last * stride, w.bias, n, width, H * stride);
         }
     }
 

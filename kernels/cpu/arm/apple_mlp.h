@@ -1,4 +1,5 @@
 #pragma once
+#include "../apple_bias.h"
 #include "../score.h"
 #include "gelu.h"
 #include <Accelerate/Accelerate.h>
@@ -17,8 +18,6 @@ inline void apple_mlp(const float *x, affine up, affine down, float *hidden, flo
         neon::gelu_bias<Rows, true>(hidden + j * Rows, up.bias + j);
     cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, Rows, D, W, 1.f, hidden, Rows, down.weight,
                 D, 0.f, out, D);
-    for (int r = 0; r < Rows; ++r)
-        for (int j = 0; j < D; ++j)
-            out[r * D + j] += down.bias[j];
+    apple_add_bias(out, down.bias, Rows, D, D);
 }
 } // namespace jepa::kernels::cpu
