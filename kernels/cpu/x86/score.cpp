@@ -1,6 +1,7 @@
 #include "../score.h"
 #include "../team.h"
 #include "avx512.h"
+#include "normalize.h"
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -12,6 +13,7 @@ using namespace cpu;
 struct packed_projection {
     // Attention and the MLP share this allocation at different times.
     static constexpr int scratch_width = 512;
+    static constexpr auto condition4 = x86::condition4;
     static constexpr int prefix_candidates = 8;
     static constexpr int projection_rows(int n) { return (n + 7) & ~7; }
     static constexpr int action_rows(int n) { return projection_rows(H - 1 + n * K); }
@@ -69,6 +71,7 @@ std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int worke
         throw std::invalid_argument("AVX-512 scoring requires 1, 2, 4 or 8 workers");
     auto result = std::make_unique<x86_score>(weights, workers);
     if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {
+        std::fprintf(stderr, "jepa: avx512 condition_rows=4\n");
         using p = packed_projection;
         std::fprintf(stderr,
                      "jepa: avx512 prefix_rows=10,17 projection=%d,%d mlp=%d,%d actions=66,%d\n",

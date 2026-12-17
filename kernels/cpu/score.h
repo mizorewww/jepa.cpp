@@ -157,18 +157,19 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 const int common =
                     SharePrefix && n == Projection::prefix_candidates && t < 2 ? 2 - t : 0;
                 int start = 0;
-#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
-                if (!common && SharePrefix && n == 16) {
-                    for (; start < n * H; start += 4) {
-                        const float *xs[4], *ms[4];
-                        for (int k = 0; k < 4; ++k) {
-                            xs[k] = v.x.data() + (start + k) * D;
-                            ms[k] = mod(start + k);
+                if constexpr (SharePrefix) {
+                    if (!common && n == Projection::prefix_candidates) {
+                        for (; start < n * H; start += 4) {
+                            const float *xs[4], *ms[4];
+                            for (int k = 0; k < 4; ++k) {
+                                xs[k] = v.x.data() + (start + k) * D;
+                                ms[k] = mod(start + k);
+                            }
+                            Projection::condition4(xs, v.h.data() + start * D, ms,
+                                                   b.attention_norm);
                         }
-                        arm::condition4(xs, v.h.data() + start * D, ms, b.attention_norm);
                     }
                 }
-#endif
                 for (int i = start; i < n * H; ++i) {
                     if (common && i >= H && i % H < common)
                         std::copy_n(v.h.data() + i % H * D, D, v.h.data() + i * D);
@@ -187,21 +188,21 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                         return x;
                     };
                     int first = 0;
-#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
-                    if (SharePrefix && n == 16) {
-                        // Projected rows are packed, but the residuals can be strided.
-                        for (; first + 4 <= count; first += 4) {
-                            const float *xs[4], *ms[4];
-                            for (int k = 0; k < 4; ++k) {
-                                const int r = row(first + k);
-                                const auto *m = mod(r);
-                                xs[k] = residual(first + k, r, m);
-                                ms[k] = m + 3 * D;
+                    if constexpr (SharePrefix) {
+                        if (n == Projection::prefix_candidates) {
+                            // Projected rows are packed, but the residuals can be strided.
+                            for (; first + 4 <= count; first += 4) {
+                                const float *xs[4], *ms[4];
+                                for (int k = 0; k < 4; ++k) {
+                                    const int r = row(first + k);
+                                    const auto *m = mod(r);
+                                    xs[k] = residual(first + k, r, m);
+                                    ms[k] = m + 3 * D;
+                                }
+                                Projection::condition4(xs, v.h.data() + first * D, ms, b.mlp_norm);
                             }
-                            arm::condition4(xs, v.h.data() + first * D, ms, b.mlp_norm);
                         }
                     }
-#endif
                     for (int i = first; i < count; ++i) {
                         const int r = row(i);
                         const auto *m = mod(r);

@@ -20,6 +20,9 @@ constexpr bool share_prefix = false;
 #endif
 
 struct accelerate {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    static constexpr auto condition4 = arm::condition4;
+#endif
     static constexpr int scratch_width = W;
     static constexpr int prefix_candidates = 16;
     static constexpr int action_rows(int n) { return H - 1 + n * K; }
