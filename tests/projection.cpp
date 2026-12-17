@@ -59,6 +59,28 @@ bool check_case(const shape &s, const float *x, const float *panel, const float 
     return worst <= 5e-5;
 }
 
+// Enumerate every nonnegative FP32 encoding through 12. Include the
+// clipped endpoint in the last vector without testing out-of-range lanes.
+bool check_gelu_coordinate() {
+    constexpr int end = 0x41400000; // 12.f
+    const auto lanes = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    for (int bits = 0; bits <= end; bits += 16) {
+        const auto raw = _mm512_add_epi32(_mm512_set1_epi32(bits), lanes);
+        const auto x = _mm512_castsi512_ps(_mm512_min_epi32(raw, _mm512_set1_epi32(end)));
+        const auto slot = _mm512_cvttps_epi32(x);
+        const auto center = _mm512_add_ps(_mm512_cvtepi32_ps(slot), _mm512_set1_ps(.5f));
+        const auto expected = _mm512_sub_ps(x, center);
+        __m512i index;
+        const auto t = jepa::avx512::gelu_coordinate(x, index);
+        if (_mm512_cmpneq_epi32_mask(_mm512_and_si512(index, _mm512_set1_epi32(15)), slot) ||
+            _mm512_cmpneq_epi32_mask(_mm512_castps_si512(t), _mm512_castps_si512(expected))) {
+            std::fprintf(stderr, "GELU coordinate mismatch at vector 0x%x\n", unsigned(bits));
+            return false;
+        }
+    }
+    return true;
+}
+
 bool check_condition() {
     uint64_t seed = 37;
     for (int test = 0; test < 128; ++test) {
@@ -276,7 +298,7 @@ bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
 } // namespace
 
 int check_projection(bool profile) {
-    if (!check_condition())
+    if (!check_gelu_coordinate() || !check_condition())
         return 1;
     const shape cases[] = {{64, 64, 2, 3},    {192, 2048, 64, 8}, {64, 64, 256, 5},
                            {16, 32, 32, 1},   {16, 32, 63, 3},    {40, 96, 63, 7},

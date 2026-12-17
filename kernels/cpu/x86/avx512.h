@@ -12,6 +12,18 @@ inline void pack(const float *weight, float *panel, size_t n, size_t k) {
                 panel[(j * k) + i * 32 + c] = weight[(j + c) * k + i];
 }
 
+// twice is in [0,12]. FP32 spacing at 2^23 is one, so rounding down
+// encodes floor(twice) in the low four bits used by VPERMPS. The
+// subtraction recovers the half-integer center exactly in every lane.
+inline __m512 gelu_coordinate(__m512 twice, __m512i &index) {
+    constexpr float base = 0x1p23f;
+    const auto whole =
+        _mm512_add_round_ps(twice, _mm512_set1_ps(base), _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
+    index = _mm512_castps_si512(whole);
+    const auto center = _mm512_sub_ps(whole, _mm512_set1_ps(base - .5f));
+    return _mm512_sub_ps(twice, center);
+}
+
 inline void activate4(__m512 *values) {
     // GELU(x) = max(x, 0) - a * Phi(-a), a = abs(x). Interpolate the tail
     // on 12 half-unit intervals with degree-five Chebyshev polynomials in
@@ -41,9 +53,8 @@ inline void activate4(__m512 *values) {
         const auto x = values[i];
         const auto a = _mm512_abs_ps(x);
         const auto twice = _mm512_min_ps(_mm512_add_ps(a, a), _mm512_set1_ps(12.f));
-        const auto slot = _mm512_cvttps_epi32(twice);
-        const auto t =
-            _mm512_sub_ps(twice, _mm512_add_ps(_mm512_cvtepi32_ps(slot), _mm512_set1_ps(.5f)));
+        __m512i slot;
+        const auto t = gelu_coordinate(twice, slot);
         auto pick = [&](int j) { return _mm512_permutexvar_ps(slot, _mm512_load_ps(table[j])); };
         auto value = pick(5);
 #pragma GCC unroll 5
