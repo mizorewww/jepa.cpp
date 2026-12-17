@@ -367,3 +367,15 @@ done
 
 [All 12 runs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-planning-5249fcc.json)
 include per-task steps, configuration and latency percentiles.
+
+### Matched Gaussian sampling
+
+Repeating the same six method/seed combinations with
+`JEPA_PLAN_MODE=replay` at `472157b` matched the host success counts
+for every seed, 41/96 for CEM and 28/96 for MPPI. All 192 per-task step
+counts matched. Mean final distances differed by less than 0.000007 per
+series. The per-seed planning medians including host sampling ranged from
+3.76 to 4.01 ms for CEM and 3.74 to 3.88 ms for MPPI. This control suggests
+that the random stream matters for the preceding comparison.
+[Replay samples](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-replay-472157b.json)
+use the same task seeds and score model.
