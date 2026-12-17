@@ -81,3 +81,26 @@ with jepa.Model(path, device="MTL0", threads=1) as m_ref, m_ref.context() as c_r
         check("all_changed", states2, past2, plans2, goal2)
         check("reseed_new", *sample(np.random.default_rng(5678)))
         check("reseed_orig", *sample(np.random.default_rng(1234)), np.arange(64))
+
+    # Planning writes its sampled actions into the scorer's input buffer.
+    # A subsequent score must see the caller's candidates, history and goal.
+    os.environ["JEPA_SCORE_MODE"] = "specialized"
+    expected = c_ref.score(states, past, plans, goal)
+    for mode in ("resident", "replay"):
+        os.environ["JEPA_PLAN_MODE"] = mode
+        with m_ref.context() as ctx:
+            for method in ("cem", "mppi"):
+                for iterations in (1, 32):
+                    params = jepa.Plan(
+                        method=method, horizon=8, samples=64, elites=8,
+                        seed=12, iterations=iterations, temperature=4.0,
+                        action_min=-1, action_max=1,
+                    )
+                    action = ctx.plan(states2, past2, goal2, params)
+                    assert np.isfinite(action).all()
+                    np.testing.assert_array_equal(
+                        ctx.score(states, past, plans, goal), expected
+                    )
+                    np.testing.assert_array_equal(
+                        ctx.plan(states2, past2, goal2, params), action
+                    )
