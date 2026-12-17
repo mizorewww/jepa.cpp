@@ -512,8 +512,9 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized apple-prefix` for the
-four-worker Apple silicon path from `b2ffec8`. Use `--specialized apple`
+Use `bench/bound.py MODEL 64 8 --specialized apple-actions` for the
+four-worker Apple silicon path from `4310037` and `--specialized apple-prefix`
+for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
 for CUDA and HIP before `e323592` and older full-QKV Metal scores.

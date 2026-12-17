@@ -38,7 +38,8 @@ def dense_flops(
         raise ValueError("This count covers the direct CLS LeWM graph only")
     history = int(reader.fields["jepa.history"].contents())
     final = int(reader.fields["jepa.pred_depth"].contents()) - 1
-    prefix = specialized == "apple-prefix"
+    shared_actions = specialized == "apple-actions"
+    prefix = shared_actions or specialized == "apple-prefix"
     compact_gpu = specialized in ("cuda-compact", "hip-compact")
     gpu_prefix = compact_gpu or specialized == "gpu-prefix"
     if gpu_prefix:
@@ -74,6 +75,7 @@ def dense_flops(
         and steps * (final + 1) <= 128
     )
     work = 0
+    action_row_flops = 0
     for tensor in reader.tensors:
         if not tensor.name.startswith(("action_encoder.", "predictor.", "pred_head.")):
             continue
@@ -92,6 +94,7 @@ def dense_flops(
             tensor.name.startswith("action_encoder.") or ".ada." in tensor.name
         ):
             positions = history + steps - 1
+            action_row_flops += 2 * int(tensor.n_elements)
         work += 2 * positions * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
@@ -128,7 +131,11 @@ def dense_flops(
         # Four workers each keep one common prefix per step. Charge only
         # useful rows. Extra SIMD lanes cannot raise the compute bound.
         removed = 4 * (2 * 48 - 18 - 33)
-        return samples * work - removed * prefix_row_flops(reader)
+        total = samples * work - removed * prefix_row_flops(reader)
+        if shared_actions:
+            # Each worker keeps a single copy of each historical action.
+            total -= (samples - 4) * (history - 1) * action_row_flops
+        return total
     if metal_prefix or gpu_prefix:
         removed = (2 + 1) * (samples - 1)
         return samples * work - removed * prefix_row_flops(reader, mlp_only=True)
@@ -184,7 +191,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "avx512", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "metal", "metal-prefix", "metal-persistent"),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "avx512", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "metal", "metal-prefix", "metal-persistent"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -224,7 +231,7 @@ def main():
         first, second = (80, 136) if args.specialized == "metal-prefix" else (96, 160)
         padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
-    if args.specialized == "apple-prefix":
+    if args.specialized in ("apple-prefix", "apple-actions"):
         padding = 4 * ((20 - 18) + (36 - 33)) * prefix_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.packed_gelu:
