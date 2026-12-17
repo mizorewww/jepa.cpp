@@ -140,7 +140,7 @@ if(JEPA_PARITY AND JEPA_TOOLS)
         PASS_REGULAR_EXPRESSION "unsupported specialized score shape or model")
 endif()
 
-if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_METAL_SCORE))
+if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_METAL_SCORE OR jepa_x86_kernels))
     set(special "${sample}/score64")
     add_test(NAME score_model COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tests/reference.py ${special} --width 64 --heads 4)
@@ -159,6 +159,10 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
     endfunction()
     if(APPLE AND JEPA_APPLE_SCORE)
         check_scorer(CPU 4)
+    elseif(jepa_x86_kernels)
+        check_scorer(CPU 8)
+        set_tests_properties(score_CPU PROPERTIES SKIP_REGULAR_EXPRESSION
+            "specialized score unavailable for this build or device")
     endif()
     if(APPLE AND JEPA_METAL_SCORE)
         check_scorer(MTL0 1)

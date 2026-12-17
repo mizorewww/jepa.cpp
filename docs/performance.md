@@ -87,7 +87,7 @@ AVX-512 builds with one worker also reuse these projections for at least 16
 candidates in multiples of eight. Use `--avx512-single` to combine this rule with
 the causal CPU count. Use a single core's peak for that configuration.
 For CUDA or HIP with an eight-step ggml graph, use the equivalent
-`--resident` flag. Check the dispatch trace. Short histories and full trajectory
+`--resident` flag. Check the dispatch trace. Short histories and default trajectory
 calls retain sliding-window execution. Mixing FP16, TF32 or packed products requires separate throughput ceilings.
 
 The bound omits normalization, activation and memory costs, so the achievable latency can be
@@ -199,6 +199,13 @@ divide 64. Each worker scores an independent group of candidates with
 single-threaded Accelerate projections and its own scratch space. The scorer
 transposes weights once at initialization. This is separate from Metal.
 
+On Linux x86-64, build with `JEPA_AVX512=ON` and select the specialized CPU
+scorer on a processor with AVX-512F and FMA. Use 1, 2, 4 or 8 workers. Each
+owns a multiple of eight candidates, a private activation workspace and a
+complete eight-step loop. All workers share read-only FP32 weights packed in
+32-channel panels. Workers sleep between calls. The default ggml scorer still
+works on processors without AVX-512. The parity test skips unsupported CPUs.
+
 On Apple Silicon enable `GGML_METAL` and `JEPA_METAL_SCORE` to test
 `--mode specialized` on `m3-max-metal`. The scorer compiles the embedded
 Metal source at runtime. It targets MTL0 on Apple GPU family 7 and newer
@@ -255,7 +262,7 @@ are still pending. The earlier verified GPU scores exclude planning.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized cpu` for the Accelerate scorer
+Use `bench/bound.py MODEL 64 8 --specialized cpu` for the Accelerate and AVX-512 scorers
 or `--specialized gpu` for the CUDA, HIP and Metal scorers, with the
 `--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key

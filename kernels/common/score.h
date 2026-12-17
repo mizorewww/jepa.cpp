@@ -37,6 +37,7 @@ struct scorer {
                        const float *goal, float *costs) = 0;
 };
 std::unique_ptr<scorer> make_metal_scorer(const predictor64 &weights);
+std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int workers);
 std::unique_ptr<scorer> make_apple_scorer(const predictor64 &weights, int workers);
 std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights);
 } // namespace jepa::kernels

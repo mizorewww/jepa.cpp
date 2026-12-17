@@ -1,0 +1,48 @@
+#include "../score.h"
+#include "../team.h"
+#include "avx512.h"
+#include <stdexcept>
+
+namespace jepa::kernels {
+namespace {
+using namespace cpu;
+
+struct packed_projection {
+    static void pack(const float *weight, float *out, int n, int k) {
+        avx512::pack(weight, out, n, k);
+    }
+    static void mm(int rows, int n, int k, const float *x, affine w, float *out) {
+        avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
+    }
+    static void expand(int rows, const float *x, affine up, float *hidden) {
+        avx512::project<true>(x, up.weight, up.bias, hidden, rows, W, D, 0, 1);
+    }
+};
+
+struct x86_score final : cpu_score<packed_projection> {
+    team pool;
+    x86_score(predictor64 weights, int n) : cpu_score(weights, n), pool(n) {}
+    void score(const float *states, const float *past, const float *plans, const float *goal,
+               float *costs) override {
+        struct job {
+            x86_score *self;
+            const float *states, *past, *plans, *goal;
+            float *costs;
+        } work{this, states, past, plans, goal, costs};
+        pool.apply(&work, [](void *data, int i) noexcept {
+            auto &j = *static_cast<job *>(data);
+            const int n = 64 / j.self->workers;
+            j.self->run(j.self->buffers[i], n, j.states, j.past, j.plans + i * n * K * 2, j.goal,
+                        j.costs + i * n);
+        });
+    }
+};
+} // namespace
+
+std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int workers) {
+    // Every candidate group must contain a whole number of eight-row tiles.
+    if (workers < 1 || 8 % workers)
+        throw std::invalid_argument("AVX-512 scoring requires 1, 2, 4 or 8 workers");
+    return std::make_unique<x86_score>(weights, workers);
+}
+} // namespace jepa::kernels

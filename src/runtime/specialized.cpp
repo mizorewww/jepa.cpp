@@ -1,3 +1,4 @@
+#include "../dispatch.h"
 #include "../graph.h"
 #include <string>
 
@@ -67,6 +68,10 @@ scorer &specialized(jepa_context &ctx, size_t h, size_t batch, size_t k) {
     if (ctx.device == device::metal && std::string_view(ggml_backend_dev_name(
                                            ggml_backend_get_device(ctx.backend.get()))) == "MTL0")
         ctx.scorer = make_metal_scorer(map_predictor(ctx.model.tensors));
+#endif
+#ifdef JEPA_AVX512
+    if (ctx.device == device::cpu && has_avx512())
+        ctx.scorer = make_avx512_scorer(map_predictor(ctx.params), ctx.threads);
 #endif
 #ifdef JEPA_APPLE_SCORE
     if (ctx.device == device::cpu)
