@@ -11,6 +11,8 @@
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include "../../kernels/cpu/arm/gelu.h"
+#elif defined(__AVX512F__) && defined(__FMA__)
+#include "../../kernels/cpu/x86/normalize.h"
 #endif
 #include "../../kernels/cpu/gelu.h"
 #include "../../kernels/cpu/score.h"
@@ -92,12 +94,10 @@ int main() {
         std::vector<float> full(8 * 3 * 256), last(8 * 256), tail(last.size());
         for (int i = 0; i < 8; ++i)
             std::copy_n(q.data() + (2 * i + 1) * 256, 256, tail.data() + i * 256);
-        if (!bench("compact_full_8x3x4x64", q.data(), full, kWarmup, kIters, [&] {
-                jepa::compact_attention(q.data(), kv.data(), full.data(), 8, false);
-            }) ||
-            !bench("compact_last_8x3x4x64", tail.data(), last, kWarmup, kIters, [&] {
-                jepa::compact_attention(tail.data(), kv.data(), last.data(), 8, true);
-            }))
+        if (!bench("compact_full_8x3x4x64", q.data(), full, kWarmup, kIters,
+                   [&] { jepa::compact_attention(q.data(), kv.data(), full.data(), 8, false); }) ||
+            !bench("compact_last_8x3x4x64", tail.data(), last, kWarmup, kIters,
+                   [&] { jepa::compact_attention(tail.data(), kv.data(), last.data(), 8, true); }))
             return 1;
         for (int i = 0; i < 8; ++i)
             for (int j = 0; j < 256; ++j)
@@ -166,7 +166,7 @@ int main() {
     std::mt19937 norm_rng(43);
     constexpr int dim = jepa::kernels::cpu::D;
     const auto gain = random_fp32(dim, norm_rng), offset = random_fp32(dim, norm_rng);
-    for (int rows : {16, 18, 33, 48}) {
+    for (int rows : {16, 18, 33, 48, 8, 10, 17, 24}) {
         const auto input = random_fp32(rows * dim, norm_rng);
         const auto params = random_fp32(rows * 2 * dim, norm_rng);
         std::vector<float> output(input.size());
@@ -185,7 +185,13 @@ int main() {
                 }))
                 return 1;
         }
-#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+#if (defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)) ||                         \
+    (defined(__AVX512F__) && defined(__FMA__))
+#if defined(__AVX512F__) && defined(__FMA__)
+        using jepa::kernels::cpu::x86::condition4;
+#else
+        using jepa::kernels::cpu::arm::condition4;
+#endif
         // The last single-row measurement used the same modulation.
         const auto reference = output;
         char name[48];
@@ -198,8 +204,7 @@ int main() {
                         xs[k] = input.data() + (i + k) * dim;
                         ms[k] = params.data() + (i + k) * 2 * dim;
                     }
-                    jepa::kernels::cpu::arm::condition4(xs, output.data() + i * dim, ms,
-                                                        {gain.data(), offset.data()});
+                    condition4(xs, output.data() + i * dim, ms, {gain.data(), offset.data()});
                 }
                 for (; i < rows; ++i)
                     jepa::kernels::cpu::condition(input.data() + i * dim, output.data() + i * dim,
@@ -207,7 +212,15 @@ int main() {
                                                   {gain.data(), offset.data()});
             }))
             return 1;
-        if (std::memcmp(output.data(), reference.data(), output.size() * sizeof(float))) {
+#if defined(__AVX512F__) && defined(__FMA__)
+        // The scalar reference may contract different multiply-add pairs.
+        const bool same = std::equal(output.begin(), output.end(), reference.begin(),
+                                     [](float a, float b) { return std::abs(a - b) <= 2e-6f; });
+#else
+        const bool same =
+            !std::memcmp(output.data(), reference.data(), output.size() * sizeof(float));
+#endif
+        if (!same) {
             std::fprintf(stderr, "conditioning mismatch for %d rows\n", rows);
             return 1;
         }

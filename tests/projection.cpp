@@ -1,4 +1,5 @@
 #include "../kernels/cpu/x86/avx512.h"
+#include "../kernels/cpu/x86/normalize.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -56,6 +57,51 @@ bool check_case(const shape &s, const float *x, const float *panel, const float 
         worst = std::max(worst, std::abs(double(got[i]) - ref));
     }
     return worst <= 5e-5;
+}
+
+bool check_condition() {
+    uint64_t seed = 37;
+    for (int test = 0; test < 128; ++test) {
+        auto input = fill(4 * 67, 1, seed), params = fill(4 * 131, 1, seed);
+        const auto gain = fill(64, 1, seed), bias = fill(64, 1, seed);
+        std::fill_n(input.data() + 1, 64, 1.f);
+        for (int i = 0; i < 64; ++i)
+            input[68 + i] *= 1e-4f;
+        const float *x[4], *mod[4];
+        for (int r = 0; r < 4; ++r) {
+            x[r] = input.data() + 1 + (3 - r) * 67;
+            mod[r] = params.data() + 1 + r * 131;
+        }
+        std::array<float, 258> out;
+        out.fill(kMark);
+        jepa::kernels::cpu::x86::condition4(x, out.data() + 1, mod, {gain.data(), bias.data()});
+        if (out.front() != kMark || out.back() != kMark)
+            return false;
+        for (int r = 0; r < 4; ++r) {
+            double ref[64];
+            std::copy_n(x[r], 64, ref);
+            for (int stage = 0; stage < 2; ++stage) {
+                double mean = 0, var = 0;
+                for (double v : ref)
+                    mean += v / 64;
+                for (double v : ref)
+                    var += (v - mean) * (v - mean) / 64;
+                for (int i = 0; i < 64; ++i) {
+                    double z = (ref[i] - mean) / std::sqrt(var + (stage ? 1e-5 : 1e-6));
+                    ref[i] = stage ? z * gain[i] + bias[i] : z * (1. + mod[r][64 + i]) + mod[r][i];
+                }
+            }
+            for (int i = 0; i < 64; ++i) {
+                const float value = out[1 + r * 64 + i];
+                if (!std::isfinite(value) || std::abs(value - ref[i]) > 2e-6) {
+                    std::fprintf(stderr, "condition4 case=%d row=%d lane=%d got=%g expected=%g\n",
+                                 test, r, i, value, ref[i]);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 struct timing {
@@ -151,6 +197,8 @@ bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
 } // namespace
 
 int check_projection(bool profile) {
+    if (!check_condition())
+        return 1;
     const shape cases[] = {{64, 64, 2, 3},    {192, 2048, 64, 8}, {64, 64, 256, 5},
                            {16, 32, 32, 1},   {16, 32, 63, 3},    {40, 96, 63, 7},
                            {64, 64, 129, 5},  {192, 96, 129, 7},  {16, 2048, 129, 5},

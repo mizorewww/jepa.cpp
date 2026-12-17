@@ -53,7 +53,7 @@ also receives the middle query and copies the first value directly.
 The benchmark checks that both blocks agree on the final frame.
 
 The `condition_mod` cases apply both normalization stages, modulation
-and the final affine transform to 16, 18, 33 and 48 rows of 64 channels.
+and the final affine transform to 8, 10, 16, 17, 18, 24, 33 and 48 rows of 64 channels.
 The `condition_head` case uses only the last normalization and affine
 transform on 16 rows. The `normalize` test checks both paths against FP64
 and covers in-place and disjoint buffers.
@@ -78,6 +78,13 @@ For the complete Apple silicon MLP, enable `JEPA_APPLE_SCORE` and
 It checks the hidden activations and output against FP64 at two input
 scales, then reports single-threaded latency for the two projections
 and activation together. Each shape gets 20 warmups and 201 samples.
+
+On native AVX-512F/FMA builds the `condition_mod4` cases time four
+rows together. The 8, 10, 17 and 24 row cases match the logical rows
+processed by one of eight workers. Each row contains 64 floats.
+A partial group at the end uses the original one-row implementation.
+The guarded projection test checks the four-row path against FP64,
+including constant and low-variance inputs.
 
 On x86 with AVX-512F and FMA, enable `JEPA_AVX512` and `JEPA_TESTS`.
 Run `build/test-projection --profile > mlp.jsonl`. The four single-threaded
