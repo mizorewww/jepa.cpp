@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <random>
 #include <stdexcept>
@@ -194,6 +195,29 @@ struct score_pipelines {
     }
 };
 
+// MTL0 is the only supported device. Keep one weak slot per shader schedule
+// and check the actual device in case the system default changes. A failed
+// compilation publishes nothing. Only first use of a context takes the lock.
+std::shared_ptr<const score_pipelines> acquire_pipelines(id<MTLDevice> device, bool persistent) {
+    struct slot {
+        std::mutex mutex;
+        std::weak_ptr<const score_pipelines> programs;
+    };
+    static slot slots[2];
+    auto &entry = slots[persistent ? 1 : 0];
+    std::lock_guard<std::mutex> lock(entry.mutex);
+    auto programs = entry.programs.lock();
+    const bool reuse = programs && programs->prepare.device == device;
+    if (!reuse) {
+        programs = std::make_shared<score_pipelines>(device, persistent);
+        entry.programs = programs;
+    }
+    if (std::getenv("JEPA_TRACE_DISPATCH"))
+        std::fprintf(stderr, "jepa: metal pipelines=%s schedule=%s\n", reuse ? "shared" : "created",
+                     persistent ? "persistent" : "specialized");
+    return programs;
+}
+
 struct metal_score final : scorer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
@@ -315,7 +339,7 @@ struct metal_score final : scorer {
             queue = [device newCommandQueue];
             if (!queue || ![device supportsFamily:MTLGPUFamilyApple7])
                 throw std::runtime_error("Metal score requires Apple GPU family 7 or later");
-            programs = std::make_shared<score_pipelines>(device, persistent);
+            programs = acquire_pipelines(device, persistent);
             stats = alloc(32, true);
             noise = alloc(32 * 64 * 16, true);
             input = alloc(H * D + 4 + B * 8 * 2 + D, true);
