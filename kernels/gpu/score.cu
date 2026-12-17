@@ -1,6 +1,7 @@
 #include "../common/score.h"
 #include "attention.cuh"
 #include "backend.cuh"
+#include "cache.h"
 #include "mlp.cuh"
 #include "plan.h"
 #include "projection.cuh"
@@ -238,7 +239,20 @@ struct device_scope {
     ~device_scope() { (void)GPU(SetDevice)(saved); }
 };
 
+} // namespace
+
+// The graph captures addresses inside this allocation. Every matrix is
+// fully written before publication. No activation or plan state lives here.
+struct gpu::packed_weights {
+#ifndef __HIPCC__
+    alignas(16) float qkv[2][D * 768];
+#endif
+    alignas(16) float mlp[3][2 * D * W];
+};
+
+namespace {
 struct gpu_score final : scorer {
+    std::shared_ptr<const gpu::packed_weights> packed;
     int device;
     predictor64 w;
     GPU(Stream_t) stream {};
@@ -247,14 +261,6 @@ struct gpu_score final : scorer {
     struct workspace {
         float input[input_size], costs[B], mod[2][actions * 384];
         float history[H * B * D], state[H * B * D], h[H * B * D], mixed[H * B * 256];
-#ifndef __HIPCC__
-        // Only packed weights survive between calls. The projected
-        // queries, keys and values stay in block-local storage.
-        alignas(16) float qkv[2][D * 768];
-#endif
-        // Replace the former [192,2048] activation buffer with packed
-        // weights for the two predictor blocks and the prediction head.
-        alignas(16) float panels[3][2 * D * W];
         float proj[splits * H * B * D];
         float stats[32], noise[noise_size];
     };
@@ -264,8 +270,6 @@ struct gpu_score final : scorer {
                   sizeof(workspace::proj) >= actions * D * sizeof(float));
 #ifdef __HIPCC__
     static_assert(sizeof(workspace::proj) >= H * B * 768 * sizeof(float));
-#else
-    static_assert(offsetof(workspace, qkv) % 16 == 0);
 #endif
     void mlp(int rows, affine up, affine down, workspace &v) {
         static_assert(D == gpu::mlp::width && W == splits * D * gpu::mlp::panels &&
@@ -292,7 +296,7 @@ struct gpu_score final : scorer {
         attention<last><<<rows, 128, 0, stream>>>(qkv, v.mixed);
 #else
         gpu::fused_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(
-            v.h, v.qkv[last], v.mixed);
+            v.h, b.qkv.weight, v.mixed);
 #endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
@@ -349,7 +353,52 @@ struct gpu_score final : scorer {
         finish<<<B, 32, 0, stream>>>(v.proj, w.down.bias, v.input + input_size - D, v.costs);
         check(GPU(GetLastError)());
     }
-    void init() {
+    void acquire_panels(gpu::panel_cache &cache) {
+        std::lock_guard<std::mutex> guard(cache.mutex);
+        packed = cache.entry.lock();
+        const bool shared = bool(packed);
+        if (!packed) {
+            gpu::packed_weights *dst = nullptr;
+            check(GPU(Malloc)(reinterpret_cast<void **>(&dst), sizeof(*dst)));
+            packed.reset(dst, [index = device](gpu::packed_weights *p) {
+                int saved = index;
+                (void)GPU(GetDevice)(&saved);
+                (void)GPU(SetDevice)(index);
+                (void)GPU(Free)(p);
+                (void)GPU(SetDevice)(saved);
+            });
+            for (int i = 0; i < 3; ++i) {
+                const auto &up = i < 2 ? w.block[i].up : w.up;
+                const auto &down = i < 2 ? w.block[i].down : w.down;
+                gpu::panel_pack<<<D * W / 256, 256, 0, stream>>>(up.weight, down.weight,
+                                                                 dst->mlp[i]);
+                check(GPU(GetLastError)());
+            }
+#ifndef __HIPCC__
+            for (int i = 0; i < 2; ++i) {
+                gpu::pack_attention<<<D * 768 / 256, 256, 0, stream>>>(w.block[i].qkv.weight,
+                                                                       dst->qkv[i]);
+                check(GPU(GetLastError)());
+            }
+#endif
+            // Other contexts can capture immediately on independent streams.
+            check(GPU(StreamSynchronize)(stream));
+            cache.entry = packed;
+        }
+        for (int i = 0; i < 2; ++i) {
+            w.block[i].up.weight = packed->mlp[i];
+            w.block[i].down.weight = packed->mlp[i] + D * W;
+#ifndef __HIPCC__
+            w.block[i].qkv.weight = packed->qkv[i];
+#endif
+        }
+        w.up.weight = packed->mlp[2];
+        w.down.weight = packed->mlp[2] + D * W;
+        if (std::getenv("JEPA_TRACE_DISPATCH"))
+            std::fprintf(stderr, "jepa: gpu panels=%s bytes=%zu\n", shared ? "shared" : "created",
+                         sizeof(gpu::packed_weights));
+    }
+    void init(gpu::panel_cache &cache) {
         device_scope scope(device);
         check(GPU(StreamCreateWithFlags)(&stream, GPU(StreamNonBlocking)));
         check(GPU(Malloc)(reinterpret_cast<void **>(&buffer), sizeof(workspace)));
@@ -360,21 +409,7 @@ struct gpu_score final : scorer {
 #endif
         auto &v = *reinterpret_cast<workspace *>(buffer);
         check(GPU(MemsetAsync)(buffer, 0, sizeof(workspace), stream));
-        auto pack = [&](affine &up, affine &down, int layer) {
-            float *panel = v.panels[layer];
-            gpu::panel_pack<<<D * W / 256, 256, 0, stream>>>(up.weight, down.weight, panel);
-            check(GPU(GetLastError)());
-            up.weight = panel;
-            down.weight = panel + D * W;
-        };
-        for (int i = 0; i < 2; ++i) {
-#ifndef __HIPCC__
-            gpu::pack_attention<<<D * 768 / 256, 256, 0, stream>>>(w.block[i].qkv.weight, v.qkv[i]);
-            check(GPU(GetLastError)());
-#endif
-            pack(w.block[i].up, w.block[i].down, i);
-        }
-        pack(w.up, w.down, 2);
+        acquire_panels(cache);
         launch(v);
         check(GPU(StreamSynchronize)(stream));
         GPU(Graph_t) graph{};
@@ -469,7 +504,7 @@ struct gpu_score final : scorer {
     }
 };
 } // namespace
-std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
+std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights, gpu::panel_cache &cache) {
 #ifdef __HIPCC__
     hipPointerAttribute_t attr{};
 #else
@@ -493,7 +528,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     auto result = std::make_unique<gpu_score>();
     result->device = attr.device;
     result->w = weights;
-    result->init();
+    result->init(cache);
     static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
     if (std::getenv("JEPA_TRACE_DISPATCH")) {
 #ifndef __HIPCC__

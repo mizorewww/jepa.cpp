@@ -44,5 +44,8 @@ std::shared_ptr<const cpu::panels> pack_avx512(const predictor64 &weights);
 std::unique_ptr<scorer> make_avx512_scorer(std::shared_ptr<const cpu::panels> weights, int workers);
 std::shared_ptr<const cpu::panels> pack_apple(const predictor64 &weights);
 std::unique_ptr<scorer> make_apple_scorer(std::shared_ptr<const cpu::panels> weights, int workers);
-std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights);
+namespace gpu {
+struct panel_cache;
+}
+std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights, gpu::panel_cache &cache);
 } // namespace jepa::kernels

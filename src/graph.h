@@ -1,5 +1,8 @@
 #pragma once
 #include "../kernels/common/score.h"
+#ifdef JEPA_GPU_SCORE
+#include "../kernels/gpu/cache.h"
+#endif
 #include "model.h"
 #include "runtime/dispatch.h"
 #include <ggml-cpu.h>
@@ -14,6 +17,9 @@ struct device_weights {
     ggml_context_ptr metadata;
     ggml_backend_buffer_ptr memory;
     weights tensors;
+#ifdef JEPA_GPU_SCORE
+    mutable kernels::gpu::panel_cache panels;
+#endif
     device_weights(ggml_backend_t backend, const weights &source);
 };
 

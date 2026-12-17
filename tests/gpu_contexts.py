@@ -97,6 +97,14 @@ def check(device, path):
         sizes = {int(n) for _, n in events}
         if [k for k, _ in events] != expected or len(sizes) != 1 or min(sizes) <= 0:
             raise AssertionError(f"unexpected upload lifetime: {events}")
+        panels = re.findall(r"^jepa: gpu panels=(\w+) bytes=(\d+)$", result.stderr, re.M)
+        expected_bytes = 4 * (3 * 2 * 64 * 2048 + (2 * 64 * 768 if device == "CUDA0" else 0))
+        if len(panels) != 8 or any(int(n) != expected_bytes for _, n in panels):
+            raise AssertionError(f"unexpected packed matrix allocations: {panels}")
+        actions = [event for event, _ in panels]
+        if (actions[:2] != ["created"] * 2 or actions[-2:] != ["created"] * 2
+                or sorted(actions[2:6]) != ["created"] * 2 + ["shared"] * 2):
+            raise AssertionError(f"unexpected packed matrix lifetime: {actions}")
         for mode in ("ggml", "specialized"):
             if f"executor={mode} batch=64" not in result.stderr:
                 raise AssertionError(f"missing {mode} dispatch")
