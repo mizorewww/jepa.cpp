@@ -102,14 +102,17 @@ def main():
     parser.add_argument(
         "--device", default="CPU", help="CPU uses host plans, GPUs use resident plans"
     )
+    parser.add_argument("--mode", choices=("specialized", "persistent"), default="specialized")
     args = parser.parse_args()
+    if args.mode == "persistent" and args.device != "MTL0":
+        parser.error("persistent replay requires MTL0")
     # Separate processes keep the two runtimes and their dependent libraries isolated.
     with tempfile.TemporaryDirectory() as temp:
         files = [Path(temp) / name for name in ("before.npz", "after.npz")]
         for library, output in zip((args.before, args.after), files, strict=True):
             env = dict(
                 os.environ,
-                JEPA_SCORE_MODE="specialized",
+                JEPA_SCORE_MODE=args.mode,
                 JEPA_PLAN_MODE="host" if args.device == "CPU" else "resident",
                 JEPA_TRACE_DISPATCH="1",
             )
@@ -127,7 +130,7 @@ def main():
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            trace = "jepa: executor=specialized batch=64 history=3 graph_steps=8"
+            trace = f"jepa: executor={args.mode} batch=64 history=3 graph_steps=8"
             expected = len(workers(args.device)) * len(args.models)
             if (
                 result.returncode
@@ -135,7 +138,7 @@ def main():
                 or "executor=ggml" in result.stderr
             ):
                 raise RuntimeError(
-                    f"specialized {args.device} replay failed for {library}\n{result.stderr}"
+                    f"{args.mode} {args.device} replay failed for {library}\n{result.stderr}"
                 )
         with np.load(files[0]) as before, np.load(files[1]) as after:
             compare(before, after)
