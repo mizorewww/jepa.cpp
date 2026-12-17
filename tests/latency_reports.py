@@ -159,8 +159,11 @@ def check_metal_timings():
 check_metal_timings()
 
 
-def check_context_samples(run):
-    for key, n in (("first", 16), ("warm", PROFILE["iterations"])):
+def check_context_samples(run, *, create=False):
+    fields = [("first", 16), ("warm", PROFILE["iterations"])]
+    if create:
+        fields.append(("create", 16))
+    for key, n in fields:
         samples = sorted(run[f"{key}_ms"])
         if len(samples) != n or not all(math.isfinite(x) and x > 0 for x in samples):
             raise AssertionError("invalid context samples")
@@ -199,44 +202,55 @@ def check_metal_contexts():
 
 
 
-def check_cpu_contexts(label, target, source):
+def check_model_contexts(label, target, source, candidate=None):
     results = bench / "results"
     base = json.loads((results / source).read_text())
-    revisions = ("56abf1e", "fad7768")
+    revisions = ("9354ef1", "0b1afd0") if candidate else ("56abf1e", "fad7768")
     libraries = {0: base["libjepa_sha256"]}
     seen = set()
     for suffix in ("", "-repeat"):
-        path = results / f"{label}-contexts{suffix}-fad7768.json"
+        path = results / f"{label}-contexts{suffix}-{revisions[1]}.json"
         data = json.loads(path.read_text())
         if data["compiler"] != base["compiler"] or data["build"] != base["build"]:
-            raise AssertionError("changed CPU context build")
+            raise AssertionError("changed context build")
         if data["affinity"] != ("0-7" if target == "zen4-cpu" else None):
-            raise AssertionError("wrong CPU context affinity")
+            raise AssertionError("wrong context affinity")
         for i, (run, index) in enumerate(zip(data["series"], ORDER, strict=True), 1):
             if run["order"] != i or run["revision"] != revisions[index]:
-                raise AssertionError("wrong CPU context process order")
+                raise AssertionError("wrong context process order")
             if any(run[k] != base[k] for k in ("profile", "model_sha256", "reference_sha256", "platform")):
-                raise AssertionError("changed CPU context workload")
+                raise AssertionError("changed context workload")
             if (run["target"] != target or run["threads"] != PROFILE["targets"][target]["threads"]
                     or run["mode"] != "specialized" or run["same_model"] is not True):
-                raise AssertionError("unexpected CPU context configuration")
+                raise AssertionError("unexpected context configuration")
             sha = run["libjepa_sha256"]
             if libraries.setdefault(index, sha) != sha or not 0 <= run["max_abs"] <= 1e-4:
-                raise AssertionError("inconsistent CPU context binary or scores")
-            if run["panel_trace"] != (["created"] + ["shared"] * 17 if index else []):
-                raise AssertionError("unexpected CPU context sharing")
+                raise AssertionError("inconsistent context binary or scores")
+            events = ["created"] + ["shared"] * 17 if index else []
+            if candidate:
+                score = candidate if index else base
+                if sha != score["libjepa_sha256"]:
+                    raise AssertionError("context and native libraries differ")
+                for kind in ("weights", "panels", "workspace"):
+                    key = f"gpu_{kind}_bytes"
+                    if run.get(key) != score["series"][0].get(key):
+                        raise AssertionError(f"context and native {kind} sizes differ")
+                if run["weights_trace"] != events or run["panels_trace"] != events:
+                    raise AssertionError("unexpected GPU allocation lifetime")
+            elif run["panel_trace"] != events:
+                raise AssertionError("unexpected context sharing")
             for key in ("anchor_first_ms", "warm_context_first_ms"):
                 if not math.isfinite(run[key]) or run[key] <= 0:
                     raise AssertionError("invalid first score")
-            check_context_samples(run)
+            check_context_samples(run, create=candidate is not None)
             seen.add(tuple(run["first_ms"]))
     if len(seen) != 2 * len(ORDER) or libraries[0] == libraries[1]:
-        raise AssertionError("duplicate CPU context samples or binaries")
+        raise AssertionError("duplicate context samples or binaries")
 
 
 check_metal_contexts()
-check_cpu_contexts("apple-cpu", "m3-max-cpu", "continuous/m3-max-cpu-20609f2.json")
-check_cpu_contexts("x86", "zen4-cpu", "zen4-cpu-coordinate-4fee84b.json")
+check_model_contexts("apple-cpu", "m3-max-cpu", "continuous/m3-max-cpu-20609f2.json")
+check_model_contexts("x86", "zen4-cpu", "zen4-cpu-coordinate-4fee84b.json")
 
 
 def check_metal_comparisons():
@@ -1515,6 +1529,47 @@ check_hip_mlp("grouped", "fb44f73", "005e8b1", {"hip_mlp_split_group": 8})
 check_hip_mlp("bias4", "6e4afa2", "0d2256f", {})
 
 
+def check_product_limit(backend, new, suffix):
+    path = bench / "results" / f"{backend}-products-{suffix}.json"
+    product = json.loads(path.read_text())
+    results = path.parent
+    probe, expected = {
+        "hip": ("short4-390cb5b", 1.401178),
+        "cuda": ("74e0afe", 0.116774),
+    }[backend]
+    earlier = json.loads((results / f"{backend}-products-{probe}.json").read_text())
+    threshold, _ = limits(product, new, additional=[earlier])
+    if round(threshold, 6) != expected:
+        raise AssertionError(f"incorrect {backend} {suffix} compute limit")
+
+
+def check_gpu_panels(backend, target):
+    results = bench / "results"
+    source = f"{target}-panels-9354ef1.json"
+    old = json.loads((results / source).read_text())
+    new = check_pairs(target, "panels", "9354ef1", "0b1afd0")
+    previous = json.loads((results / f"{target}-disjoint-6f9e418.json").read_text())
+    reference = schedule(previous["series"][0])
+    packed = 4 * (3 * 2 * 64 * 2048 + (2 * 64 * 768 if backend == "cuda" else 0))
+    split = reference | dict(gpu_weights_bytes=5790720, gpu_panels_bytes=packed,
+                             gpu_workspace_bytes=reference["gpu_workspace_bytes"] - packed)
+    for record, expected in ((old, reference), (new, split)):
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("unexpected GPU allocation or dispatch")
+        check_gpu_events(backend, "panels-" + record["revision"], record, True, True, True)
+    complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
+    for key in ("gpu_workspace_bytes", "gpu_weights_bytes", "gpu_panels_bytes"):
+        check_rejection(complete, **{key: None})
+    check_rejection(complete, gpu_panels_bytes=packed - 16)
+    check_product_limit(backend, new, "panels-0b1afd0")
+    check_paired_duration(target + "-panels", old, new)
+    check_model_contexts(backend, target, source, new)
+
+
+check_gpu_panels("cuda", "4090-laptop")
+check_gpu_panels("hip", "z1-extreme")
+
+
 def check_gpu_disjoint(backend, target, name="disjoint"):
     results = bench / "results"
     label = target + "-" + name
@@ -1529,15 +1584,8 @@ def check_gpu_disjoint(backend, target, name="disjoint"):
             raise AssertionError(f"{backend} conditioning comparison changed its schedule")
         check_gpu_events(backend, name + "-" + record["revision"], record, True, True, True)
     check_paired_duration(label, old, new)
-    product = json.loads((results / f"{backend}-products-{name}-6f9e418.json").read_text())
-    probe, expected = {
-        "hip": ("short4-390cb5b", 1.401178),
-        "cuda": ("74e0afe", 0.116774),
-    }[backend]
-    earlier = json.loads((results / f"{backend}-products-{probe}.json").read_text())
-    threshold, _ = limits(product, new, additional=[earlier])
-    if round(threshold, 6) != expected:
-        raise AssertionError(f"incorrect {backend} conditioning compute limit")
+    check_product_limit(backend, new, name + "-6f9e418")
+
     return old, new
 
 

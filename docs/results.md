@@ -5,6 +5,51 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## GPU weight reuse
+
+The [shared weights](performance.md#gpu-weight-reuse) in `0b1afd0`
+reduce the cost of adding a context to a live model. The control is
+`9354ef1`. Both builds score the same trained LeWM 30-epoch Toy Square
+FP32 S64 H3 K8 D64 workload with TF32 disabled.
+
+Each Python process keeps one warmed context alive. Each row pools
+64 additional constructors, 64 first scores and 480 warm calls per
+build across AB BA BA AB. Times are separate medians in milliseconds,
+before → after. Each candidate process logged one upload and one pack,
+then 17 reuses of each.
+
+| Archive | Constructor | First score | Warm score |
+| --- | ---: | ---: | ---: |
+| [4090 Laptop](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-contexts-0b1afd0.json) | 2.557136 → 0.013199 | 1.067339 → 1.022957 | 0.358575 → 0.354367 |
+| [4090 repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-contexts-repeat-0b1afd0.json) | 2.542589 → 0.013124 | 0.917073 → 0.882659 | 0.315741 → 0.316407 |
+| [Z1 Extreme](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-contexts-0b1afd0.json) | 2.927062 → 0.030942 | 9.271428 → 8.638072 | 1.563413 → 1.553514 |
+| [Z1 repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-contexts-repeat-0b1afd0.json) | 2.978772 → 0.034142 | 9.260248 → 8.663825 | 1.570375 → 1.551320 |
+
+The first context still pays for setup. Its first CUDA score rose from
+2.986 to 3.044 ms and from 2.874 to 2.980 ms. Each additional live
+specialized context avoids a 5,790,720-byte upload plus 3,538,944 bytes
+of CUDA panels or 3,145,728 bytes of HIP panels. These allocation sizes
+exclude driver overhead. Private workspaces use 3,724,688 and 2,938,256
+bytes respectively.
+
+Native synchronous scores below show median / p95 in milliseconds.
+Each build ran 480 short and 15,360 sustained calls per device. The
+HIP builds used the same benchmark executable after a relink changed
+its digest. All 12 paired medians per device improved, although the
+short CUDA p95 rose and short HIP p95 remained above 2.70 ms.
+
+| Device | Short control | Short shared | Sustained control | Sustained shared |
+| --- | ---: | ---: | ---: | ---: |
+| [4090 Laptop](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-panels.json) | [0.297187 / 0.298298](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-panels-9354ef1.json) | [0.296651 / 0.299802](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-panels-0b1afd0.json) | 0.316412 / 0.321501 | 0.313778 / 0.321352 |
+| [Z1 Extreme](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-panels.json) | [1.495692 / 3.074227](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-panels-9354ef1.json) | [1.479112 / 3.052017](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-panels-0b1afd0.json) | 1.638145 / 1.661217 | 1.623027 / 1.648423 |
+
+Both sustained medians meet the absolute challenges. The matched
+[CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-panels-0b1afd0.json) and
+[HIP](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-panels-0b1afd0.json) product probes together
+with earlier compatible probes put necessary ceilings for the 1.5×
+dense compute target at 0.116774 and 1.401178 ms. Both medians exceed
+these ceilings.
+
 ## CPU weight reuse
 
 At `fad7768`, a second active context for the same loaded model can

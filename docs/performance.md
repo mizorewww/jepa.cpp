@@ -309,6 +309,34 @@ independent stream, graph, activation workspace and pinned input/output buffers.
 One graph replay runs all predictions and reduces distances on the device.
 Only the initial inputs and final costs cross the host boundary per call.
 
+#### GPU weight reuse
+
+CUDA and ROCm contexts on the same device share one read-only upload
+per loaded model. Loading the same file twice creates two independent
+owners. The first specialized scorer packs three MLP weight pairs and,
+on CUDA, two attention projections. It synchronizes the packing stream
+before publishing the panels. Other scorers acquire a reference during
+setup. Replay needs no cache lookup. Each context owns its own stream,
+graph, transfers, activations, planner state and random sequence.
+
+The last specialized scorer releases the panels after draining its
+stream. A surviving ggml context can keep the upload alive. The next
+specialized scorer then repacks. The last context releases the upload.
+
+To reproduce the [paired measurements](results.md#gpu-weight-reuse),
+use separate builds with the same benchmark executable. Run the context
+comparison twice per device with distinct output files. Use the target
+and compiler of each build for both commands.
+
+```sh
+python bench/context_pair.py 4090-laptop "$MODEL" "$REFERENCE" \
+  --before 9354ef1 build-before --after 0b1afd0 build-after \
+  --compiler 'GCC 16.2.1 + NVCC 13.5' > cuda-contexts.json
+python bench/gpu_pair.py z1-extreme "$MODEL" "$REFERENCE" out \
+  --name panels --before 9354ef1 build-before --after 0b1afd0 build-after \
+  --compiler 'GCC 16.2.1 + HIP 7.17.0, AMD clang 24.0.0git' --sustained
+```
+
 #### GPU workspace lifetimes
 
 The [workspace comparison](results.md#cuda-and-hip-workspace-reuse)
@@ -319,7 +347,7 @@ can then overwrite both. On HIP, conditioning reads the previous
 projection before QKV writes 192 × 768 floats into the same buffer.
 Attention consumes them before the next output projection. CUDA keeps
 its packed QKV weights across calls. Stream order enforces these
-dependencies within a context. Independent contexts retain private buffers.
+dependencies within a context. Each context keeps its activation buffers private.
 
 The input kernel broadcasts history and computes the two-channel action
 projection, bias and SiLU. Each subsequent step replaces the oldest frame
