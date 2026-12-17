@@ -280,6 +280,11 @@ for path in sorted((bench / "results").glob("*.json")):
                 check_rejection(record, apple_condition_rows=rows)
         else:
             check_rejection(record, apple_condition_rows=4)
+        if "apple_condition_rows" in run:
+            for rows in ([18, 33.0], [20, 36], [18, 48], None, 18):
+                check_rejection(record, apple_qkv_rows=rows)
+        else:
+            check_rejection(record, apple_qkv_rows=[18, 33])
         check_rejection(record, best=8)
         check_rejection(record, model_sha256="0" * 64)
     print("checked", path.name)

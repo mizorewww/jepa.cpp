@@ -192,6 +192,11 @@ def main():
         if groups != ["jepa: apple condition_rows=4"]:
             raise SystemExit("unexpected Apple conditioning schedule")
         record["apple_condition_rows"] = 4
+    qkv = [line for line in result.stderr.splitlines() if line.startswith("jepa: apple qkv_rows=")]
+    if qkv:
+        if qkv != ["jepa: apple qkv_rows=18,33"]:
+            raise SystemExit("unexpected Apple QKV schedule")
+        record["apple_qkv_rows"] = [18, 33]
     for backend in ("cuda", "hip"):
         prefix = f"jepa: {backend} qkv_queries="
         queries = [line for line in result.stderr.splitlines() if line.startswith(prefix)]

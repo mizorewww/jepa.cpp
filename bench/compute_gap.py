@@ -124,6 +124,14 @@ def limits(product_record, score_record, *, additional=()):
         # Each worker saves 15 copies of two rows, then 15 copies of one.
         # Exclude SIMD padding from useful projection and MLP work.
         work -= 4 * 15 * (2 + 1) * 2 * (256 * 64 + 2 * 64 * 2048)
+    qkv_rows = {tuple(r.get("apple_qkv_rows", (48, 48))) for r in runs}
+    if len(qkv_rows) != 1:
+        raise ValueError("mixed Apple QKV schedules require separate bounds")
+    first, second = qkv_rows.pop()
+    if (first, second) != (48, 48):
+        # Two projections and two causal pairs for each duplicate middle query.
+        work -= 4 * (96 - first - second) * 2 * 2 * 64 * 768
+        work -= 4 * 15 * 2 * 4 * 256
     compact = {"metal_mlp_rows" in r or "gpu_mlp_rows" in r for r in runs}
     if len(compact) != 1:
         raise ValueError("mixed GPU MLP schedules require separate bounds")
