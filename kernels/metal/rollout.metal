@@ -4,25 +4,31 @@ inline device const float2 *pairs(device const float *p) {
     return reinterpret_cast<device const float2 *>(p);
 }
 
-// All input/output strides are multiples of eight. Each SIMD group owns
-// 8 rows and 32 output channels of one matrix product at a time.
-template <uint N, uint K>
+// Each SIMD group owns eight candidates and C adjacent 8-column tiles.
+// QKV uses 64 channels per group. The smaller output projection uses 16.
+template <uint N, uint K, uint C>
 inline void rollout_product(device const float *x, device const float *w, device float *out,
-                            uint frames, uint first, uint simd, uint groups) {
-    for (uint tile = simd; tile < frames * (N / 32); tile += groups) {
-        const uint row = first + tile / (N / 32) * B, col = tile % (N / 32) * 32;
-        simdgroup_float8x8 acc[4];
-        for (uint j = 0; j < 4; ++j)
+                            uint frames, uint first, uint simd, uint groups, bool last = false) {
+    constexpr uint width = 8 * C, columns = N / width;
+    static_assert(N % width == 0 && K % 8 == 0, "incomplete rollout tile");
+    // Only the second QKV projection drops queries. Skip four tiles at
+    // the start of frames 0 and 1 while preserving the [3,B,768] stride.
+    const uint count = frames * columns - (last ? 8 : 0);
+    for (uint index = simd; index < count; index += groups) {
+        const uint tile = last ? index + (index < 8 ? 4 : 8) : index;
+        const uint row = first + tile / columns * B, col = tile % columns * width;
+        simdgroup_float8x8 acc[C];
+        for (uint j = 0; j < C; ++j)
             acc[j] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
         for (uint k = 0; k < K; k += 8) {
             simdgroup_float8x8 a, b;
             simdgroup_load(a, x + row * K + k, K);
-            for (uint j = 0; j < 4; ++j) {
+            for (uint j = 0; j < C; ++j) {
                 simdgroup_load(b, w + (col + 8 * j) * K + k, K, 0, true);
                 simdgroup_multiply_accumulate(acc[j], a, b, acc[j]);
             }
         }
-        for (uint j = 0; j < 4; ++j)
+        for (uint j = 0; j < C; ++j)
             simdgroup_store(acc[j], out + row * N + col + 8 * j, N);
     }
 }
@@ -64,7 +70,7 @@ kernel void persistent_rollout(device const rollout_weights &w, device const flo
                 }
                 threadgroup_barrier(mem_flags::mem_device);
             }
-            rollout_product<768, 64>(h, b.qkv, qkv, 3, first, simd, groups);
+            rollout_product<768, 64, 8>(h, b.qkv, qkv, 3, first, simd, groups, l == 1);
             threadgroup_barrier(mem_flags::mem_device);
             for (uint i = simd; i < frames * 8 * 4; i += groups) {
                 uint row = first + (i / 4) % 8 + (i / 32) * B;
@@ -72,7 +78,7 @@ kernel void persistent_rollout(device const rollout_weights &w, device const flo
                                row * 128 + (i % 4) * 32 + lane);
             }
             threadgroup_barrier(mem_flags::mem_device);
-            rollout_product<64, 256>(mixed, b.projection, proj, frames, first, simd, groups);
+            rollout_product<64, 256, 2>(mixed, b.projection, proj, frames, first, simd, groups);
             threadgroup_barrier(mem_flags::mem_device);
             for (uint r = simd; r < frames * 8; r += groups) {
                 uint row = first + r % 8 + (r / 8) * B;

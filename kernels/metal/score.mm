@@ -372,6 +372,8 @@ struct metal_score final : scorer {
             }
             if (persistent) {
                 pack_rollout();
+                if (std::getenv("JEPA_TRACE_DISPATCH"))
+                    std::fprintf(stderr, "jepa: metal qkv_queries=4\n");
                 return;
             }
             layer(w.norm, D, 1);
