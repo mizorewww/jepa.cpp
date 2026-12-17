@@ -230,6 +230,29 @@ concentration correction for MPPI. Run `ctest --test-dir build -R metal_planning
 with parity and shared libraries enabled to check it against NumPy using the
 same samples and public scorer. Assess control quality separately.
 
+For a matched-sampling control, use `JEPA_PLAN_MODE=replay` with the same
+specialized Metal scorer. This mode draws the host planner's standard normals
+once per decision, converts them to FP32 and supplies all iterations in one
+shared buffer. The device clamps the candidates, scores them and updates
+the distribution. Unlike `resident`, this timing includes host random generation.
+The host and replay modes may still differ due to floating-point reduction order.
+
+### CUDA and HIP planning
+
+The opt-in scorer also implements `resident` and `replay` for CUDA and HIP
+with the same dimensions, sampling rule and iteration limits. The stream
+orders candidate generation, captured score graph replay and a single
+64-thread distribution update per iteration. The final 16 action coordinates
+are copied back once. Replay uploads all host Gaussian draws before the loop.
+Resident mode generates them from the seed on device.
+
+Run `ctest --test-dir build -R gpu_planning --output-on-failure` in a shared
+GPU parity build. Keep `JEPA_PLAN_MODE=host` as the default. The planning
+translation unit compiled for SM 89 with CUDA 12.8 and gfx1103 with HIP
+5.7. Host math tests cover ties, single-elite variance, clamping, invalid costs
+and adaptive MPPI. Device planning parity and control results on both targets
+are still pending. The earlier verified GPU scores exclude planning.
+
 ## Native scorer work counts
 
 Use `bench/bound.py MODEL 64 8 --specialized cpu` for the Accelerate scorer
@@ -253,13 +276,6 @@ that elides redundant projections needs a new count. A defensible ceiling
 for the active execution units is still necessary to convert work into a
 latency bound. In particular, a CPU scalar peak alone cannot bound a run
 that also uses matrix accelerators.
-
-For a matched-sampling control, use `JEPA_PLAN_MODE=replay` with the same
-specialized Metal scorer. This mode draws the host planner's standard normals
-once per decision, converts them to FP32 and supplies all iterations in one
-shared buffer. The device clamps the candidates, scores them and updates
-the distribution. Unlike `resident`, this timing includes host random generation.
-The host and replay modes may still differ due to floating-point reduction order.
 
 ## Audit recorded timings
 

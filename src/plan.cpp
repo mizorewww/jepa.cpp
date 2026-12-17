@@ -1,5 +1,5 @@
 #include "jepa-plan.h"
-#ifdef JEPA_METAL_SCORE
+#if defined(JEPA_METAL_SCORE) || defined(JEPA_GPU_SCORE)
 #include "graph.h"
 #endif
 
@@ -165,10 +165,10 @@ int plan_impl(jepa_context *ctx, jepa_input states, jepa_input past, jepa_input 
                     0.5 * (static_cast<double>(p.action_max) - static_cast<double>(p.action_min));
     }
 
-#ifdef JEPA_METAL_SCORE
+#if defined(JEPA_METAL_SCORE) || defined(JEPA_GPU_SCORE)
     if (ctx->device_plan) {
-        if (ctx->device != jepa::runtime::device::metal || dim != 64 || history != 3 ||
-            action_dim != 2 || p.horizon != 8 || p.samples != 64 || p.iterations > 32)
+        if (dim != 64 || history != 3 || action_dim != 2 || p.horizon != 8 || p.samples != 64 ||
+            p.iterations > 32)
             return fail("jepa_plan: unsupported resident device, shape or iteration count");
         jepa::kernels::plan_config config{0,
                                           p.method == JEPA_PLAN_CEM ? p.elites : 0,

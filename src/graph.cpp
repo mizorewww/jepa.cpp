@@ -28,13 +28,16 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         replay_noise = std::string_view(plan) == "replay";
         device_plan = replay_noise || std::string_view(plan) == "resident";
         require(device_plan || std::string_view(plan) == "host", "invalid JEPA_PLAN_MODE");
+        bool supported = false;
 #ifdef JEPA_METAL_SCORE
-        require(!device_plan || (device == jepa::runtime::device::metal &&
-                                 score_mode == jepa::runtime::policy::specialized),
-                "resident planning requires the specialized Metal scorer");
-#else
-        require(!device_plan, "resident planning unavailable in this build");
+        supported = device == jepa::runtime::device::metal;
 #endif
+#ifdef JEPA_GPU_SCORE
+        supported = supported || device == jepa::runtime::device::cuda ||
+                    device == jepa::runtime::device::hip;
+#endif
+        require(!device_plan || (supported && score_mode == jepa::runtime::policy::specialized),
+                "resident planning requires a specialized GPU scorer");
     }
     trace = std::getenv("JEPA_TRACE_DISPATCH") != nullptr;
     fp32 = std::all_of(m.tensors.begin(), m.tensors.end(),

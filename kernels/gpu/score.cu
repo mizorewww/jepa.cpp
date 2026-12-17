@@ -1,5 +1,6 @@
 #include "../common/score.h"
 #include <cstring>
+#include <random>
 #include <stdexcept>
 #include <string>
 #ifdef __HIPCC__
@@ -18,12 +19,33 @@
 #define NORMAL CUBLAS_OP_N
 #endif
 
+#include "plan.h"
+
 namespace jepa::kernels {
 namespace {
 // Time-major [time, candidate, channel]. All reductions use 32 logical lanes.
 constexpr int B = 64, D = 64, H = 3, K = 8, T = H + K - 1, W = 2048;
 constexpr int state_size = H * D, plan_size = B * K * 2;
 constexpr int input_size = state_size + 4 + plan_size + D;
+
+constexpr int noise_size = 32 * plan_size;
+constexpr int host_size = input_size + B + noise_size;
+
+__global__ void draw_plans(float *input, const float *stats, const float *noise,
+                           plan_config config) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    input[state_size + 4 + i] = planning::draw(config, i, stats, noise);
+}
+
+__global__ void update_plans(const float *input, const float *costs, float *stats,
+                             plan_config config) {
+    __shared__ float weights[B];
+    const unsigned lane = threadIdx.x;
+    weights[lane] = planning::weight(config, lane, costs);
+    __syncthreads();
+    if (lane < 16)
+        planning::update(config, lane, input + state_size + 4, weights, stats);
+}
 
 __device__ float sum32(float x) {
 #pragma unroll
@@ -179,6 +201,7 @@ struct gpu_score final : scorer {
         float history[H * B * D], state[H * B * D], h[H * B * D], qkv[H * B * 768],
             mixed[H * B * 256];
         float hidden[H * B * W], proj[H * B * D];
+        float stats[32], noise[noise_size];
     };
     void mm(int m, int n, int k, const float *x, affine a, float *y) {
         const float alpha = 1, beta = 0;
@@ -236,9 +259,9 @@ struct gpu_score final : scorer {
 #endif
         check(GPU(Malloc)(reinterpret_cast<void **>(&buffer), sizeof(workspace)));
 #ifdef __HIPCC__
-        check(hipHostMalloc(reinterpret_cast<void **>(&host), (input_size + B) * sizeof(float)));
+        check(hipHostMalloc(reinterpret_cast<void **>(&host), host_size * sizeof(float)));
 #else
-        check(cudaMallocHost(reinterpret_cast<void **>(&host), (input_size + B) * sizeof(float)));
+        check(cudaMallocHost(reinterpret_cast<void **>(&host), host_size * sizeof(float)));
 #endif
         auto &v = *reinterpret_cast<workspace *>(buffer);
         check(GPU(MemsetAsync)(buffer, 0, sizeof(workspace), stream));
@@ -277,6 +300,41 @@ struct gpu_score final : scorer {
                                stream));
         check(GPU(StreamSynchronize)(stream));
         std::memcpy(costs, host + input_size, sizeof(v.costs));
+    }
+    bool plan(const float *states, const float *past, const float *goal, plan_config p,
+              uint32_t iterations, float *result) override {
+        if (iterations == 0 || iterations > 32)
+            return false;
+        device_scope scope(device);
+        auto &v = *reinterpret_cast<workspace *>(buffer);
+        // Draw and update launches bracket each captured rollout on the same
+        // stream. No host readback or synchronization between iterations.
+        std::memcpy(host, states, state_size * sizeof(float));
+        std::memcpy(host + state_size, past, 4 * sizeof(float));
+        std::memset(host + state_size + 4, 0, plan_size * sizeof(float));
+        std::memcpy(host + input_size - D, goal, D * sizeof(float));
+        if (p.replay) {
+            std::mt19937_64 rng((uint64_t(p.seed_hi) << 32) | p.seed_lo);
+            std::normal_distribution<double> normal;
+            auto *noise = host + input_size + B;
+            for (unsigned i = 0; i < iterations * plan_size; ++i)
+                noise[i] = float(normal(rng));
+            check(GPU(MemcpyAsync)(v.noise, noise, iterations * plan_size * sizeof(float),
+                                   GPU(MemcpyHostToDevice), stream));
+        }
+        check(GPU(MemcpyAsync)(v.input, host, sizeof(v.input), GPU(MemcpyHostToDevice), stream));
+        for (p.iteration = 0; p.iteration < iterations; ++p.iteration) {
+            draw_plans<<<plan_size / 128, 128, 0, stream>>>(v.input, v.stats, v.noise, p);
+            check(GPU(GetLastError)());
+            check(GPU(GraphLaunch)(exec, stream));
+            update_plans<<<1, B, 0, stream>>>(v.input, v.costs, v.stats, p);
+            check(GPU(GetLastError)());
+        }
+        check(GPU(MemcpyAsync)(host + input_size, v.stats, 16 * sizeof(float),
+                               GPU(MemcpyDeviceToHost), stream));
+        check(GPU(StreamSynchronize)(stream));
+        std::memcpy(result, host + input_size, 16 * sizeof(float));
+        return true;
     }
     ~gpu_score() override {
         int saved = device;

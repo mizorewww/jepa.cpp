@@ -57,7 +57,7 @@ rng = np.random.default_rng(2026)
 states, past, goal = [
     rng.standard_normal(s).astype(np.float32) for s in [(3, 64), (2, 2), (64,)]
 ]
-with jepa.Model(sys.argv[1], device="MTL0", threads=1) as model:
+with jepa.Model(sys.argv[1], device=sys.argv[2], threads=1) as model:
     base = jepa.Plan(
         horizon=8,
         samples=64,
@@ -91,7 +91,7 @@ with jepa.Model(sys.argv[1], device="MTL0", threads=1) as model:
 # Compare both updates with the host normal distribution and identical score kernels.
 os.environ["JEPA_PLAN_MODE"] = "host"
 with (
-    jepa.Model(sys.argv[1], device="MTL0", threads=1) as weights,
+    jepa.Model(sys.argv[1], device=sys.argv[2], threads=1) as weights,
     weights.context() as host,
 ):
     os.environ["JEPA_PLAN_MODE"] = "replay"

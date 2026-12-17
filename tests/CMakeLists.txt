@@ -150,9 +150,21 @@ endif()
 if(APPLE AND JEPA_METAL_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
     add_test(NAME metal_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=resident
-        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf)
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf MTL0)
     add_test(NAME metal_packed_score COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
         JEPA_SCORE_MODE=specialized
         ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/packed_score.py ${special}/bundle)
     set_tests_properties(metal_planning metal_packed_score PROPERTIES FIXTURES_REQUIRED score_model)
+endif()
+
+if(JEPA_GPU_SCORE AND JEPA_PARITY AND JEPA_TOOLS AND BUILD_SHARED_LIBS)
+    if(GGML_CUDA)
+        set(plan_device CUDA0)
+    else()
+        set(plan_device ROCm0)
+    endif()
+    add_test(NAME gpu_planning COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
+        JEPA_SCORE_MODE=specialized JEPA_PLAN_MODE=resident NVIDIA_TF32_OVERRIDE=0
+        ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/device_plan.py ${special}/model.gguf ${plan_device})
+    set_tests_properties(gpu_planning PROPERTIES FIXTURES_REQUIRED score_model)
 endif()
