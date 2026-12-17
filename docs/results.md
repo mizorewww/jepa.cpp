@@ -787,6 +787,8 @@ medians for each mode and speedup relative to v1.0.0.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | M3 Max CPU, 4 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-fb1604b.json) | 4.637 | 4.280 | 2.128 | 1.08× | 2.18× |
 | M3 Max Metal [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-fb1604b.json) | 4.943 | 4.929 | 1.130 | 1.00× | 4.37× |
+| Zen 4 CPU, 8 workers [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-fb1604b.json) | 3.064 | 3.056 | 2.587 | 1.00× | 1.18× |
+| Z1 Extreme ROCm [v1](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-4904593.json) · [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-fb1604b.json) | 8.770 | 8.090 | 2.330 | 1.08× | 3.76× |
 
 Both Apple devices passed their median targets in all four specialized
 processes. Specialized p95 ranged from 2.226 to 2.758 ms on CPU and
@@ -794,3 +796,11 @@ processes. Specialized p95 ranged from 2.226 to 2.758 ms on CPU and
 in `1f2cde5`. That incremental build reused an experimental CPU object.
 Both versions here were rebuilt separately from Git exports and all 24
 processes were repeated.
+
+The Zen 4 processes used `taskset -c 0-7`. Three specialized medians
+passed. The fourth was 2.600141 ms, above 2.60 ms before rounding.
+Their p95 values ranged from 2.597 to 2.727 ms. All four ROCm medians
+passed, with p95 between 3.787 and 3.799 ms. The two Linux targets
+used Release builds with native CPU flags and ggml BLAS disabled.
+The [CUDA measurements](#fused-gpu-scoring) compare paths within a
+single revision. There is no paired v1 CUDA result here.
