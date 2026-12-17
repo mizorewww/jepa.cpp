@@ -48,8 +48,17 @@ static bool check_condition(std::mt19937 &rng, bool modulated) {
     }
     for (int j = 0; j < D; ++j) {
         const double expected = ref[j] * gain[j] + bias[j];
-        if (x[j + 1] != y[j + 1] || !std::isfinite(y[j + 1]) ||
-            std::abs(y[j + 1] - expected) > 2e-6) {
+        // GCC can contract different multiply-adds for aliased and disjoint
+        // portable loops. Check both directly against the same FP64 oracle.
+        auto matches = [expected](float value) {
+            return std::isfinite(value) && std::abs(value - expected) <= 2e-6;
+        };
+        bool valid = matches(x[j + 1]) && matches(y[j + 1]);
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_NEON)
+        // The NEON path fixes the multiply-add sequence for both layouts.
+        valid = valid && x[j + 1] == y[j + 1];
+#endif
+        if (!valid) {
             std::fprintf(stderr, "condition mod=%d lane=%d in_place=%.9g out=%.9g fp64=%.12g\n",
                          modulated, j, x[j + 1], y[j + 1], expected);
             return false;
