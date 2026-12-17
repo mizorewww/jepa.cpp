@@ -371,7 +371,7 @@ int main(int argc, char **argv) {
                 !check_case<D, W, splits>(rows, state, worst))
                 return 1;
         }
-        constexpr int action_rows = (H + 8 - 1) * B;
+        constexpr int action_rows = 32 + 8 * B;
         if (!check_case<D, D, 1>(action_rows, state, worst) ||
             !check_case<384, D, 1>(action_rows, state, worst) ||
             !check_case<256, 1024, 1, false, true>(256, state, worst))

@@ -15,7 +15,21 @@
 namespace jepa::kernels {
 namespace {
 // Time-major [time, candidate, channel]. All reductions use 32 logical lanes.
-constexpr int B = 64, D = 64, H = 3, K = 8, T = H + K - 1, W = 2048;
+constexpr int B = 64, D = 64, H = 3, K = 8, W = 2048;
+// One 32-row projection tile holds two past actions, with 16 identical
+// copies each. The remaining K frames retain time-major candidate order.
+constexpr int past = 32, actions = past + K * B;
+static_assert(H == 3 && B == 64 && actions * D % 256 == 0);
+
+__device__ constexpr int action_row(int logical) {
+    return logical < 2 * B ? logical / B * (past / 2) : past + logical - 2 * B;
+}
+
+// The first two windows include the shared tile. Later windows are dense.
+constexpr int window_start(int step) {
+    return step < 2 ? 0 : past + (step - 2) * B;
+}
+
 constexpr int state_size = H * D, plan_size = B * K * 2;
 constexpr int input_size = state_size + 4 + plan_size + D;
 
@@ -44,7 +58,9 @@ __global__ void prepare(const float *input, float *history, float *act, affine a
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < H * B * D)
         history[i] = input[i / (B * D) * D + i % D];
-    const int time = i / (B * D), b = i / D % B, col = i % D;
+    const int row = i / D, col = i % D;
+    const int time = row < past ? row / (past / 2) : 2 + (row - past) / B;
+    const int b = row < past ? 0 : (row - past) % B;
     const float *xy = input + state_size + (time < 2 ? time * 2 : 4 + (b * K + time - 2) * 2);
     const auto *w = action.weight + col * 2;
     const float v = xy[0] * w[0] + xy[1] * w[1] + action.bias[col];
@@ -128,7 +144,14 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
         a = state[i];
         b = state[i + 32];
     }
-    mod += row * 6 * D + lane;
+    // The initial history update sees the entire action table. Both
+    // residual stages see only their window, including the next block.
+    int mr = row;
+    if constexpr (first)
+        mr = action_row(step * B + row);
+    else if constexpr (common)
+        mr = action_row((2 - common) * B + row);
+    mod += mr * 6 * D + lane;
     mod_bias += lane;
     if constexpr (branch) {
         const int gate = (branch * 3 - 1) * D;
@@ -157,7 +180,7 @@ __global__ void condition(float *state, float *out, const float *proj, const flo
         dst = prefix_tile<common>::index(row, row % B) * D + lane;
     }
     if constexpr (branch == 2 && !final) {
-        mod = next + row * 6 * D + lane;
+        mod = next + mr * 6 * D + lane;
         mod_bias = next_bias + lane;
     }
     if constexpr (branch != 2 || !final) {
@@ -217,7 +240,7 @@ struct gpu_score final : scorer {
     GPU(GraphExec_t) exec {};
     float *buffer = nullptr, *host = nullptr;
     struct workspace {
-        float input[input_size], costs[B], act[2][T * B * D], mod[2][T * B * 384];
+        float input[input_size], costs[B], act[2][actions * D], mod[2][actions * 384];
         float history[H * B * D], state[H * B * D], h[H * B * D], mixed[H * B * 256];
 #ifdef __HIPCC__
         alignas(16) float qkv[H * B * 768];
@@ -243,11 +266,11 @@ struct gpu_score final : scorer {
     }
     template <bool last> void block(int t, workspace &v) {
         const block64 &b = w.block[last];
-        const float *mod = v.mod[last] + t * B * 384;
+        const float *mod = v.mod[last] + (last ? past + t * B : window_start(t)) * 384;
         constexpr int rows = last ? B : H * B;
         float *state = v.state + (H * B - rows) * D;
         if constexpr (!last)
-            condition<0><<<H * B, 32, 0, stream>>>(v.state, v.h, v.proj, w.down.bias, mod,
+            condition<0><<<H * B, 32, 0, stream>>>(v.state, v.h, v.proj, w.down.bias, v.mod[0],
                                                    b.modulation.bias, b.attention_norm, w.position,
                                                    v.history, nullptr, nullptr, t);
 #ifdef __HIPCC__
@@ -262,7 +285,6 @@ struct gpu_score final : scorer {
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed, b.projection.weight,
                                                                      v.proj, rows);
-        mod += (H * B - rows) * 384;
         if constexpr (!last) {
             if (t == 0)
                 return finish_block<false, 2>(t, v, state, mod);
@@ -285,16 +307,16 @@ struct gpu_score final : scorer {
         condition<2, last, common>
             <<<rows, 32, 0, stream>>>(state, v.h, v.proj, b.down.bias, mod, b.modulation.bias,
                                       last ? w.norm : w.block[1].attention_norm, nullptr, nullptr,
-                                      v.mod[1] + t * B * 384, w.block[1].modulation.bias);
+                                      v.mod[1] + window_start(t) * 384, w.block[1].modulation.bias);
     }
     void launch(workspace &v) {
-        prepare<<<T * B * D / 256, 256, 0, stream>>>(v.input, v.history, v.act[0], w.action_in);
-        gpu::tiled_projection<D, D, 1><<<dim3(D / 32, T * B / 32), 64, 0, stream>>>(
-            v.act[0], w.action_out.weight, v.act[1], T * B);
-        silu<<<T * B * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
+        prepare<<<actions * D / 256, 256, 0, stream>>>(v.input, v.history, v.act[0], w.action_in);
+        gpu::tiled_projection<D, D, 1><<<dim3(D / 32, actions / 32), 64, 0, stream>>>(
+            v.act[0], w.action_out.weight, v.act[1], actions);
+        silu<<<actions * D / 256, 256, 0, stream>>>(v.act[1], w.action_out.bias);
         for (int i = 0; i < 2; ++i)
-            gpu::tiled_projection<384, D, 1><<<dim3(384 / 32, T * B / 32), 64, 0, stream>>>(
-                v.act[1], w.block[i].modulation.weight, v.mod[i], T * B);
+            gpu::tiled_projection<384, D, 1><<<dim3(384 / 32, actions / 32), 64, 0, stream>>>(
+                v.act[1], w.block[i].modulation.weight, v.mod[i], actions);
         for (int t = 0; t < K; ++t) {
             block<false>(t, v);
             block<true>(t, v);
@@ -450,6 +472,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights) {
     result->init();
     static_assert(prefix_tile<2>::rows == 96 && prefix_tile<1>::rows == 160);
     if (std::getenv("JEPA_TRACE_DISPATCH")) {
+        std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__
         std::fprintf(stderr, "jepa: cuda qkv_queries=3\n");
