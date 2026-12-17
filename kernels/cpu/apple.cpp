@@ -93,8 +93,11 @@ struct apple_score final : scorer {
             x = x / (1.f + std::exp(-x));
     }
     static void mlp(workspace &v, int n, affine up, affine down) {
-        mm(n, W, D, v.h.data(), up, v.hidden.data());
-        gelu_rows(v.hidden.data(), v.hidden.data(), n * W);
+        mm(n, W, D, v.h.data(), {up.weight, nullptr}, v.hidden.data());
+        for (int r = 0; r < n; ++r) {
+            float *row = v.hidden.data() + r * W;
+            gelu_rows(row, row, W, up.bias);
+        }
         mm(n, D, W, v.hidden.data(), down, v.proj.data());
     }
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,

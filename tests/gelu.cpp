@@ -28,6 +28,16 @@ int main() {
         worst = std::max(worst, std::abs(y[i] - ref));
     }
     std::printf("max_abs=%.9g\n", worst);
+    // Dense MLP rows add a contiguous per-channel bias in place.
+    for (size_t i = 0; i < x.size(); ++i)
+        y[i] = float(int(i % 11) - 5) * .125f;
+    jepa::gelu_rows(x.data(), x.data(), x.size(), y.data());
+    for (size_t i = 0; i < x.size(); ++i) {
+        const float z = (int(i) - 1000000) * 1e-5f + y[i];
+        const double ref = .5 * z * std::erfc(-z / std::sqrt(2.));
+        if (!std::isfinite(x[i]) || std::abs(x[i] - ref) > 1.e-6)
+            return 1;
+    }
     x[0] = std::numeric_limits<float>::quiet_NaN();
     jepa::gelu_rows(x.data(), y.data(), 1);
     return !std::isnan(y[0]) || worst > 1.e-6;

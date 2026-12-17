@@ -10,9 +10,9 @@ inline constexpr float gelu_coeff[] = {4.7743712577e-01f, -1.9593372666e-01f, 1.
                                        5.5701084993e-03f, -7.9123967946e-04f, -9.2619301254e-05f,
                                        2.3814584498e-05f, 3.3354543133e-07f,  -3.2656277084e-07f};
 
-inline void gelu_rows(const float *src, float *dst, size_t count) {
+inline void gelu_rows(const float *src, float *dst, size_t count, const float *bias = nullptr) {
     for (size_t i = 0; i < count; ++i) {
-        const float x = src[i], a = std::abs(x);
+        const float x = bias ? src[i] + bias[i] : src[i], a = std::abs(x);
         const float u = (a < 6.f ? a : 6.f) - 3.f;
         float p = gelu_coeff[8];
 #if defined(__clang__)
