@@ -5,6 +5,44 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Double-buffered HIP QKV
+
+On Z1 Extreme, `bd34b3c` overlaps weight and input loads with FP32
+arithmetic in the [compact QKV kernel](performance.md#native-scorer-work-counts).
+The 64-candidate workload and summation order are unchanged.
+The frozen LeWM profile used AB BA BA AB order with product probes
+before each pair. The table summarizes each process statistic by
+its median across four processes of 120 warm synchronous scores.
+
+| Revision | Median (ms) | p95 (ms) | First score (ms) |
+| --- | ---: | ---: | ---: |
+| [A · single panel](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-pipeline-a684302.json) | 1.700169 | 3.267202 | 15.143850 |
+| [B · two panels](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-pipeline-bd34b3c.json) | 1.667334 | 3.237077 | 14.988934 |
+
+All four paired medians improved, with a combined reduction of 1.93%.
+The p95 still exceeds 2.70 ms. All four [sustained pairs](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-pipeline.json)
+also improved. Pooling 7,680 scores per revision gave medians of
+1.931033 and 1.896635 ms and p95 of 1.957688 and 1.924305 ms.
+All runs verified all 64 costs with maximum absolute error 0.000061035156
+and selected candidate 26. The [paired product](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-pipeline-bd34b3c.json)
+requires at most 1.429750 ms for 1.5×. All four candidate medians exceed it.
+
+The [balanced profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-order-pipeline.json)
+used all six orders per process in AB BA order. Each cell below is the
+median of twelve device event medians for the 192-row projection.
+
+| Projection | A (µs) | B (µs) |
+| --- | ---: | ---: |
+| All queries, unchanged control | 15.511 | 15.345 |
+| Skip first query | 11.961 | 10.937 |
+| Skip first two queries | 11.429 | 10.388 |
+
+The [full A profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-pipeline-a684302.json)
+and [full B profile](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-pipeline-bd34b3c.json)
+show a regression from 18.377 to 20.145 µs for the single-skip case
+immediately after the wide product. The two-skip case improved from
+13.658 to 13.143 µs in that order.
+
 ## Full-frame HIP QKV tiles
 
 On Z1 Extreme, `28f138e` doubles each compact QKV tile dimension

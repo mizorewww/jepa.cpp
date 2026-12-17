@@ -213,7 +213,12 @@ thread. Since `28f138e`, compact HIP QKV uses 64 × 64 tiles. A block
 covers one frame across all 64 candidates. Each thread accumulates
 an 8 × 8 patch in the original FP32 order. Each frame has four Q,
 four K and four V blocks. Unused query blocks retire before loading
-weights. The separate expansion and
+weights. From `bd34b3c`, compact HIP projections process 16 input
+channels per stage. Two padded panels per operand occupy 16,896 bytes
+of shared memory per block. A thread reads the next panel into registers
+while the block computes the current panel. Its two four-channel
+outputs are 32 columns apart. See the [paired timings](results.md#double-buffered-hip-qkv).
+The separate expansion and
 contraction kernels remain available as benchmark controls.
 
 CUDA packs both QKV matrices once in 384 KiB per context. This replaces
