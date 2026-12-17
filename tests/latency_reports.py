@@ -755,15 +755,17 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
-def check_gpu_duration():
+def check_gpu_duration(revision):
     results = bench / "results"
     for target, backend in (("4090-laptop", "cuda"), ("z1-extreme", "hip")):
-        name = f"{target}-duration-3647a67.json"
+        name = f"{target}-duration-{revision}.json"
         original = json.loads((results / f"{target}-actions-3647a67.json").read_text())
         short = json.loads((results / name).read_text())
         long = json.loads((results / "sustained" / name).read_text())
+        if short["revision"] != revision or short["target"] != target:
+            raise AssertionError("incorrect GPU duration identity")
         for key in original.keys() - {"series"}:
-            if short[key] != original[key]:
+            if revision == "3647a67" and short[key] != original[key]:
                 raise AssertionError(f"different GPU duration binary or configuration {key}")
             if key not in {"target_ms", "revision", "libjepa_sha256"} and long[key] != short[key]:
                 raise AssertionError(f"mismatched GPU duration series {key}")
@@ -782,7 +784,28 @@ def check_gpu_duration():
                 raise AssertionError("invalid post-process GPU clock")
 
 
-check_gpu_duration()
+check_gpu_duration("3647a67")
+check_gpu_duration("390cb5b")
+
+
+def check_hip_rebuild():
+    results = bench / "results"
+    control = json.loads((results / "sustained/z1-extreme-rebuild-390cb5b.json").read_text())
+    builds = [
+        json.loads((results / f"z1-extreme-duration-{rev}.json").read_text())
+        for rev in ("3647a67", "390cb5b")
+    ]
+    schedule = [builds[i] for i in (0, 1, 1, 0, 1, 0, 0, 1)]
+    audit_sustained_runs("HIP rebuild", control, schedule)
+    for run, source in zip(control["series"], schedule):
+        if run["executable_sha256"] != source["executable_sha256"]:
+            raise AssertionError("incorrect HIP rebuild executable")
+        for key in ("build", "device", "platform", "compiler", "model_sha256", "reference_sha256"):
+            if control[key] != source[key]:
+                raise AssertionError(f"inconsistent HIP rebuild {key}")
+
+
+check_hip_rebuild()
 
 
 def check_linux_sequence():

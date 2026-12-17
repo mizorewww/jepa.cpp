@@ -288,6 +288,33 @@ Median first calls in the short runs were 2.747 ms on CUDA and 15.376 ms
 on ROCm. All runs selected candidate 26. Maximum absolute errors were
 0.00008392334 and 0.000061035156 respectively.
 
+### Fresh CUDA and HIP builds
+
+We repeated the four cycles above after rebuilding both runtimes from
+`390cb5b`. Both use the same specialized GPU sources as `3647a67`.
+The CUDA build disabled `GGML_CUDA_GRAPHS`. The specialized scorer
+captures its own graph. HIP build flags matched the archived build.
+On each GPU, both models reproduced all 14 FP32 score and resident
+CEM and MPPI arrays bit for bit across builds.
+
+| Device and calls per process | Median 1 | Median 2 | Median 3 | Median 4 | Pooled median (ms) | Pooled p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [CUDA 120](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-duration-390cb5b.json) | 0.379002 | 0.304951 | 0.305015 | 0.304940 | 0.305081 | 0.379578 |
+| [CUDA 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-duration-390cb5b.json) | 0.322222 | 0.321321 | 0.321311 | 0.321400 | 0.321381 | 0.378946 |
+| [ROCm 120](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-duration-390cb5b.json) | 1.970612 | 1.994085 | 2.020453 | 2.073706 | 2.010485 | 3.284225 |
+| [ROCm 1,920](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-duration-390cb5b.json) | 2.149245 | 2.286722 | 2.400266 | 2.417753 | 2.331990 | 2.482963 |
+
+The first short CUDA process again missed 0.35 ms. All ROCm medians
+were under 2.70 ms, but the pooled sustained median rose 30.1% across
+sessions. We then [alternated the two HIP builds](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-rebuild-390cb5b.json)
+in AB BA BA AB order with 1,920 calls per process. Each runtime used
+its own benchmark executable. The rebuild was slower in all four pairs.
+Pooled median rose 0.85% from 1.905979 to 1.922233 ms and p95 rose
+from 2.034058 to 2.090783 ms. Both builds slowed over time. These
+observations leave the larger between-session change unexplained.
+Every run selected candidate 26. Maximum absolute errors remained
+0.00008392334 on CUDA and 0.000061035156 on ROCm.
+
 ## Shared GPU action tile
 
 At `3647a67`, CUDA and HIP pack both history actions into
