@@ -69,6 +69,44 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Metal output projections
+
+The [Metal scorer](performance.md#metal-scorer) used to launch 24 SIMD
+groups for the first attention output projection and eight for the second.
+Splitting the reduction raised these counts to 96 and 64 without allocating
+a new buffer or adding a dispatch. The persistent schedule is unchanged.
+
+On M3 Max, we compared A (`14b9bab`) and B (`9ee6603`) in order
+A B, B A, B A, A B. Each pair followed a round of
+[independent FP32 products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-split-9ee6603.json).
+We used the same executable and checked which library each process
+loaded. Each process measured 120 synchronous calls and chose candidate 26.
+
+| Library and samples | Four medians (ms) | Four p95 values (ms) | Maximum absolute error |
+| --- | ---: | ---: | ---: |
+| [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-split-14b9bab.json) | 1.2976 / 1.3158 / 1.3137 / 1.2946 | 1.432 / 1.507 / 1.430 / 2.059 | 0.00009919 |
+| [B](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-split-9ee6603.json) | 1.1524 / 1.0346 / 1.1230 / 1.1469 | 1.450 / 1.470 / 1.314 / 1.842 | 0.00008393 |
+
+The median of process medians fell 13.1%, from 1.3057 to 1.1349 ms.
+All four pairs improved. Both medians were slower than the earlier
+[five-device run](#five-device-latency-challenge). The measured gain
+applies to this comparison only. The product rate still excludes the
+1.5× compute goal, which would require at most 0.704570 ms here.
+Four [CPU control processes](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-split-9ee6603.json)
+ran afterwards with B and gave a median of 2.1525 ms.
+
+Run `test-metal-projection` in a Metal test build to compare every partial
+dot product against FP64 for both row counts and one, four or eight parts.
+The test changes inputs and poisons the output before each pass. The
+largest absolute error across the six shapes was 0.00000315 or less.
+
+```sh
+python tests/latency_reports.py
+python bench/report.py --require-target bench/results/m3-max-*-split-*.json
+python bench/compute_gap.py bench/results/apple-products-split-9ee6603.json \
+    bench/results/m3-max-metal-split-9ee6603.json bench/results/m3-max-cpu-split-9ee6603.json
+```
+
 ## CPU workspace reuse
 
 The [specialized CPU scorers](performance.md#specialized-cpu-scorers)

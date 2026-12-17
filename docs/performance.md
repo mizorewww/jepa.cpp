@@ -277,6 +277,14 @@ Sixteen partial sums per output partition the 2048-wide reductions. The
 entire score is encoded into one command buffer with shared host input and
 output. Initial pipeline creation is included in first-call latency.
 
+The specialized schedule also partitions each 256-wide attention output
+projection along its reduction dimension. For 192 rows it uses four parts
+of 64 elements. For 64 rows it uses eight parts of 32 elements. Each part
+writes one FP32 matrix to the existing MLP partial buffer. The next residual
+adds those matrices in index order before applying the bias and gate.
+The [paired measurements](results.md#metal-output-projections) include
+the cost of this reduction and the effect of the changed rounding order.
+
 Use `JEPA_SCORE_MODE=persistent` or `--mode persistent` to test a different
 FP32 schedule on MTL0. After action encoding and modulation, one dispatch
 runs the entire prediction loop and final squared distance. Eight threadgroups
