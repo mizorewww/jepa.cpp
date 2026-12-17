@@ -126,22 +126,33 @@ def audit(record):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")
+        fused = "metal_fused_attention" in run
+        commands = 102 if fused else 118
+        queries_per_step = 3 if fused else 4
+        if fused:
+            count = run["metal_fused_attention"]
+            if (type(count) is not int or count != 16 or mode != "specialized"
+                    or run.get("metal_condition_pipelines") != 5
+                    or "metal_mlp_rows" not in run
+                    or (run.get("metal_indirect_commands") == commands
+                        and "metal_fixed_products" not in run)):
+                raise ValueError("unexpected Metal fused attention schedule")
         if "metal_fixed_products" in run:
             count = run["metal_fixed_products"]
             if (run.get("metal_condition_pipelines") != 5
-                    or run.get("metal_indirect_commands") != 118
-                    or type(count) is not int or count != 35):
+                    or run.get("metal_indirect_commands") != commands
+                    or type(count) is not int or count != (19 if fused else 35)):
                 raise ValueError("unexpected Metal fixed projection count")
         if "metal_condition_pipelines" in run:
             count = run["metal_condition_pipelines"]
-            if (mode != "specialized" or run.get("metal_qkv_queries") != 4
+            if (mode != "specialized" or run.get("metal_qkv_queries") != queries_per_step
                     or type(count) is not int or count != 5):
                 raise ValueError("unexpected Metal condition schedule")
         if "metal_mlp_rows" in run:
             rows = run["metal_mlp_rows"]
             if (
                 mode != "specialized"
-                or run.get("metal_qkv_queries") != 4
+                or run.get("metal_qkv_queries") != queries_per_step
                 or rows != [[66, 80], [129, 136]]
                 or any(type(n) is not int for step in rows for n in step)
             ):
@@ -152,17 +163,17 @@ def audit(record):
                 record["target"] != "m3-max-metal"
                 or mode not in {"specialized", "persistent"}
                 or type(queries) is not int
-                or queries not in ((3, 4) if mode == "persistent" else (4,))
+                or queries not in ((3, 4) if mode == "persistent" else (queries_per_step,))
                 or (
                     mode == "specialized"
-                    and run.get("metal_indirect_commands") not in (0, 118)
+                    and run.get("metal_indirect_commands") not in (0, commands)
                 )
             ):
                 raise ValueError("unexpected compact Metal QKV schedule")
         if "metal_residency" in run:
             if (
                 run["metal_residency"] not in ("encoder", "queue")
-                or run.get("metal_indirect_commands") != 118
+                or run.get("metal_indirect_commands") != commands
                 or "metal_mlp_rows" not in run
             ):
                 raise ValueError("unexpected Metal resource residency policy")
@@ -172,7 +183,7 @@ def audit(record):
                 record["target"] != "m3-max-metal"
                 or mode != "specialized"
                 or type(count) is not int
-                or count not in (0, 118, 125)
+                or count not in (0, commands, 125)
             ):
                 raise ValueError("unexpected FP32 Metal command schedule")
         if mode not in {"auto", "step", "resident", "specialized", "persistent"}:

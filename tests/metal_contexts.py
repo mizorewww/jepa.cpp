@@ -91,9 +91,13 @@ def check(path):
         # the two that share pipeline states. Direct encoding has no list.
         commands = re.findall(r"^jepa: metal indirect_commands=(\d+)$", result.stderr, re.M)
         policies = re.findall(r"^jepa: metal residency=(.*)$", result.stderr, re.M)
-        if len(commands) != 5 or any(c not in ("0", "118") for c in commands):
+        fused = re.findall(r"^jepa: metal fused_attention=(.*)$", result.stderr, re.M)
+        if fused and fused != ["16"] * 5:
+            raise AssertionError(f"unexpected Metal attention schedule: {fused}")
+        count = "102" if fused else "118"
+        if len(commands) != 5 or any(c not in ("0", count) for c in commands):
             raise AssertionError(f"unexpected Metal recordings: {commands}")
-        if len(policies) != commands.count("118") or any(
+        if len(policies) != commands.count(count) or any(
             policy not in ("queue", "encoder") for policy in policies
         ):
             raise AssertionError(f"unexpected Metal residency policies: {policies}")

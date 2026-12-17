@@ -203,12 +203,19 @@ def main():
         if mlp != ["jepa: metal mlp_rows=66,129 padded=80,136"]:
             raise SystemExit("unexpected Metal MLP schedule")
         record["metal_mlp_rows"] = [[66, 80], [129, 136]]
+    fused = [line for line in result.stderr.splitlines()
+             if line.startswith("jepa: metal fused_attention=")]
+    if fused:
+        if fused != ["jepa: metal fused_attention=16"]:
+            raise SystemExit("unexpected Metal attention schedule")
+        record["metal_fused_attention"] = 16
     products = [line for line in result.stderr.splitlines()
                 if line.startswith("jepa: metal fixed_products=")]
     if products:
-        if products != ["jepa: metal fixed_products=35"]:
+        expected = 19 if fused else 35
+        if products != [f"jepa: metal fixed_products={expected}"]:
             raise SystemExit("unexpected Metal fixed projection count")
-        record["metal_fixed_products"] = 35
+        record["metal_fixed_products"] = expected
     conditions = [line for line in result.stderr.splitlines()
                   if line.startswith("jepa: metal condition_pipelines=")]
     if conditions:

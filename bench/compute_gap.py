@@ -104,7 +104,7 @@ def limits(product_record, score_record, *, additional=()):
         raise ValueError("mixed projection schedules require separate bounds")
     projected = queries.pop()
     if projected == 3:
-        # Compact GPU paths and persistent Metal copy the first causal value directly.
+        # Three-query GPU paths copy the first causal value directly.
         pairs = 6 + 3
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048

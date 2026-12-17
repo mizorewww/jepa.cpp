@@ -162,6 +162,7 @@ struct score_pipelines {
     pipeline prepare, product, packed_product, fused_mlp, activate, attention, finish, draw, update;
     pipeline history, attention_residual[2], mlp_residual[2];
     pipeline fixed[metal::projections.size()];
+    pipeline projected_attention[2];
     pipeline rollout = nil;
     unsigned rollout_threads = 0;
     bool indirect;
@@ -229,6 +230,8 @@ struct score_pipelines {
             mlp_residual[0] = compile(@"condition_mlp_full");
             mlp_residual[1] = compile(@"condition_mlp_last");
             attention = compile(@"attention");
+            projected_attention[0] = compile(@"qkv_full");
+            projected_attention[1] = compile(@"qkv_last");
             finish = compile(@"finish");
         }
         activate = compile(@"activate");
@@ -266,7 +269,8 @@ struct metal_score final : scorer {
     std::shared_ptr<const score_pipelines> programs;
     buffer input, cost, history, actions, act, mod[2], state, h, qkv, mixed, hidden, proj, stats,
         noise;
-    buffer rollout_data;
+    buffer rollout_data, attention_weights[2];
+    bool fuse_attention = false;
     recorded_score recording;
 #ifdef JEPA_METAL_TIMING
     // Keep diagnostics out of the default binary. One context owns its trace.
@@ -394,7 +398,16 @@ struct metal_score final : scorer {
             act = alloc(T * B * D);
             state = alloc(H * B * D);
             h = alloc(H * B * D);
-            qkv = alloc(H * B * 768);
+            fuse_attention = !persistent;
+            for (unsigned l = 0; fuse_attention && l < 2; ++l) {
+                auto ps = programs->projected_attention[l];
+                fuse_attention =
+                    w.block[l].qkv.format == encoding::f32 &&
+                    ps.maxTotalThreadsPerThreadgroup >= metal::attention_threads &&
+                    ps.staticThreadgroupMemoryLength <= device.maxThreadgroupMemoryLength;
+            }
+            if (!fuse_attention)
+                qkv = alloc(H * B * 768);
             mixed = alloc(H * B * 256);
             proj = alloc(H * B * D * splits);
             if (!persistent)
@@ -408,7 +421,13 @@ struct metal_score final : scorer {
                 if (persistent)
                     continue;
                 layer(b.attention_norm, D, 1);
-                layer(b.qkv, 768, D);
+                if (fuse_attention) {
+                    auto packed = alloc(768 * D, true);
+                    metal::pack_qkv(b.qkv.weight, static_cast<float *>(packed.contents));
+                    attention_weights[l] = packed;
+                } else {
+                    layer(b.qkv, 768, D);
+                }
                 layer(b.projection, D, 256);
                 layer(b.mlp_norm, D, 1);
                 upload_mlp(b.up, b.down);
@@ -431,11 +450,14 @@ struct metal_score final : scorer {
                     std::fprintf(stderr, "jepa: metal residency=%s\n",
                                  recording.residency ? "queue" : "encoder");
             }
-            if (std::getenv("JEPA_TRACE_DISPATCH"))
+            if (std::getenv("JEPA_TRACE_DISPATCH")) {
+                if (fuse_attention)
+                    std::fprintf(stderr, "jepa: metal fused_attention=16\n");
                 std::fprintf(stderr,
-                             "jepa: metal condition_pipelines=5\njepa: metal qkv_queries=4\n"
+                             "jepa: metal condition_pipelines=5\njepa: metal qkv_queries=%u\n"
                              "jepa: metal indirect_commands=%u\n",
-                             recording.count);
+                             fuse_attention ? 3u : 4u, recording.count);
+            }
             if (!hidden && std::getenv("JEPA_TRACE_DISPATCH"))
                 std::fprintf(stderr, "jepa: metal mlp_rows=66,129 padded=80,136\n");
         }
@@ -528,10 +550,15 @@ struct metal_score final : scorer {
                 };
                 if (!l)
                     norm(0, b.attention_norm, w.down.bias);
-                mm(enc, H * B, 768, D, h, b.qkv, qkv, 1, l == 1);
-                enc.bind(programs->attention, {qkv, mixed});
-                enc.constant(2, l);
-                enc.run(rows * 128);
+                if (fuse_attention) {
+                    enc.bind(programs->projected_attention[l], {h, attention_weights[l], mixed});
+                    enc.groups(MTLSizeMake(B / 8, 4, 1), metal::attention_threads);
+                } else {
+                    mm(enc, H * B, 768, D, h, b.qkv, qkv, 1, l == 1);
+                    enc.bind(programs->attention, {qkv, mixed});
+                    enc.constant(2, l);
+                    enc.run(rows * 128);
+                }
                 mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);
                 norm(1, b.mlp_norm, b.projection.bias);
                 mlp(enc, rows, b.up, b.down, common);

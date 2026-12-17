@@ -180,6 +180,7 @@ for path in sorted((bench / "results").glob("*.json")):
             direct.pop("metal_residency", None)
             direct.pop("metal_condition_pipelines", None)
             direct.pop("metal_fixed_products", None)
+            direct.pop("metal_fused_attention", None)
             persistent = direct | {"mode": "persistent", "trace": trace}
             audit(persistent)
             audit(persistent | {"metal_qkv_queries": 4})
@@ -195,6 +196,23 @@ for path in sorted((bench / "results").glob("*.json")):
                 specialized = shared | {"metal_condition_pipelines": 5}
                 audit(specialized)
                 audit(specialized | {"metal_fixed_products": 35})
+                fused = specialized | {
+                    "metal_fused_attention": 16, "metal_qkv_queries": 3,
+                    "metal_indirect_commands": 102, "metal_fixed_products": 19,
+                }
+                audit(fused)
+                audit(fused | {"metal_residency": "queue"})
+                audit(specialized | {
+                    "metal_fused_attention": 16, "metal_qkv_queries": 3,
+                    "metal_indirect_commands": 0,
+                })
+                for bad in (True, 16.0, 0, 8, 15, 17):
+                    check_rejection(fused, metal_fused_attention=bad)
+                check_rejection(fused, metal_qkv_queries=4)
+                check_rejection(fused, metal_fixed_products=35)
+                check_rejection(fused, metal_indirect_commands=118)
+                check_rejection(specialized, metal_indirect_commands=102)
+                check_rejection(persistent, metal_fused_attention=16)
                 check_rejection(shared, metal_fixed_products=35)
                 check_rejection(specialized, metal_indirect_commands=0, metal_fixed_products=35)
                 for bad in (True, 35.0, 0, 32, 36):
