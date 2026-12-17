@@ -247,6 +247,7 @@ for path in sorted((bench / "results").glob("*.json")):
             direct = record.copy()
             direct.pop("metal_indirect_commands", None)
             direct.pop("metal_action_rows", None)
+            direct.pop("metal_workspace_bytes", None)
             direct.pop("metal_qkv_queries", None)
             direct.pop("metal_mlp_rows", None)
             direct.pop("metal_residency", None)
@@ -1256,6 +1257,33 @@ for cpu_target in ("m3-max-cpu", "zen4-cpu"):
 
 
 check_cpu_workspace("m3-max-cpu", "tail", ("e584d11", "b78fa04"))
+
+
+def check_metal_workspace(mode, label):
+    target = "m3-max-metal"
+    after = check_pairs(target, label, "6e6ecf7", "1fa29f5", mode)
+    before = check_pairs(target, label + "rev", "1fa29f5", "6e6ecf7", mode)
+    # Three state arrays, two modulation tables, attention and split projections.
+    elements = 192 * (3 * 64 + 256 + 16 * 64) + 2 * 528 * 384
+    reference = schedule(before["series"][0])
+    if mode == "persistent":
+        elements += 192 * 768
+    elif reference.get("metal_fused_attention") != 16:
+        raise AssertionError("missing fused Metal attention")
+    for record, extra in ((before, 2 * 528 * 64), (after, 0)):
+        expected = reference | {"metal_workspace_bytes": 4 * (elements + extra)}
+        for suffix in ("", "rev"):
+            filename = f"{target}-{label}{suffix}-{record['revision']}.json"
+            archive = json.loads((bench / "results" / filename).read_text())
+            for key in ("executable_sha256", "libjepa_sha256", "build", "compiler", "platform"):
+                if archive[key] != record[key]:
+                    raise AssertionError("Metal workspace comparison changed builds")
+            if any(schedule(row) != expected for row in audit(archive)):
+                raise AssertionError("incorrect Metal private allocation or dispatch")
+
+
+check_metal_workspace("specialized", "workspace")
+check_metal_workspace("persistent", "persistent-workspace")
 
 
 def check_gpu_scratch(backend, target):

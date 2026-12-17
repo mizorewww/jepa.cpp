@@ -547,6 +547,22 @@ in a shared parity build to compare the packed path against weights expanded
 independently by Python GGUF. This isolates kernel error from quantization
 loss. These configurations are excluded from the strict FP32 latency profile.
 
+#### Metal private buffers
+
+With `JEPA_TRACE_DISPATCH=1` the scorer reports the sum of requested
+private Metal buffer lengths as `metal_workspace_bytes` in the latency
+archive. Each context owns its scratch. The two disjoint [528, 64]
+FP32 action arrays occupy the attention output and projection buffers
+until the modulation products finish. Step zero reads history directly.
+Later steps read the previous prediction before reusing its storage.
+
+Serial encoding and recorded dispatch barriers order all uses. Split
+attention consumes QKV before the projection writes its partial sums.
+A packed MLP uses the attention output space after that projection.
+Persistent threadgroups progress independently, so persistent QKV
+keeps separate storage. See the [paired results](results.md#metal-private-workspace)
+for measured sizes and the specialized p95 regression.
+
 ### Metal pipeline reuse
 
 Active contexts on the same Metal device can share immutable compute

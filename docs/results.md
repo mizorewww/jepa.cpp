@@ -5,6 +5,57 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Metal private workspace
+
+At `1fa29f5` the [Metal scorer](performance.md#metal-private-buffers)
+reuses the two temporary action tiles on every path. The table counts
+requested private buffer bytes per context, excluding shared weights,
+command buffers, inputs and planning data. It does not measure RSS.
+
+| M3 Max path | Before (KiB) | After (KiB) | Saved (KiB) |
+| --- | ---: | ---: | ---: |
+| FP32 fused attention | 2,952 | 2,688 | 264 |
+| FP32 persistent rollout | 3,528 | 3,264 | 264 |
+| Packed F16, Q8_0 or Q4_0 | 5,064 | 4,032 | 1,032 |
+
+For the 30-epoch LeWM Toy Square FP32 S64 H3 K8 D64 synchronous score,
+each build ran four 120-call processes in AB BA BA AB order and four
+more with reversed order. Values are pooled median / p95 in ms.
+Each linked archive includes the first call and all steady-state samples.
+
+| Mode and revision | Forward | Reverse | Combined |
+| --- | ---: | ---: | ---: |
+| Specialized `6e6ecf7` | [0.711521 / 1.746666](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-workspace-6e6ecf7.json) | [0.748625 / 1.897000](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-workspacerev-6e6ecf7.json) | 0.725000 / 1.835708 |
+| Specialized `1fa29f5` | [0.706896 / 2.045334](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-workspace-1fa29f5.json) | [0.742063 / 2.221333](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-workspacerev-1fa29f5.json) | 0.715000 / 2.136500 |
+| Persistent `6e6ecf7` | [1.434458 / 2.776125](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-persistent-workspace-6e6ecf7.json) | [1.469667 / 3.001416](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-persistent-workspacerev-6e6ecf7.json) | 1.456646 / 2.913542 |
+| Persistent `1fa29f5` | [1.435479 / 2.914500](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-persistent-workspace-1fa29f5.json) | [1.462063 / 2.860583](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-persistent-workspacerev-1fa29f5.json) | 1.450854 / 2.909708 |
+
+The specialized median fell 1.38% while **p95 rose 16.39%**.
+Both orders showed the tail regression. Persistent p95 moved in
+opposite directions between orders. This change saves memory.
+The measurements do not establish an improvement in tail latency
+or attainment of the 1.5× bound.
+
+Both builds selected candidate 26. Maximum absolute error across the
+64 costs was 8.392334 × 10⁻⁵ for specialized and 9.9182129 × 10⁻⁵ for
+persistent. Both modes reproduced all 14 FP32 score and resident plan
+arrays bit for bit on the trained and generated models. Separate test
+builds forced direct encoding, split attention and both together.
+Each matched the specialized baseline. The packed fixture reproduced
+all 21 arrays across three formats. Decoding each packed model
+independently gave zero maximum cost difference on the packed score test.
+
+To replay with the two release libraries, run the following for each
+mode. Use only specialized mode for packed models.
+
+```sh
+for mode in specialized persistent
+do
+    python tests/cpu_replay.py --device MTL0 --mode "$mode" \
+        before/libjepa.dylib after/libjepa.dylib trained.gguf build/sample/score64/model.gguf
+done
+```
+
 ## Rejected NEON GELU fit
 
 The [direct tail experiment](https://github.com/mizorewww/jepa.cpp/commit/b78fa04)
