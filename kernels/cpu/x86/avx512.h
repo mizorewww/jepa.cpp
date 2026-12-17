@@ -108,18 +108,68 @@ inline void project_impl(const float *x, const float *panels, const float *bias,
     }
 }
 
-// Contiguous [rows,64] FP32 input and output, rows divisible by eight.
-// Consume one [rows,128] scratch tile before expanding the next. All
-// buffers are disjoint. Both weights use pack() with their full strides.
-// Keep the contraction order across tiles and add its bias only once.
-inline constexpr size_t mlp_tile = 128;
+// The MLP consumes two packed 32-channel panels together. One broadcast
+// feeds four FP32 FMAs. The first block has 3 frames per candidate and
+// fills six-row tiles. The last block and prediction head use four rows.
+inline constexpr size_t mlp_tile = 64;
+template <bool expand, int Rows>
+inline void mlp_panel(size_t rows, const float *x, const float *w, const float *bias, float *out,
+                      bool add) {
+    static_assert(Rows == 4 || Rows == 6);
+    constexpr size_t stride = (expand ? 64 : 2048) * 32;
+    for (size_t r = 0; r < rows; r += Rows) {
+        __m512 sum[Rows][4];
+#pragma GCC unroll 6
+        for (int i = 0; i < Rows; ++i) {
+            const float *initial = add ? out + (r + i) * 64 : bias;
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j)
+                sum[i][j] = _mm512_loadu_ps(initial + j * 16);
+        }
+#pragma GCC unroll 2
+        for (size_t k = 0; k < 64; ++k) {
+            const float *p = w + k * 32;
+            const __m512 weights[] = {_mm512_loadu_ps(p), _mm512_loadu_ps(p + 16),
+                                      _mm512_loadu_ps(p + stride),
+                                      _mm512_loadu_ps(p + stride + 16)};
+#pragma GCC unroll 6
+            for (int i = 0; i < Rows; ++i) {
+                const auto a = _mm512_set1_ps(x[(r + i) * 64 + k]);
+#pragma GCC unroll 4
+                for (int j = 0; j < 4; ++j)
+                    sum[i][j] = _mm512_fmadd_ps(a, weights[j], sum[i][j]);
+            }
+        }
+#pragma GCC unroll 6
+        for (int i = 0; i < Rows; ++i) {
+            if constexpr (expand)
+                activate4(sum[i]);
+#pragma GCC unroll 4
+            for (int j = 0; j < 4; ++j)
+                _mm512_storeu_ps(out + (r + i) * 64 + j * 16, sum[i][j]);
+        }
+    }
+}
+
+// Contiguous [rows,64] FP32 input, scratch and output, rows divisible
+// by eight. Buffers are disjoint and need no extra alignment. Biases
+// have 2048 and 64 entries. Preserve the full packed weight strides and
+// contraction order across tiles, adding the output bias just once.
+template <int Rows>
+inline void mlp_rows(size_t rows, const float *x, const float *up, const float *bias,
+                     const float *down, const float *down_bias, float *hidden, float *out) {
+    for (size_t h = 0; h < 2048; h += mlp_tile) {
+        mlp_panel<true, Rows>(rows, x, up + h * 64, bias + h, hidden, false);
+        mlp_panel<false, Rows>(rows, hidden, down + h * 32, down_bias, out, h != 0);
+    }
+}
+
 inline void mlp(size_t rows, const float *x, const float *up, const float *bias, const float *down,
                 const float *down_bias, float *hidden, float *out) {
-    for (size_t h = 0; h < 2048; h += mlp_tile) {
-        project_impl<true, 64>(x, up + h * 64, bias + h, hidden, rows, mlp_tile, 64, 0, 1);
-        project_impl<false, mlp_tile, 2048>(hidden, down + h * 32, down_bias, out, rows, 64,
-                                            mlp_tile, 0, 1, h != 0);
-    }
+    if (rows % 6 == 0)
+        mlp_rows<6>(rows, x, up, bias, down, down_bias, hidden, out);
+    else
+        mlp_rows<4>(rows, x, up, bias, down, down_bias, hidden, out);
 }
 
 // A constant input stride lets the compiler use fixed displacements for the
