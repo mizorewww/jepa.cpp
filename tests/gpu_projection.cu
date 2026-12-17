@@ -65,13 +65,14 @@ std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
     return v;
 }
 
-template <int N, int Inner, int Parts, bool Gelu = false>
+template <int N, int Inner, int Parts, bool Gelu = false, bool Wide = false>
 bool check_case(int rows, std::uint64_t &state, double &worst) {
     constexpr int slice = Inner / Parts;
     const std::size_t in_size = std::size_t(rows) * Inner;
     const std::size_t w_size = std::size_t(N) * Inner;
     const std::size_t out_size = std::size_t(Parts) * rows * N;
-    const dim3 grid{N / 32, unsigned(rows / 32), Parts};
+    constexpr int width = Wide ? 128 : 32;
+    const dim3 grid{N / width, unsigned(rows / width), Parts};
 
     device_buffer d_input(in_size), d_weight(w_size), d_bias(Gelu ? std::size_t(N) : 0),
         d_out(out_size + 2 * kGuard);
@@ -90,15 +91,17 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
             d_bias.upload(bias);
         }
 
-        constexpr auto name = Gelu           ? "expand_gelu"
+        constexpr auto name = Wide           ? "wide_product"
+                              : Gelu         ? "expand_gelu"
                               : Inner == W   ? "contract"
                               : Inner == 256 ? "output"
                               : N == 768     ? "qkv"
                               : N == 384     ? "modulation"
                                              : "action";
         profile.run(pass, name, rows, [&](GPU(Stream_t) stream) {
-            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu><<<grid, 64, 0, stream>>>(
-                d_input.ptr, d_weight.ptr, d_out.ptr + kGuard, rows, d_bias.ptr);
+            jepa::kernels::gpu::tiled_projection<N, Inner, Parts, Gelu, Wide>
+                <<<grid, Wide ? 256 : 64, 0, stream>>>(d_input.ptr, d_weight.ptr,
+                                                       d_out.ptr + kGuard, rows, d_bias.ptr);
         });
         d_out.download(got);
 
@@ -333,7 +336,8 @@ int main(int argc, char **argv) {
         }
         constexpr int action_rows = (H + 8 - 1) * B;
         if (!check_case<D, D, 1>(action_rows, state, worst) ||
-            !check_case<384, D, 1>(action_rows, state, worst))
+            !check_case<384, D, 1>(action_rows, state, worst) ||
+            !check_case<256, 1024, 1, false, true>(256, state, worst))
             return 1;
         profile.report();
         std::fprintf(profile.enabled ? stderr : stdout, "max_abs=%.9g\n", worst);
