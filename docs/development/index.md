@@ -39,3 +39,10 @@ replay and shape changes. Check a CPU-only build with all optional SDKs disabled
 
 Run `zensical build --clean` from the repository root. Add pages to the navigation
 in `zensical.toml`. Keep generated files under `site/` out of commits.
+
+## Time a CPU kernel
+
+Run `build/jepa-kernel-bench` in a Release build with tools enabled. It reports
+single-threaded GELU and short-attention times in microseconds, after 20 warmups
+and 201 samples. The checksum catches nonfinite output. Use the independent
+`gelu` and `short_attention` CTest cases to verify numerical accuracy.
