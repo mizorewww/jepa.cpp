@@ -72,12 +72,17 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         return SharePrefix ? Projection::action_rows(n) : n * T;
     }
     struct workspace {
-        std::vector<float> mod[2], history, x, h, mixed, hidden, proj;
+        std::vector<float> mod[2], history, x, mixed, hidden;
+
+        // Attention reads conditioned rows before writing its output. Its
+        // output projection finishes before the next conditioning pass.
+        // MLP input and output must coexist, each at most n * H * D floats.
+        static_assert(2 * D <= 256 && Projection::scratch_width >= D);
+        float *conditioned() { return mixed.data(); }
+        float *mlp_output() { return mixed.data() + x.size(); }
         explicit workspace(int n)
-            : history(n * H * D), x(n * H * D), h(n * H * D),
-              mixed(std::max(n * H * 256, action_rows(n) * D)),
-              hidden(std::max(n * H * Projection::scratch_width, action_rows(n) * D)),
-              proj(n * H * D) {
+            : history(n * H * D), x(n * H * D), mixed(std::max(n * H * 256, action_rows(n) * D)),
+              hidden(std::max(n * H * Projection::scratch_width, action_rows(n) * D)) {
             for (auto &m : mod)
                 m.resize(action_rows(n) * 384);
         }
@@ -89,7 +94,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         std::size_t elements = 0;
         for (const auto &v : buffers)
             elements += v.mod[0].size() + v.mod[1].size() + v.history.size() + v.x.size() +
-                        v.h.size() + v.mixed.size() + v.hidden.size() + v.proj.size();
+                        v.mixed.size() + v.hidden.size();
         return elements * sizeof(float);
     }
     std::vector<std::vector<float>> packed;
@@ -123,7 +128,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
             v[i] = v[i] / (1.f + std::exp(-v[i]));
     }
     static void mlp(workspace &v, int n, affine up, affine down) {
-        Projection::mlp(n, v.h.data(), up, down, v.hidden.data(), v.proj.data());
+        Projection::mlp(n, v.conditioned(), up, down, v.hidden.data(), v.mlp_output());
     }
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,
              const float *goal, float *costs) {
@@ -178,7 +183,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                                 xs[k] = v.x.data() + (start + k) * D;
                                 ms[k] = mod(start + k);
                             }
-                            Projection::condition4(xs, v.h.data() + start * D, ms,
+                            Projection::condition4(xs, v.conditioned() + start * D, ms,
                                                    b.attention_norm);
                         }
                     }
@@ -188,9 +193,9 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                     if (common && i >= H && i % H < common) {
                         if constexpr (Projection::share_qkv)
                             continue;
-                        std::copy_n(v.h.data() + i % H * D, D, v.h.data() + dst * D);
+                        std::copy_n(v.conditioned() + i % H * D, D, v.conditioned() + dst * D);
                     } else {
-                        condition(v.x.data() + i * D, v.h.data() + dst * D, mod(i),
+                        condition(v.x.data() + i * D, v.conditioned() + dst * D, mod(i),
                                   b.attention_norm);
                     }
                     ++dst;
@@ -199,11 +204,14 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 Projection::attention(v, n, layer, b.qkv, common);
                 // Map each projected row back to its candidate and history position.
                 auto finish = [&](int count, int projected, int expanded, auto row) {
-                    Projection::mm(projected, D, 256, v.mixed.data(), b.projection, v.proj.data());
+                    // QKV is dead. Its storage holds the attention projection
+                    // until the residual consumes it, before MLP expansion.
+                    float *projected_rows = v.hidden.data();
+                    Projection::mm(projected, D, 256, v.mixed.data(), b.projection, projected_rows);
                     auto residual = [&](int i, int r, const float *m) {
                         auto *x = v.x.data() + r * D;
                         for (int j = 0; j < D; ++j)
-                            x[j] += v.proj[i * D + j] * m[2 * D + j];
+                            x[j] += projected_rows[i * D + j] * m[2 * D + j];
                         return x;
                     };
                     int first = 0;
@@ -218,23 +226,25 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                                     xs[k] = residual(first + k, r, m);
                                     ms[k] = m + 3 * D;
                                 }
-                                Projection::condition4(xs, v.h.data() + first * D, ms, b.mlp_norm);
+                                Projection::condition4(xs, v.conditioned() + first * D, ms,
+                                                       b.mlp_norm);
                             }
                         }
                     }
                     for (int i = first; i < count; ++i) {
                         const int r = row(i);
                         const auto *m = mod(r);
-                        condition(residual(i, r, m), v.h.data() + i * D, m + 3 * D, b.mlp_norm);
+                        condition(residual(i, r, m), v.conditioned() + i * D, m + 3 * D,
+                                  b.mlp_norm);
                     }
                     mlp(v, expanded, b.up, b.down);
                     for (int i = 0; i < count; ++i) {
                         const int r = row(i);
                         auto *x = v.x.data() + r * D;
                         for (int j = 0; j < D; ++j)
-                            x[j] += v.proj[i * D + j] * mod(r)[5 * D + j];
+                            x[j] += v.mlp_output()[i * D + j] * mod(r)[5 * D + j];
                         if (layer)
-                            condition(x, v.h.data() + i * D, nullptr, w.norm);
+                            condition(x, v.conditioned() + i * D, nullptr, w.norm);
                     }
                 };
                 if (common && !layer) {
@@ -267,13 +277,13 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
             for (int i = 0; i < n; ++i) {
                 auto *x = v.history.data() + i * H * D;
                 std::memmove(x, x + D, (H - 1) * D * sizeof(float));
-                std::copy_n(v.proj.data() + i * D, D, x + (H - 1) * D);
+                std::copy_n(v.mlp_output() + i * D, D, x + (H - 1) * D);
             }
         }
         for (int i = 0; i < n; ++i) {
             float cost = 0;
             for (int j = 0; j < D; ++j) {
-                float d = v.proj[i * D + j] - goal[j];
+                float d = v.mlp_output()[i * D + j] - goal[j];
                 cost += d * d;
             }
             costs[i] = cost;

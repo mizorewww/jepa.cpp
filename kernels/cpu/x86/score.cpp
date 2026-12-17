@@ -35,18 +35,19 @@ struct packed_projection {
         avx512::project(x, w.weight, w.bias, out, rows, n, k, 0, 1);
     }
     // Eight groups, packed prefix first. Full attention omits only Q0.
-    // Last-only queries gather the newest row of each suffix into dead
-    // projection scratch. No other rows are read or written as padding.
+    // Gather last-only inputs before KV occupies hidden. Both schedules
+    // keep Q beyond the n * H * D conditioned values until KV is ready.
+    static_assert(H * D <= 256);
     template <int Shared, class Workspace>
     static void prefix_attention(Workspace &v, int layer, affine qkv) {
         constexpr int n = prefix_candidates, suffix = H - Shared;
         constexpr int rows = Shared + n * suffix;
-        const float *x = v.h.data();
-        float *queries = v.mixed.data() + (layer ? 0 : 256);
+        const float *x = v.conditioned();
+        float *queries = v.mixed.data() + n * 256;
         if (layer) {
             for (int i = 0; i < n; ++i)
-                std::copy_n(x + (H - 1 + i * suffix) * D, D, v.proj.data() + i * D);
-            mm(n, 256, D, v.proj.data(), qkv, queries);
+                std::copy_n(x + (H - 1 + i * suffix) * D, D, v.hidden.data() + i * D);
+            mm(n, 256, D, v.hidden.data(), qkv, queries);
         } else if constexpr (rows == 10) {
             avx512::project_impl<false, D, 9>(x + D, qkv.weight, qkv.bias, queries, 9, 256, D, 0,
                                               1);
@@ -71,18 +72,17 @@ struct packed_projection {
         if (common == 1)
             return prefix_attention<1>(v, layer, qkv);
         // Only rows 1 and 2 have nontrivial attention. Block 1 consumes
-        // just row 2. The previous projection is dead, so gather into proj.
+        // just row 2. Use the KV allocation for the preceding gather.
         const int count = 2 - layer;
         for (int i = 0; i < n; ++i)
-            std::copy_n(v.h.data() + (i * H + H - count) * D, count * D,
-                        v.proj.data() + i * count * D);
-        // Right-align queries within the logical output. compact_attention
-        // consumes each query before the corresponding output overwrites it.
-        const int rows = layer ? n : n * H;
-        float *queries = v.mixed.data() + (rows - n * count) * 256;
-        mm(n * count, 256, D, v.proj.data(), qkv, queries);
+            std::copy_n(v.conditioned() + (i * H + H - count) * D, count * D,
+                        v.hidden.data() + i * count * D);
+        // Q occupies at most the last 2n of 3n rows. compact_attention
+        // reads each query before the corresponding output overwrites it.
+        float *queries = v.mixed.data() + n * 256;
+        mm(n * count, 256, D, v.hidden.data(), qkv, queries);
         // The panel boundary at channel 256 separates Q from K and V.
-        mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
+        mm(n * H, 512, D, v.conditioned(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
         compact_attention(queries, v.hidden.data(), v.mixed.data(), n, layer != 0);
     }
     static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {

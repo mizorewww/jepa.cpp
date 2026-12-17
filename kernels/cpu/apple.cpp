@@ -73,9 +73,9 @@ struct accelerate {
         // SGEMM nor attention needs the output projection's padded rows.
         static_assert(scratch_width >= 768);
         if (share_prefix && layer && !common && n == prefix_candidates)
-            last_qkv(n, v.h.data(), qkv, v.hidden.data());
+            last_qkv(n, v.conditioned(), qkv, v.hidden.data());
         else
-            mm(common + n * (H - common), 768, D, v.h.data(), qkv, v.hidden.data());
+            mm(common + n * (H - common), 768, D, v.conditioned(), qkv, v.hidden.data());
         if (common == 2)
             return attend<2>(v, n, layer);
         if (common == 1)
