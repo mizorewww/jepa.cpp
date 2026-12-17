@@ -281,12 +281,13 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized cpu` for the Accelerate and AVX-512 scorers
-or `--specialized gpu` for the CUDA, HIP and Metal scorers, with the
+Use `bench/bound.py MODEL 64 8 --specialized cpu` for Accelerate,
+`--specialized avx512` for the compact AVX-512 scorer or `--specialized gpu`
+for CUDA, HIP and Metal, with the
 `--peak-gflops` and `--median-ms` arguments above. Each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
 pairs across both layers per evaluation. The first block produces three
-frames and the second one. Both still project QKV on all three frames.
+frames and the second one. The full projection schedule uses QKV on all three frames.
 
 ```text
 A = 10 × (2 × 64 + 64² + 2 × 64 × 384)
@@ -294,11 +295,17 @@ P = 6 × 64 × 768 + 4 × 256 × 64 + 5 × 2 × 64 × 2048
 F = 2 × 64 × (A + 8 × (P + 2 × Q × 256))
 ```
 
-The CPU kernel skips the first causal row and computes five pairs per
+Accelerate skips the first causal row and computes five pairs per
 block, giving Q = 10 and F = 1,784,840,192. The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
-F = 1,785,888,768. These are conditional dense schedules. A schedule
-that elides redundant projections needs a new count. A defensible ceiling
+F = 1,785,888,768.
+
+From `97d7d8c` the AVX-512 scorer projects K and V for all six frame rows
+but only three Q rows. The first frame always copies V. Only the newest
+query affects the last block's result. Replace `6 × 64 × 768` in P by
+`(6 × 2 + 3) × 64 × 256` and use Q = 5 + 3. This gives
+F = 1,733,459,968. Older AVX-512 results use the Accelerate count.
+These are conditional dense schedules. A defensible ceiling
 for the active execution units is still necessary to convert work into a
 latency bound. In particular, a CPU scalar peak alone cannot bound a run
 that also uses matrix accelerators.

@@ -34,7 +34,7 @@ def dense_flops(
         )
         matrices = {t.name: tuple(t.shape) for t in reader.tensors}
         if (
-            specialized not in ("cpu", "gpu")
+            specialized not in ("cpu", "avx512", "gpu")
             or (samples, steps, history, final) != (64, 8, 3, 1)
             or dims != (64, 2, 4)
             or reader.fields["jepa.activation"].contents() != "gelu"
@@ -75,6 +75,13 @@ def dense_flops(
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
             pairs = history**2
+            if specialized == "avx512":
+                # Both blocks project every K/V. Q at frame zero is
+                # redundant, and only the final query survives block two.
+                last = tensor.name.startswith(f"predictor.layers.{final}.")
+                skipped = history - 1 if last else 1
+                work -= 2 * steps * skipped * inner * int(tensor.shape[0])
+                pairs = 3 if last else 5
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
             if (
                 (cpu or avx512_single or specialized == "cpu")
@@ -144,7 +151,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "gpu"),
+        choices=("cpu", "avx512", "gpu"),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -159,7 +166,9 @@ def main():
     args = parser.parse_args()
     if not all(math.isfinite(v) and v > 0 for v in (args.peak_gflops, args.median_ms)):
         parser.error("Peak and latency must be finite and positive")
-    if args.packed_gelu and not (args.cpu or args.avx512_single):
+    if args.packed_gelu and not (
+        args.cpu or args.avx512_single or args.specialized == "avx512"
+    ):
         parser.error("Packed GELU requires an AVX-512 CPU build")
     reader = GGUFReader(args.model)
     work = dense_flops(
