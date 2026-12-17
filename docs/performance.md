@@ -252,6 +252,14 @@ compare those statistics against dense FLOPs divided by 32 and by
 The busiest worker can change from call to call. Neither ratio replaces
 the synchronous wall-time gate.
 
+To collect a paired comparison with worker counters, append
+`--team-cycles` to the [paired CPU command](#paired-cpu-measurements)
+on Zen 4. It first completes the ordinary short and sustained phases.
+It then repeats the short process order with counters enabled. Each
+instrumented process runs 120 calls with the same benchmark and library
+as its ordinary counterpart. The two extra `zen4-cpu-cycles-*.json`
+archives are diagnostics. Supply them separately to the budget tool.
+
 ### Worker cycle budget
 
 Supply a hypothetical constant clock when reading a team counter archive.

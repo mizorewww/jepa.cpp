@@ -33,18 +33,27 @@ def collect(args):
     shared["executable_sha256"] = executable
     records = [dict(revision=r, libjepa_sha256=h, series=[]) for r, h in zip(revisions, hashes)]
     extended = []
-    for sustained in (False, True):
+    counters = [[], []]
+    phases = ["short", "sustained"]
+    if args.team_cycles:
+        phases.append("cycles")
+    for phase in phases:
+        sustained = phase == "sustained"
         for index, i in enumerate(SUSTAINED_ORDER):
             cmd = [sys.executable, Path(__file__).with_name("latency.py"), args.target,
                    builds[i], args.model, args.reference, "--mode", "specialized",
                    "--revision", revisions[i]]
             if sustained:
                 cmd.append("--sustained")
+            if phase == "cycles":
+                cmd.append("--team-cycles")
             env = os.environ.copy()
             key = "DYLD_LIBRARY_PATH" if apple else "LD_LIBRARY_PATH"
             env[key] = os.pathsep.join(filter(None, [str(builds[i]), env.get(key)]))
             row = json.loads(subprocess.check_output(cmd, text=True, env=env))
             audit(row, sustained=sustained)
+            if ("team_user_cycles" in row) != (phase == "cycles"):
+                raise ValueError("unexpected CPU counter mode")
             for field in ("executable_sha256", "profile", "target", "platform", "build",
                           "model_sha256", "reference_sha256"):
                 value = row.pop(field)
@@ -56,7 +65,7 @@ def collect(args):
             runs = record["series"]
             if runs and schedule(row) != schedule(runs[0]):
                 raise ValueError("CPU dispatch changed")
-            print(revisions[i], index, row["median_ms"], row["p95_ms"], flush=True)
+            print(phase, revisions[i], index, row["median_ms"], row["p95_ms"], flush=True)
             record["target_ms"] = row.pop("target_ms")
             if sustained:
                 row.pop("calls_per_process")
@@ -64,7 +73,8 @@ def collect(args):
             else:
                 row.pop("revision")
                 row.pop("libjepa_sha256")
-                runs.append(dict(row, order=index + 1))
+                samples = counters[i] if phase == "cycles" else runs
+                samples.append(dict(row, order=index + 1))
     for i, build in enumerate(builds):
         if digest(build / library) != hashes[i] or digest(build / "jepa-bench") != executable:
             raise ValueError("CPU artifacts changed while measuring")
@@ -72,10 +82,14 @@ def collect(args):
     comparison = dict(shared, calls_per_process=SUSTAINED_CALLS, series=extended)
     sustained_pair(comparison)
     archives = {f"sustained/{label}": comparison}
-    for record in records:
+    for record, cycles in zip(records, counters, strict=True):
         record.update(shared)
         audit(record)
         archives[f"{label}-{record['revision']}"] = record
+        if args.team_cycles:
+            timed = dict(record, series=cycles)
+            audit(timed)
+            archives[f"{args.target}-cycles-{args.name}-{record['revision']}"] = timed
     return archives
 
 
@@ -86,9 +100,13 @@ def main():
         parser.add_argument(field, type=Path)
     parser.add_argument("--name", required=True)
     parser.add_argument("--compiler", required=True)
+    parser.add_argument("--team-cycles", action="store_true",
+                        help="Repeat short pairs with Linux Zen 4 worker counters after timing")
     for flag in ("--before", "--after"):
         parser.add_argument(flag, nargs=2, required=True, metavar=("REVISION", "BUILD"))
     args = parser.parse_args()
+    if args.team_cycles and args.target != "zen4-cpu":
+        parser.error("--team-cycles requires zen4-cpu")
     if not re.fullmatch("[a-z0-9-]+", args.name) or any(
         not re.fullmatch("[0-9a-f]{7,40}", r) for r in (args.before[0], args.after[0])
     ) or args.before[0] == args.after[0]:
