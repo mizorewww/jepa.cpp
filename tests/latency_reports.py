@@ -599,6 +599,31 @@ def check_linux_sequence():
 check_linux_sequence()
 
 
+def check_hip_frame_tile():
+    results = bench / "results"
+    old, new = "d00d34d", "28f138e"
+    candidate = check_pairs("z1-extreme", "frame64", old, new)
+    baseline = json.loads((results / f"z1-extreme-frame64-{old}.json").read_text())
+    prior = json.loads((results / "z1-extreme-queries-95b8716.json").read_text())
+    if prior["libjepa_sha256"] != baseline["libjepa_sha256"]:
+        raise AssertionError("incorrect HIP tile baseline")
+    check_sustained("z1-extreme-frame64", baseline, candidate)
+    profiles = json.loads((results / "hip-kernels-order-frame64.json").read_text())
+    for data, score in zip(profiles, (baseline, candidate, candidate, baseline), strict=True):
+        rev = score["revision"]
+        if any(run.get("hip_qkv_queries") != 3 for run in audit(score)):
+            raise AssertionError("incorrect HIP query schedule")
+        check_hip_projection_order(data, rev)
+        events = json.loads((results / f"hip-kernels-frame64-{rev}.json").read_text())
+        for key in ("executable_sha256", "compiler", "platform", "device"):
+            if events[key] != data[key]:
+                raise AssertionError(f"unmatched HIP projection profile {key}")
+        check_gpu_events("hip", f"frame64-{rev}", score, wide=True, prefix=True, compact=True)
+
+
+check_hip_frame_tile()
+
+
 def check_clock_windows():
     results = bench / "results"
     data = json.loads((results / "sustained/zen4-clocks.json").read_text())
