@@ -150,7 +150,7 @@ inline void mlp_panel(size_t rows, const float *x, const float *w, const float *
 }
 
 // Contiguous [rows,64] FP32 input, scratch and output, rows divisible
-// by eight. Buffers are disjoint and need no extra alignment. Biases
+// by four or six. Buffers are disjoint and need no extra alignment. Biases
 // have 2048 and 64 entries. Preserve the full packed weight strides and
 // contraction order across tiles, adding the output bias just once.
 template <int Rows>

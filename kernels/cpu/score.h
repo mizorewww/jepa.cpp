@@ -68,7 +68,9 @@ inline void condition(const float *x, float *out, const float *mod, affine norm)
 template <class Projection, bool SharePrefix = false> struct cpu_score : scorer {
     predictor64 w;
     int workers;
-    static constexpr int action_rows(int n) { return SharePrefix ? H - 1 + n * K : n * T; }
+    static constexpr int action_rows(int n) {
+        return SharePrefix ? Projection::action_rows(n) : n * T;
+    }
     struct workspace {
         std::vector<float> act, actions, mod[2], history, x, h, mixed, hidden, proj;
         explicit workspace(int n)
@@ -120,6 +122,8 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
             // Two past actions per worker, then contiguous [candidate, K, 2] plans.
             std::copy_n(past, (H - 1) * 2, v.actions.data());
             std::copy_n(plans, n * K * 2, v.actions.data() + (H - 1) * 2);
+            // The previous call reused this buffer for the second projection.
+            std::fill(v.actions.data() + (H - 1 + n * K) * 2, v.actions.data() + steps * 2, 0.f);
         }
         for (int i = 0; i < n; ++i) {
             std::copy_n(states, H * D, v.history.data() + i * H * D);
@@ -150,7 +154,8 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 };
                 // All candidates start with the same states and two past actions.
                 // Causality preserves two common rows at t=0 and one at t=1.
-                const int common = SharePrefix && n == 16 && t < 2 ? 2 - t : 0;
+                const int common =
+                    SharePrefix && n == Projection::prefix_candidates && t < 2 ? 2 - t : 0;
                 for (int i = 0; i < n * H; ++i) {
                     if (common && i >= H && i % H < common)
                         std::copy_n(v.h.data() + i % H * D, D, v.h.data() + i * D);
@@ -160,8 +165,8 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 const int rows = layer ? n : n * H;
                 Projection::attention(v, n, layer, b.qkv);
                 // Map each projected row back to its candidate and history position.
-                auto finish = [&](int count, int padded, auto row) {
-                    Projection::mm(padded, D, 256, v.mixed.data(), b.projection, v.proj.data());
+                auto finish = [&](int count, int projected, int expanded, auto row) {
+                    Projection::mm(projected, D, 256, v.mixed.data(), b.projection, v.proj.data());
                     for (int i = 0; i < count; ++i) {
                         const int r = row(i);
                         auto *x = v.x.data() + r * D;
@@ -169,7 +174,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                             x[j] += v.proj[i * D + j] * mod(r)[2 * D + j];
                         condition(x, v.h.data() + i * D, mod(r) + 3 * D, b.mlp_norm);
                     }
-                    mlp(v, padded, b.up, b.down);
+                    mlp(v, expanded, b.up, b.down);
                     for (int i = 0; i < count; ++i) {
                         const int r = row(i);
                         auto *x = v.x.data() + r * D;
@@ -181,26 +186,27 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 };
                 if (common && !layer) {
                     // Keep the first candidate intact, then pack the remaining
-                    // suffixes left in [16,3,256]. Adjacent moves can overlap.
+                    // suffixes left in [n,3,256]. Adjacent moves can overlap.
                     const int suffix = H - common;
                     for (int i = 1; i < n; ++i)
                         std::memmove(v.mixed.data() + (common + i * suffix) * 256,
                                      v.mixed.data() + (i * H + common) * 256,
                                      suffix * 256 * sizeof(float));
-                    // Round 18/33 rows up for NEON. Unused rows in mixed and h
-                    // are already initialized. Only logical rows update state.
+                    // The projection and MLP can have different row tiles.
+                    // Only logical rows update state.
                     const int count = common + n * suffix;
-                    finish(count, (count + 3) & ~3, [=](int i) {
-                        if (i < common)
-                            return i;
-                        const int j = i - common;
-                        return j / suffix * H + common + j % suffix;
-                    });
+                    finish(count, Projection::projection_rows(count), Projection::mlp_rows(count),
+                           [=](int i) {
+                               if (i < common)
+                                   return i;
+                               const int j = i - common;
+                               return j / suffix * H + common + j % suffix;
+                           });
                     for (int i = 1; i < n; ++i)
                         std::copy_n(v.x.data(), common * D, v.x.data() + i * H * D);
                     continue;
                 }
-                finish(rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
+                finish(rows, rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
             }
             mlp(v, n, w.up, w.down);
             for (int i = 0; i < n; ++i) {

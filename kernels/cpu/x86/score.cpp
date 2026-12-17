@@ -1,6 +1,8 @@
 #include "../score.h"
 #include "../team.h"
 #include "avx512.h"
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace jepa::kernels {
@@ -10,6 +12,11 @@ using namespace cpu;
 struct packed_projection {
     // Attention and the MLP share this allocation at different times.
     static constexpr int scratch_width = 512;
+    static constexpr int prefix_candidates = 8;
+    static constexpr int projection_rows(int n) { return (n + 7) & ~7; }
+    static constexpr int action_rows(int n) { return projection_rows(H - 1 + n * K); }
+    // Ten and seventeen distinct rows fit two and three six-row MLP panels.
+    static constexpr int mlp_rows(int n) { return (n + 5) / 6 * 6; }
     static_assert(avx512::mlp_tile <= scratch_width);
     static void pack(const float *weight, float *out, int n, int k) {
         avx512::pack(weight, out, n, k);
@@ -25,7 +32,7 @@ struct packed_projection {
             std::copy_n(v.h.data() + (i * H + H - count) * D, count * D,
                         v.mixed.data() + i * count * D);
         // Action embedding has finished. Its workspace fits two queries per candidate.
-        static_assert(T * D >= 2 * 256);
+        static_assert(K * D >= 2 * 256);
         mm(n * count, 256, D, v.mixed.data(), qkv, v.act.data());
         // The panel boundary at channel 256 separates Q from K and V.
         mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
@@ -36,7 +43,7 @@ struct packed_projection {
     }
 };
 
-struct x86_score final : cpu_score<packed_projection> {
+struct x86_score final : cpu_score<packed_projection, true> {
     team pool;
     x86_score(predictor64 weights, int n) : cpu_score(weights, n), pool(n) {}
     void score(const float *states, const float *past, const float *plans, const float *goal,
@@ -60,6 +67,14 @@ std::unique_ptr<scorer> make_avx512_scorer(const predictor64 &weights, int worke
     // Every candidate group must contain a whole number of eight-row tiles.
     if (workers < 1 || 8 % workers)
         throw std::invalid_argument("AVX-512 scoring requires 1, 2, 4 or 8 workers");
-    return std::make_unique<x86_score>(weights, workers);
+    auto result = std::make_unique<x86_score>(weights, workers);
+    if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {
+        using p = packed_projection;
+        std::fprintf(stderr,
+                     "jepa: avx512 prefix_rows=10,17 projection=%d,%d mlp=%d,%d actions=66,%d\n",
+                     p::projection_rows(10), p::projection_rows(17), p::mlp_rows(10),
+                     p::mlp_rows(17), p::action_rows(8));
+    }
+    return result;
 }
 } // namespace jepa::kernels

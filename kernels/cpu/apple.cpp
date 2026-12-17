@@ -21,6 +21,10 @@ constexpr bool share_prefix = false;
 
 struct accelerate {
     static constexpr int scratch_width = W;
+    static constexpr int prefix_candidates = 16;
+    static constexpr int action_rows(int n) { return H - 1 + n * K; }
+    static constexpr int projection_rows(int n) { return (n + 3) & ~3; }
+    static constexpr int mlp_rows(int n) { return projection_rows(n); }
     static void pack(const float *weight, float *out, int n, int k) {
         vDSP_mtrans(weight, 1, out, 1, k, n);
     }
