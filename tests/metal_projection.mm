@@ -173,35 +173,64 @@ void check_prepare(id<MTLCommandQueue> queue, id<MTLComputePipelineState> prepar
 
 // Check all four heads against a causal FP64 softmax. The second block
 // reads all K/V rows but the first two Q frames are deliberately absent.
-void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned last) {
+void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned last,
+                     unsigned threads = 0) {
     constexpr unsigned batch = 64, frames = 3, channels = 256, guard = 64;
     constexpr unsigned total = frames * batch * 3 * channels;
     constexpr float marker = 123456.f;
     const unsigned rows = last ? batch : frames * batch, count = rows * channels;
-    auto input = [queue.device newBufferWithLength:total * sizeof(float)
-                                           options:MTLResourceStorageModeShared];
-    auto output = [queue.device newBufferWithLength:(count + 2 * guard) * sizeof(float)
-                                            options:MTLResourceStorageModeShared];
-    if (!input || !output)
-        throw std::runtime_error("Metal attention allocation failed");
-    auto *qkv = static_cast<float *>(input.contents);
+    const bool fused = threads != 0;
+    auto allocate = [&](unsigned size) {
+        auto buffer = [queue.device newBufferWithLength:size * sizeof(float)
+                                                options:MTLResourceStorageModeShared];
+        if (!buffer)
+            throw std::runtime_error("Metal attention allocation failed");
+        return buffer;
+    };
+    auto input = allocate(fused ? frames * batch * 64 : total);
+    auto output = allocate(count + 2 * guard);
+    auto weights = fused ? allocate(768 * 64) : nil;
+    std::vector<float> raw(fused ? 768 * 64 : 0);
+    std::vector<double> qkv(total);
+    auto *x = static_cast<float *>(input.contents);
     auto *got = static_cast<float *>(output.contents) + guard;
     std::mt19937 rng(42);
     double worst = 0;
     for (unsigned pass = 0; pass < 2; ++pass) {
         const float scale = pass ? 2.f : .25f;
-        std::generate_n(qkv, total, [&] { return scale * (float(rng() >> 8) * 0x1p-23f - 1.f); });
-        if (last)
-            for (unsigned r = 0; r < 2 * batch; ++r)
-                std::fill_n(qkv + r * 3 * channels, channels, NAN);
+        auto sample = [&] { return float(rng() >> 8) * 0x1p-23f - 1.f; };
+        if (fused) {
+            std::generate_n(x, frames * batch * 64, [&] { return scale * sample(); });
+            std::generate(raw.begin(), raw.end(), [&] { return sample() / 8; });
+            jepa::kernels::metal::pack_qkv(raw.data(), static_cast<float *>(weights.contents));
+            // Use the original output-major weights, including every Q row, for
+            // an independent FP64 projection before the causal softmax.
+            for (unsigned row = 0; row < frames * batch; ++row)
+                for (unsigned c = 0; c < 768; ++c) {
+                    double dot = 0;
+                    for (unsigned k = 0; k < 64; ++k)
+                        dot += double(x[row * 64 + k]) * raw[c * 64 + k];
+                    qkv[row * 768 + c] = dot;
+                }
+        } else {
+            std::generate_n(x, total, [&] { return scale * sample(); });
+            if (last)
+                for (unsigned r = 0; r < 2 * batch; ++r)
+                    std::fill_n(x + r * 3 * channels, channels, NAN);
+            std::copy_n(x, total, qkv.begin());
+        }
         std::fill_n(got - guard, count + 2 * guard, marker);
         std::fill_n(got, count, NAN);
-        profile.run(queue, pass, "attention", rows, 1, MTLSizeMake(rows, 1, 1), 128,
-                    [&](id<MTLComputeCommandEncoder> enc) {
+        const auto grid = fused ? MTLSizeMake(8, 4, 1) : MTLSizeMake(rows, 1, 1);
+        profile.run(queue, pass, fused ? "qkv_attention" : "attention", rows, 1, grid,
+                    fused ? threads : 128, [&](id<MTLComputeCommandEncoder> enc) {
                         [enc setComputePipelineState:kernel];
                         [enc setBuffer:input offset:0 atIndex:0];
-                        [enc setBuffer:output offset:guard * sizeof(float) atIndex:1];
-                        [enc setBytes:&last length:sizeof(last) atIndex:2];
+                        if (fused)
+                            [enc setBuffer:weights offset:0 atIndex:1];
+                        else
+                            [enc setBytes:&last length:sizeof(last) atIndex:2];
+                        [enc setBuffer:output offset:guard * sizeof(float) atIndex:fused ? 2 : 1];
                     });
         for (unsigned i = 0; i < guard; ++i)
             if ((got - guard)[i] != marker || got[count + i] != marker)
@@ -210,7 +239,8 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
             const unsigned t = last ? 2 : r / batch;
             for (unsigned head = 0; head < 4; ++head) {
                 auto at = [&](unsigned frame, unsigned plane) {
-                    return qkv + ((frame * batch + r % batch) * 3 + plane) * channels + head * 64;
+                    return qkv.data() + ((frame * batch + r % batch) * 3 + plane) * channels +
+                           head * 64;
                 };
                 double logits[frames] = {};
                 for (unsigned j = 0; j <= t; ++j)
@@ -234,7 +264,8 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
     }
     profile.checked(worst);
     if (!profile.enabled)
-        std::printf("attention rows=%u max_abs=%.9g\n", rows, worst);
+        std::printf("%s rows=%u max_abs=%.9g\n", fused ? "qkv_attention" : "attention", rows,
+                    worst);
 }
 
 // Check the 16 hidden-channel partitions before the residual combines them.
@@ -661,6 +692,16 @@ kernel void test_rollout_product(device const float *x, device const float *w,
             throw std::runtime_error("Metal attention unavailable");
         for (unsigned last : {0u, 1u})
             check_attention(queue, attention, last);
+        for (unsigned last : {0u, 1u}) {
+            auto function = [lib newFunctionWithName:last ? @"qkv_last" : @"qkv_full"];
+            if (!function)
+                throw std::runtime_error("missing Metal fused attention");
+            auto fused = [device newComputePipelineStateWithFunction:function error:&err];
+            if (!fused || fused.threadExecutionWidth != 32)
+                throw std::runtime_error("Metal fused attention unavailable");
+            if (fused.maxTotalThreadsPerThreadgroup >= jepa::kernels::metal::attention_threads)
+                check_attention(queue, fused, last, jepa::kernels::metal::attention_threads);
+        }
         auto finish = [lib newFunctionWithName:@"finish"];
         if (!finish)
             throw std::runtime_error("missing Metal finish");

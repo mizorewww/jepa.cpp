@@ -290,6 +290,71 @@ kernel void attention(device const float2 *qkv, device float2 *out, constant uin
     attention_tile(qkv, out, last, i);
 }
 
+// One threadgroup owns a head and eight candidates. Pairs of SIMD groups
+// split each 8 x 64 FP32 projection by column. The first frame needs no Q.
+// Scratch holds [Q1,Q2,K0,K1,K2,V0,V1,V2], each [8,64], in 16 KiB.
+template <bool last>
+inline void project_attention(device const float *x, device const float *weights,
+                              device float2 *out, threadgroup float *tile, uint2 group, uint simd,
+                              uint lane) {
+    const uint head = group.y, batch = group.x * 8;
+    const uint task = simd / 2 + 1, first = (simd % 2) * 32;
+    const uint frame = task / 3, plane = task % 3;
+    if (!last || task != 3) {
+        const uint row = frame * B + batch;
+        device const float *w = weights + (plane * 4 + head) * D * D + first;
+        simdgroup_float8x8 acc[4];
+        for (uint j = 0; j < 4; ++j)
+            acc[j] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
+        for (uint k = 0; k < D; k += 8) {
+            simdgroup_float8x8 a, b;
+            simdgroup_load(a, x + row * D + k, D);
+            for (uint j = 0; j < 4; ++j) {
+                simdgroup_load(b, w + k * D + 8 * j, D);
+                simdgroup_multiply_accumulate(acc[j], a, b, acc[j]);
+            }
+        }
+        const uint slot = plane * 3 + frame - 1;
+        for (uint j = 0; j < 4; ++j)
+            simdgroup_store(acc[j], tile + slot * 8 * D + first + 8 * j, D);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // One SIMD group per output row. Every lane reads two adjacent channels.
+    constexpr uint stride = 8 * 32;
+    for (uint r = simd; r < (last ? 8u : 24u); r += 16) {
+        const uint t = last ? 2 : r / 8;
+        threadgroup const float2 *base =
+            reinterpret_cast<threadgroup float2 *>(tile) + (r % 8) * 32 + lane;
+        const uint dst = ((last ? 0 : t * B) + batch + r % 8) * 128 + head * 32 + lane;
+        if (t == 0) {
+            out[dst] = base[5 * stride];
+            continue;
+        }
+        float2 q = base[(t - 1) * stride];
+        float3 logits;
+        for (uint j = 0; j < 3; ++j) {
+            float logit = simd_sum(dot(q, base[(2 + j) * stride])) * .125f;
+            logits[j] = j <= t ? logit : -INFINITY;
+        }
+        float3 p = exp(logits - max(logits.x, max(logits.y, logits.z)));
+        p /= p.x + p.y + p.z;
+        out[dst] = base[5 * stride] * p.x + base[6 * stride] * p.y + base[7 * stride] * p.z;
+    }
+}
+
+#define JEPA_QKV(NAME, LAST)                                                                       \
+    kernel void NAME(device const float *x, device const float *weights, device float2 *out,       \
+                     uint2 group [[threadgroup_position_in_grid]],                                 \
+                     uint simd [[simdgroup_index_in_threadgroup]],                                 \
+                     uint lane [[thread_index_in_simdgroup]]) {                                    \
+        threadgroup float tile[4096];                                                              \
+        project_attention<LAST>(x, weights, out, tile, group, simd, lane);                         \
+    }
+JEPA_QKV(qkv_full, false)
+JEPA_QKV(qkv_last, true)
+#undef JEPA_QKV
+
 inline void finish_tile(device const float2 *proj, device const float2 *bias,
                         device const float2 *input, device float *cost, uint parts, uint i) {
     float2 a = prediction(proj, bias, parts, i);
