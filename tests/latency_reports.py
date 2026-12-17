@@ -24,6 +24,7 @@ from gpu_pair import (
     projection_shapes,
 )
 from latency import metal_timings, team_counts
+from zen_power import validate_trace
 from report import PROFILE, audit, check_challenge, metal_medians, schedule, sustained_pair
 
 
@@ -1446,6 +1447,28 @@ def check_clock_windows(label, source):
         start = stop
 
 
+def check_power_trace(name):
+    check_clock_windows(name, "zen4-cpu-74e0afe.json")
+    data = json.loads((bench / "results/sustained" / name).read_text())
+    if data["policy"] != {
+        "ac_online": 1,
+        "profile": "balanced",
+        "governor": "powersave",
+        "epp": "balance_performance",
+    }:
+        raise AssertionError("unexpected Zen 4 power policy")
+    validate_trace(data)
+    power = data["ppt_average_w"]
+    for bad in (power[:-1], [float("nan")] + power[1:], [0] + power[1:]):
+        try:
+            validate_trace(data | {"ppt_average_w": bad})
+        except ValueError:
+            continue
+        raise AssertionError("accepted missing or invalid PPT reading")
+
+
+check_power_trace("zen4-power-74e0afe.json")
+check_power_trace("zen4-power-repeat-74e0afe.json")
 check_clock_windows("zen4-clocks-a6d8b52.json", "zen4-cpu-a6d8b52.json")
 check_clock_windows("zen4-clocks.json", "zen4-cpu-panels-d44d971.json")
 check_clock_windows("zen4-clocks-2af37d0.json", "zen4-cpu-short4-2af37d0.json")

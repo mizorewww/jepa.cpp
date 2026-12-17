@@ -108,7 +108,8 @@ sequences of eight actions from three 64-channel states and returns all
 median of each statistic across four processes. CUDA missed its target
 in the separate initial process. ROCm and Metal exceeded their median
 budgets at p95. Zen 4 used one logical CPU per core and passed the short
-test. Longer runs can [exceed the same budget](https://mizorewww.github.io/jepa.cpp/results/#zen-4-worker-running-time).
+test. Two [7,680-call runs](https://mizorewww.github.io/jepa.cpp/results/#zen-4-power-and-clocks)
+exceeded 2.60 ms at 2.723 and 2.735 ms.
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
 made it possible to rule out the goal on ROCm too.

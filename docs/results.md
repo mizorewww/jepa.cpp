@@ -48,6 +48,37 @@ python bench/report.py --challenge \
     bench/results/zen4-cpu-74e0afe.json --initial bench/results/*-initial-74e0afe.json
 ```
 
+## Zen 4 power and clocks
+
+The [short run](#five-device-workspace-recheck) passed on Zen 4.
+Two separate continuous runs of 7,680 calls on the same library
+exceeded 2.60 ms. Both used AC power, the balanced firmware profile,
+the powersave governor and balance_performance EPP. Neither changed
+the machine policy. The [first run](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-power-74e0afe.json)
+had median / p95 of 2.722653 / 2.766384 ms and the
+[repeat](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-power-repeat-74e0afe.json)
+had 2.735176 / 2.826815 ms. Both selected candidate 26.
+
+Each cell gives first / repeat medians from the
+[window protocol](performance.md#zen-4-power-diagnostic).
+
+| Calls | Score (ms) | Frequency (GHz) | PPT (W) | Tctl (°C) |
+| --- | ---: | ---: | ---: | ---: |
+| 1–960 | 2.335 / 2.325 | 3.169 / 3.193 | 16.52 / 16.99 | 41.4 / 42.1 |
+| 961–1,920 | 2.333 / 2.355 | 3.169 / 3.219 | 23.72 / 23.79 | 49.1 / 49.8 |
+| 1,921–2,880 | 2.332 / 2.352 | 3.174 / 3.228 | 24.80 / 24.81 | 53.4 / 53.8 |
+| 2,881–3,840 | 2.724 / 2.738 | 2.715 / 2.775 | 22.88 / 22.68 | 55.4 / 55.8 |
+| 3,841–4,800 | 2.747 / 2.761 | 2.695 / 2.755 | 20.35 / 20.32 | 55.5 / 56.0 |
+| 4,801–5,760 | 2.733 / 2.762 | 2.715 / 2.755 | 20.04 / 20.04 | 56.9 / 57.5 |
+| 5,761–6,720 | 2.743 / 2.766 | 2.699 / 2.755 | 20.01 / 20.01 | 58.4 / 59.0 |
+| 6,721–7,680 | 2.728 / 2.760 | 2.715 / 2.755 | 20.00 / 20.00 | 59.9 / 60.5 |
+
+In both runs the fourth window crossed the latency budget as
+frequency declined. Average PPT settled near 20 W as Tctl continued
+to rise. These observations agree with the earlier [worker cycle
+measurements](#zen-4-worker-running-time). They do not identify
+which firmware limit or scheduling decision changed the clock.
+
 ## Metal private workspace
 
 At `1fa29f5` the [Metal scorer](performance.md#metal-private-buffers)
