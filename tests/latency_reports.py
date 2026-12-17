@@ -781,10 +781,9 @@ def check_zen_prefix():
 check_zen_prefix()
 
 
-def check_action_workspace(target):
-    label = target + "-actspace"
+def check_cpu_workspace(target, experiment, revisions):
+    label = f"{target}-{experiment}"
     results = bench / "results"
-    revisions = ("436e065", "83cc224")
     records = [
         json.loads((results / f"{label}-{rev}.json").read_text())
         for rev in revisions
@@ -808,11 +807,35 @@ def check_action_workspace(target):
                     raise AssertionError("unexpected Zen 4 workspace schedule")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
                 raise AssertionError("unexpected Apple workspace schedule")
+            shared = experiment == "qkvshare" and index == 1
+            if ("apple_qkv_rows" in row) != shared:
+                raise AssertionError("incorrect Apple QKV trace")
     check_sustained(label, *records, reverse_repeat=True)
+    return records[1]
 
 
-check_action_workspace("m3-max-cpu")
-check_action_workspace("zen4-cpu")
+def check_shared_qkv():
+    score = check_cpu_workspace("m3-max-cpu", "qkvshare", ("982aea4", "5ce226c"))
+    products = json.loads((bench / "results/apple-products-qkvshare-5ce226c.json").read_text())
+    previous = deepcopy(score)
+    del previous["series"][0]["apple_qkv_rows"]
+    try:
+        limits(products, previous)
+    except ValueError as error:
+        if "mixed Apple QKV" not in str(error):
+            raise
+    else:
+        raise AssertionError("mixed QKV schedules accepted")
+    for row in previous["series"][1:]:
+        del row["apple_qkv_rows"]
+    ratio = limits(products, score)[0] / limits(products, previous)[0]
+    if not math.isclose(ratio, 1635198976 / 1670711296):
+        raise AssertionError("incorrect shared QKV bound")
+
+
+for cpu_target in ("m3-max-cpu", "zen4-cpu"):
+    check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
+check_shared_qkv()
 
 
 def check_zen_schedule(label, revisions, condition_rows, prefix_rows, *, repeat=False):

@@ -1764,6 +1764,36 @@ python bench/compute_gap.py bench/results/apple-products-split-9ee6603.json \
     bench/results/m3-max-metal-split-9ee6603.json bench/results/m3-max-cpu-split-9ee6603.json
 ```
 
+## Shared QKV on Apple CPU
+
+On M3 Max, four CPU workers now [project the common history once per worker](performance.md#native-scorer-work-counts)
+in both layers. We compared [982aea4](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-qkvshare-982aea4.json)
+with [5ce226c](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-qkvshare-5ce226c.json) on FP32 LeWM
+30 epochs, S64 H3 K8 D64. Each pair used separate processes with the
+same benchmark binary and verified library hashes. We ran AB BA BA AB
+and then BA AB AB BA. Each visit included 120 short and 1,920 sustained
+calls, with first calls recorded separately.
+
+| Score, ms | Median before | Median after | p95 before | p95 after | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Short | 1.585729 | 1.572521 | 1.673250 | 1.666875 | 6/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-qkvshare.json) | 1.583271 | 1.571792 | 1.673958 | 1.660500 | 7/8 |
+
+The sustained median fell 0.73% while useful work fell 2.13%. Every
+CPU process verified all 64 costs, chose candidate 26 and had maximum
+absolute error 0.00006867. Across two models, all 98 FP32 arrays
+from score, CEM and MPPI replay matched bit for bit.
+
+The [same-build throughput probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-qkvshare-5ce226c.json)
+puts a necessary ceiling of 1.496312 ms on a CPU score within 1.5×
+of the compute bound. All eight short series exceeded it. A separate
+[Metal check](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-qkvshare-5ce226c.json) with the same
+library gave a pooled median of 0.729376 ms across four 120-call runs.
+Metal met its 1.50 ms latency target but exceeded its 0.615779 ms
+necessary ceiling in every series. These ceilings can exclude a result
+from the 1.5× goal. Meeting one would still require a verified peak
+to establish the ratio.
+
 ## CPU action workspace
 
 We compared `436e065` with `83cc224` on the same FP32 LeWM scoring

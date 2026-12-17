@@ -293,10 +293,14 @@ prevents future actions from affecting those earlier frames. At step zero
 the first two rows are identical across candidates. At step one only the
 first row remains shared. The scorer reuses their conditioned inputs in
 both blocks and their output projection and MLP in the first block.
-QKV and the attention calculation itself still run for all candidates.
+From `5ce226c`, both blocks project QKV directly from the compact input.
+Each worker projects 2 + 16 = 18 rows at step zero and 1 + 32 = 33
+at step one. The first block evaluates the middle query once at step
+zero. Its first query always copies V. The final block still evaluates
+only the newest query per candidate. Look for `apple qkv_rows=18,33`.
 
-After attention, the worker keeps one copy of the common rows and moves
-the candidate-specific suffixes left in its existing scratch buffer.
+Earlier builds projected all 48 rows per worker in both steps and
+compacted the first block's outputs after attention.
 The residual path maps each compact row back to its original position.
 It restores the common outputs before the next block. There is no shared
 mutable storage between workers. From step two the usual layout applies.
@@ -527,8 +531,9 @@ coordinates. Closed-loop control is a separate evaluation.
 
 ## Native scorer work counts
 
-Use `bench/bound.py MODEL 64 8 --specialized apple-actions` for the
-four-worker Apple silicon path from `4310037` and `--specialized apple-prefix`
+Use `bench/bound.py MODEL 64 8 --specialized apple-qkv` for the
+four-worker Apple silicon path from `5ce226c`, `--specialized apple-actions`
+for the path from `4310037` and `--specialized apple-prefix`
 for the earlier path from `b2ffec8`. Use `--specialized apple`
 for Accelerate with final-row attention but no prefix reuse from `6d73e1e`, `--specialized cpu` for historical Accelerate scores,
 `--specialized avx512-exact` for eight AVX-512 workers without row padding,
@@ -579,6 +584,12 @@ four workers project 520 action rows. Subtract
 This gives 1,670,711,296 useful FLOPs and 1,681,852,416 executed
 dense FLOPs. The earlier unshared schedule remains the default
 for archived measurements without the action trace.
+
+[Sharing QKV](results.md#shared-qkv-on-apple-cpu) removes 180 rows in
+each of two projections, saving 180 × 2 × 2 × 64 × 768 = 35,389,440 FLOPs.
+The 60 duplicate middle queries each save two pairs, another
+60 × 2 × 4 × 256 = 122,880 FLOPs. This leaves 1,635,198,976 useful
+and 1,646,340,096 executed dense FLOPs including projection and MLP padding.
 
 The native GPU computes nine
 pairs in the first block and three in the second, giving Q = 12 and
