@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <random>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 // The scorer stores partial dot products as [partition, row, output]. Check
@@ -64,6 +65,82 @@ void check(id<MTLCommandQueue> queue, id<MTLComputePipelineState> product, unsig
     }
     std::printf("rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
 }
+
+// Check the 16 hidden-channel partitions before the residual combines them.
+// The reference uses the original [hidden, input] and [output, hidden] weights.
+void check_mlp(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kernel, unsigned rows) {
+    constexpr unsigned d = 64, width = 2048, parts = 16, guard = 64;
+    constexpr float sentinel = 123456.f;
+    const unsigned count = parts * rows * d;
+    auto allocate = [&](unsigned size) {
+        auto buffer = [queue.device newBufferWithLength:size * sizeof(float)
+                                                options:MTLResourceStorageModeShared];
+        if (!buffer)
+            throw std::runtime_error("Metal buffer allocation failed");
+        return buffer;
+    };
+    auto x = allocate(rows * d), up = allocate(width * d), bias = allocate(width);
+    auto down = allocate(width * d), output = allocate(count + 2 * guard);
+    auto *input = static_cast<float *>(x.contents);
+    auto *b = static_cast<float *>(bias.contents);
+    auto *result = static_cast<float *>(output.contents) + guard;
+    std::mt19937 rng(123);
+    auto sample = [&] { return float(rng() >> 8) * 0x1p-24f - .5f; };
+    std::vector<float> u(width * d), v(width * d);
+    std::generate_n(b, width, sample);
+    std::generate(u.begin(), u.end(), sample);
+    std::generate(v.begin(), v.end(), sample);
+    std::copy(u.begin(), u.end(), static_cast<float *>(up.contents));
+    for (unsigned h = 0; h < width; ++h)
+        for (unsigned c = 0; c < d; ++c)
+            static_cast<float *>(down.contents)[h * d + c] = v[c * width + h];
+    double worst = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        std::generate_n(input, rows * d, sample);
+        std::fill_n(result - guard, count + 2 * guard, sentinel);
+        std::fill_n(result, count, NAN);
+        auto cmd = [queue commandBuffer];
+        auto enc = [cmd computeCommandEncoder];
+        [enc setComputePipelineState:kernel];
+        [enc setBuffer:x offset:0 atIndex:0];
+        [enc setBuffer:up offset:0 atIndex:1];
+        [enc setBuffer:bias offset:0 atIndex:2];
+        [enc setBuffer:down offset:0 atIndex:3];
+        [enc setBuffer:output offset:guard * sizeof(float) atIndex:4];
+        unsigned shape[] = {rows, parts};
+        [enc setBytes:shape length:sizeof(shape) atIndex:5];
+        [enc dispatchThreadgroups:MTLSizeMake(rows / 8, parts, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [enc endEncoding];
+        [cmd commit];
+        [cmd waitUntilCompleted];
+        if (cmd.status != MTLCommandBufferStatusCompleted)
+            throw std::runtime_error("Metal MLP failed");
+        for (unsigned i = 0; i < guard; ++i)
+            if ((result - guard)[i] != sentinel || result[count + i] != sentinel)
+                throw std::runtime_error("MLP overwrote guard");
+        for (unsigned r = 0; r < rows; ++r) {
+            double hidden[width];
+            for (unsigned h = 0; h < width; ++h) {
+                double z = b[h];
+                for (unsigned c = 0; c < d; ++c)
+                    z += double(input[r * d + c]) * u[h * d + c];
+                hidden[h] = .5 * z * std::erfc(-z / std::sqrt(2.));
+            }
+            for (unsigned p = 0; p < parts; ++p)
+                for (unsigned c = 0; c < d; ++c) {
+                    double ref = 0;
+                    for (unsigned h = p * width / parts; h < (p + 1) * width / parts; ++h)
+                        ref += hidden[h] * v[c * width + h];
+                    double error = std::abs(result[(p * rows + r) * d + c] - ref);
+                    if (!std::isfinite(error) || error > 2e-5)
+                        throw std::runtime_error("incorrect Metal MLP partial product");
+                    worst = std::max(worst, error);
+                }
+        }
+    }
+    std::printf("mlp rows=%u parts=%u max_abs=%.9g\n", rows, parts, worst);
+}
 } // namespace
 
 int main() try {
@@ -91,6 +168,14 @@ int main() try {
         for (unsigned rows : {64u, 192u})
             for (unsigned parts : {1u, 4u, 8u})
                 check(queue, ps, rows, parts);
+        auto mlp = [lib newFunctionWithName:@"fused_mlp"];
+        if (!mlp)
+            throw std::runtime_error("missing Metal MLP");
+        auto fused = [device newComputePipelineStateWithFunction:mlp error:&err];
+        if (!fused || fused.threadExecutionWidth != 32)
+            throw std::runtime_error("Metal MLP unavailable");
+        for (unsigned rows : {64u, 192u})
+            check_mlp(queue, fused, rows);
     }
     return 0;
 } catch (const std::exception &e) {
