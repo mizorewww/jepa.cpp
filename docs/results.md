@@ -550,3 +550,23 @@ These ratios use only the products from this repeat. Across both revisions,
 the strongest necessary thresholds are at most 1.5582 ms on four CPU workers
 and 0.6563 ms on Metal. The [gap checker](performance.md#check-compute-gap-evidence)
 recomputes each revision separately.
+
+### Persistent Metal rollout
+
+At `5b6f392`, the M3 Max ran the frozen FP32 profile in the order shown.
+Each row [records 120 synchronous scores](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-5b6f392.json)
+after warmup. Every run matched all 64 reference costs within 0.000100
+absolute error and selected candidate 26.
+
+| Schedule | Median (ms) | p95 (ms) | Median ≤ 1.50 ms |
+| --- | ---: | ---: | --- |
+| Specialized | 1.066 | 1.791 | Yes |
+| Persistent | 1.650 | 1.960 | No |
+| Persistent | 1.653 | 1.842 | No |
+| Specialized | 1.048 | 1.227 | Yes |
+
+The [persistent kernel](performance.md) keeps each group on the same eight
+candidates for all eight steps. That limits the prediction loop to eight
+independent threadgroups. The existing specialized scorer launches more
+groups per matrix product and was faster in both comparisons. Both paths
+remain opt-in. Neither reached the earlier 0.6563 ms necessary threshold.

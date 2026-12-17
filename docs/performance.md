@@ -214,7 +214,18 @@ Sixteen partial sums per output partition the 2048-wide reductions. The
 entire score is encoded into one command buffer with shared host input and
 output. Initial pipeline creation is included in first-call latency.
 
-Metal also accepts F16, Q8_0 and Q4_0 matrices. Projections decode packed
+Use `JEPA_SCORE_MODE=persistent` or `--mode persistent` to test a different
+FP32 schedule on MTL0. After action encoding and modulation, one dispatch
+runs the entire prediction loop and final squared distance. Eight threadgroups
+each own eight consecutive candidates. The context owns disjoint device buffers
+for time-major history, residuals, attention, activations and partial sums.
+Each group reuses its slice after a device-memory barrier within the group.
+FP32 weights share a read-only buffer with 8-byte aligned offsets. This path
+keeps all 16 reduction partitions. It accepts the same fixed dimensions and
+planning modes as the specialized Metal scorer and rejects packed weights.
+See the [timing comparison](results.md#persistent-metal-rollout).
+
+The specialized Metal scorer also accepts F16, Q8_0 and Q4_0 matrices. Projections decode packed
 weights into an 8 × 8 threadgroup tile and accumulate in FP32. The two-input
 action projection expands F16 weights once during setup. Other backends
 still require FP32 for specialized execution. Run `ctest -R metal_packed_score`
