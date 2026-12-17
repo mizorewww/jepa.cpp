@@ -40,7 +40,25 @@ def metal_timings(stderr, iterations):
     return values
 
 
+def team_counts(stdout, iterations, threads):
+    lines = [line for line in stdout.splitlines() if line.startswith("team_sample=")]
+    if len(lines) != iterations:
+        raise ValueError("incomplete CPU cycle trace")
+    counts = []
+    for i, line in enumerate(lines):
+        match = re.fullmatch(rf"team_sample={i} user_cycles=([0-9]+(?:,[0-9]+)*)", line)
+        if not match:
+            raise ValueError("invalid CPU cycle sample")
+        row = list(map(int, match[1].split(",")))
+        if len(row) != threads or min(row) < 1:
+            raise ValueError("incomplete CPU worker counts")
+        counts.append(row)
+    return counts
+
+
 def main():
+    if "JEPA_BENCH_TEAM_CYCLES" in os.environ or "JEPA_BENCH_CYCLES" in os.environ:
+        raise SystemExit("disable cycle diagnostics for the latency profile")
     profile = PROFILE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=profile["targets"])
@@ -56,7 +74,15 @@ def main():
         default="auto",
     )
     parser.add_argument("--require-target", action="store_true")
+    parser.add_argument(
+        "--team-cycles", action="store_true", help="Record per-worker Linux CPU cycles outside the challenge"
+    )
     args = parser.parse_args()
+    if args.team_cycles and (
+        sys.platform != "linux" or args.target != "zen4-cpu"
+        or args.mode != "specialized" or args.require_target
+    ):
+        parser.error("team cycle diagnostics require Linux specialized Zen 4 without --require-target")
     if args.mode == "persistent" and args.target != "m3-max-metal":
         parser.error("persistent scoring requires FP32 Metal")
     for key in ("model", "reference"):
@@ -91,6 +117,8 @@ def main():
         JEPA_BENCH_SAMPLES="1",
         NVIDIA_TF32_OVERRIDE="0",
     )
+    if args.team_cycles:
+        env["JEPA_BENCH_TEAM_CYCLES"] = "1"
     shared = re.search(
         r"^BUILD_SHARED_LIBS:BOOL=(?:ON|YES|TRUE|1)$", cache, re.MULTILINE | re.IGNORECASE
     )
@@ -277,6 +305,10 @@ def main():
         record["metal_indirect_commands"] = int(recorded[0])
     if "jepa: metal_timing_" in result.stderr:
         record["metal_timing_ms"] = metal_timings(result.stderr, profile["iterations"])
+    if args.team_cycles:
+        record["team_user_cycles"] = team_counts(result.stdout, profile["iterations"], target["threads"])
+    elif "team_sample=" in result.stdout or "median_user_cycles=" in result.stdout:
+        raise SystemExit("unexpected CPU cycle diagnostics")
     audit(record)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:

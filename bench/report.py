@@ -39,6 +39,18 @@ def audit(record):
             raise ValueError("invalid latency verdict")
         if run["best"] != 26 or not math.isfinite(run["max_abs"]) or run["max_abs"] < 0:
             raise ValueError("invalid score summary")
+        if "team_user_cycles" in run:
+            counts = run["team_user_cycles"]
+            if (
+                record["target"] != "zen4-cpu" or "avx512_kv_rows" not in run
+                or not isinstance(counts, list) or len(counts) != len(samples)
+                or any(
+                    not isinstance(row, list) or len(row) != target["threads"]
+                    or any(type(x) is not int or not 0 < x < 2**64 for x in row)
+                    for row in counts
+                )
+            ):
+                raise ValueError("invalid CPU team cycle trace")
         mode = run["mode"]
         timed = (
             record.get("build", {}).get("JEPA_METAL_TIMING", "").upper() in {"ON", "YES", "TRUE", "1"}
@@ -246,6 +258,10 @@ def audit(record):
     return series
 
 
+def instrumented(run):
+    return "metal_timing_ms" in run or "team_user_cycles" in run
+
+
 def check_challenge(records, initial=None):
     """Require one four-process specialized archive per device from one revision."""
     targets = PROFILE["targets"]
@@ -263,7 +279,7 @@ def check_challenge(records, initial=None):
             if not re.fullmatch("[0-9a-f]{64}", record.get(field, "")):
                 raise ValueError(f"missing or invalid {field}")
         runs = audit(record)
-        if any("metal_timing_ms" in r for r in runs):
+        if any(instrumented(r) for r in runs):
             raise ValueError("instrumented runs cannot count toward the challenge")
         if len(runs) != 4 or any(r["mode"] != "specialized" for r in runs):
             raise ValueError("expected four specialized processes per target")
@@ -274,7 +290,7 @@ def check_challenge(records, initial=None):
             }:
                 raise ValueError("initial and warm build metadata differ")
             before = audit(first)
-            if len(before) != 1 or before[0]["mode"] != "specialized" or "metal_timing_ms" in before[0]:
+            if len(before) != 1 or before[0]["mode"] != "specialized" or instrumented(before[0]):
                 raise ValueError("expected one uninstrumented specialized initial process")
             runs = before + runs
             # Compare dispatch fields without comparing timings or process order.
@@ -325,7 +341,7 @@ def main():
             report = json.loads(path.read_text())
             records.append(report)
             for run in audit(report):
-                mode = run["mode"] + (" (timed)" if "metal_timing_ms" in run else "")
+                mode = run["mode"] + (" (timed)" if instrumented(run) else "")
                 groups[report["target"], report["revision"], mode].append(run)
         except (OSError, KeyError, ValueError, TypeError) as e:
             parser.error(f"{path} {e}")
@@ -353,6 +369,15 @@ def main():
         print(
             f"| {device} | {revision} | {mode} | {medians} | {tails} | {count}/{len(runs)} |"
         )
+    for (device, revision, _), runs in groups.items():
+        if "team_user_cycles" not in runs[0]:
+            continue
+        print(f"\n{device} {revision} user cycles per score, median over calls")
+        for index, run in enumerate(runs, 1):
+            rows = run["team_user_cycles"]
+            total = statistics.median(sum(row) for row in rows)
+            busiest = statistics.median(max(row) for row in rows)
+            print(f"process={index} sum={total:.1f} busiest={busiest:.1f}")
     timed = [(key, runs) for key, runs in groups.items() if "metal_timing_ms" in runs[0]]
     if timed:
         print("\nMetal diagnostics in ms, median of process medians")

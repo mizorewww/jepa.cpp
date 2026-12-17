@@ -23,7 +23,7 @@ from gpu_pair import (
     projection_profile,
     projection_shapes,
 )
-from latency import metal_timings
+from latency import metal_timings, team_counts
 from report import PROFILE, audit, check_challenge, metal_medians
 
 
@@ -35,6 +35,27 @@ def check_rejection(record, **changes):
     except ValueError:
         return
     raise AssertionError(f"accepted invalid {list(changes)}")
+
+
+def check_team_counts():
+    first = "team_sample=0 user_cycles=100,200"
+    second = "team_sample=1 user_cycles=300,400"
+    text = first + "\n" + second
+    if team_counts(text, 2, 2) != [[100, 200], [300, 400]]:
+        raise AssertionError("CPU counter order changed")
+    for bad in (
+        first, text + "\n" + first, text.replace("=1 ", "=0 "),
+        text.replace("100,200", "100"), text.replace("400", "0"),
+        text.replace("400", "4.0"), text.replace("400", "-400"),
+    ):
+        try:
+            team_counts(bad, 2, 2)
+        except ValueError:
+            continue
+        raise AssertionError("invalid CPU counter samples accepted")
+
+
+check_team_counts()
 
 
 def check_metal_timings():
@@ -1642,6 +1663,25 @@ for invalid in (
     except ValueError:
         continue
     raise AssertionError("invalid initial process accepted")
+
+# Instrumented CPU timings cannot qualify as ordinary wall-time measurements.
+def reject_cycle_challenge():
+    results = bench / "results"
+    scores = [json.loads((results / f"{name}-7bb4c7c.json").read_text()) for name in PROFILE["targets"]]
+    zen = next(r for r in scores if r["target"] == "zen4-cpu")
+    zen["series"][0]["team_user_cycles"] = [[100] * 8 for _ in range(PROFILE["iterations"])]
+    audit(zen)
+    try:
+        check_challenge(scores)
+    except ValueError as error:
+        if "instrumented" not in str(error):
+            raise
+    else:
+        raise AssertionError("instrumented CPU process accepted in challenge")
+
+
+reject_cycle_challenge()
+
 
 first, *others = challenge
 for bad in (
