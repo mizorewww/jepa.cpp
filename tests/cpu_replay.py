@@ -63,17 +63,33 @@ def capture(library, models, output, device):
 def compare(before, after):
     if not before.files or before.files != after.files:
         raise ValueError("incomplete replay")
-    failures = 0
+    failures = winners = decisions = 0
+    worst_first = {}
     for key in before.files:
         a, b = before[key], after[key]
         for x in (a, b):
             shape = (10, 64) if key.endswith("_scores") else (8, 2)
             if x.dtype != np.float32 or x.shape != shape or not np.isfinite(x).all():
                 raise ValueError(f"invalid replay output {key}")
+        if key.endswith("_scores"):
+            decisions += len(a)
+            winners += np.count_nonzero(a.argmin(axis=1) != b.argmin(axis=1))
+        else:
+            # Only the first action is applied by receding-horizon control.
+            method, iterations = key.rsplit("_", 2)[1:]
+            group = (method, int(iterations))
+            first = np.max(np.abs(a[0].astype(np.float64) - b[0]))
+            worst_first[group] = max(worst_first.get(group, 0.0), first)
         if a.tobytes() != b.tobytes():
             failures += 1
             print(f"{key} max_abs={np.abs(a - b).max():.9g}", file=sys.stderr)
     if failures:
+        print(f"score_winner_changes={winners}/{decisions}", file=sys.stderr)
+        for (method, iterations), error in sorted(worst_first.items()):
+            print(
+                f"{method} iterations={iterations} first_action_max_abs={error:.9g}",
+                file=sys.stderr,
+            )
         raise SystemExit(f"{failures} replay arrays changed")
     print(f"identical FP32 arrays={len(before.files)}")
 
