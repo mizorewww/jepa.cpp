@@ -70,12 +70,14 @@ for path in sorted((bench / "results").glob("*-products-*.json")):
             raise AssertionError("invalid product rate accepted")
     print("checked", path.name)
 
+paired = set()
 for path in sorted((bench / "results").glob("*-4904593.json")):
     baseline = json.loads(path.read_text())
     candidate = json.loads(
         path.with_name(f"{baseline['target']}-fb1604b.json").read_text()
     )
     compare(baseline, candidate)
+    paired.add(baseline["target"])
     for change in (
         {"harness_sha256": "0" * 64},
         {"series": candidate["series"][1:]},
@@ -90,3 +92,5 @@ for path in sorted((bench / "results").glob("*-4904593.json")):
             continue
         raise AssertionError(f"unmatched v1 pair accepted for {path.name}")
     print("compared", path.name)
+if paired != set(PROFILE["targets"]):
+    raise AssertionError("missing paired v1 comparison")
