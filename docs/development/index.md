@@ -91,6 +91,13 @@ lines report microseconds per launch, including the median, p95 and
 raw samples. The test publishes timings only after checking output
 guards and comparing results with FP64 calculations.
 
+On HIP, use `build/test-gpu-projection --profile-qkv` to isolate the
+192-row QKV projection. It runs the full projection and both skipped
+query variants in all six orders, with the same two input fixtures
+for every variant. Each appears twice in each position. The skipped
+slots must retain their NaN guards. Compare the six medians for each
+variant and keep all 18 event records.
+
 Both backends include the fused MLP and the individual projection tiles.
 The `wide_product` case checks all outputs of a 256 × 1024 by 1024 × 256
 product with guard regions and two independent inputs. This tests the

@@ -34,6 +34,14 @@ The compact tests ran after the wide product, so the measurements
 cannot isolate the effect of retiring tiles from clock changes.
 Only complete synchronous scores support the reported speedup.
 
+The [balanced follow-up](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-kernels-order-9d612cf.json)
+at `9d612cf` isolated the three projections on identical inputs
+in all six orders. The median of six event medians was 14.915 µs
+for all queries, 15.298 µs skipping one and 14.753 µs skipping two.
+The single-skip regression persisted at 2.57%. The initial full
+projection took 22.747 µs. The archive retains that measurement.
+Maximum absolute error against FP64 was below 0.000001.
+
 With 1,634,893,824 useful FLOPs, the matched
 [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/hip-products-queries-95b8716.json) requires at most
 1.446652 ms for 1.5×. All four warmed medians exceed that threshold.
