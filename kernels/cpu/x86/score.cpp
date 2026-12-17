@@ -8,6 +8,7 @@ namespace {
 using namespace cpu;
 
 struct packed_projection {
+    static constexpr int scratch_width = W;
     static void pack(const float *weight, float *out, int n, int k) {
         avx512::pack(weight, out, n, k);
     }
@@ -26,8 +27,9 @@ struct packed_projection {
         mm(n * H, 512, D, v.h.data(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
         compact_attention(v.qkv.data(), v.hidden.data(), v.mixed.data(), n, layer != 0);
     }
-    static void expand(int rows, const float *x, affine up, float *hidden) {
+    static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {
         avx512::project<true>(x, up.weight, up.bias, hidden, rows, W, D, 0, 1);
+        mm(rows, D, W, hidden, down, out);
     }
 };
 

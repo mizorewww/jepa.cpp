@@ -8,6 +8,7 @@ namespace jepa::kernels {
 namespace {
 using namespace cpu;
 struct accelerate {
+    static constexpr int scratch_width = W;
     static void pack(const float *weight, float *out, int n, int k) {
         vDSP_mtrans(weight, 1, out, 1, k, n);
     }
@@ -28,12 +29,13 @@ struct accelerate {
                 std::copy_n(v.mixed.data() + (i * H + H - 1) * 256, 256, v.mixed.data() + i * 256);
         }
     }
-    static void expand(int n, const float *x, affine up, float *hidden) {
+    static void mlp(int n, const float *x, affine up, affine down, float *hidden, float *out) {
         mm(n, W, D, x, {up.weight, nullptr}, hidden);
         for (int r = 0; r < n; ++r) {
             float *row = hidden + r * W;
             gelu_rows(row, row, W, up.bias);
         }
+        mm(n, D, W, hidden, down, out);
     }
 };
 struct apple_score final : cpu_score<accelerate> {

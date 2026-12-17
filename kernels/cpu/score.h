@@ -62,7 +62,8 @@ template <class Projection> struct cpu_score : scorer {
         std::vector<float> act, actions, mod[2], history, x, h, qkv, mixed, hidden, proj;
         explicit workspace(int n)
             : act(n * T * D), actions(n * T * D), history(n * H * D), x(n * H * D), h(n * H * D),
-              qkv(n * H * 768), mixed(n * H * 256), hidden(n * H * W), proj(n * H * D) {
+              qkv(n * H * 768), mixed(n * H * 256), hidden(n * H * Projection::scratch_width),
+              proj(n * H * D) {
             for (auto &m : mod)
                 m.resize(n * T * 384);
         }
@@ -99,8 +100,7 @@ template <class Projection> struct cpu_score : scorer {
             x = x / (1.f + std::exp(-x));
     }
     static void mlp(workspace &v, int n, affine up, affine down) {
-        Projection::expand(n, v.h.data(), up, v.hidden.data());
-        Projection::mm(n, D, W, v.hidden.data(), down, v.proj.data());
+        Projection::mlp(n, v.h.data(), up, down, v.hidden.data(), v.proj.data());
     }
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,
              const float *goal, float *costs) {
@@ -128,7 +128,7 @@ template <class Projection> struct cpu_score : scorer {
                 for (int i = 0; i < n * H; ++i)
                     condition(v.x.data() + i * D, v.h.data() + i * D, mod(i), b.attention_norm);
                 const int rows = layer ? n : n * H;
-                Projection::attention(v,n,layer,b.qkv);
+                Projection::attention(v, n, layer, b.qkv);
                 Projection::mm(rows, D, 256, v.mixed.data(), b.projection, v.proj.data());
                 for (int i = 0; i < rows; ++i) {
                     int r = layer ? i * H + H - 1 : i;
