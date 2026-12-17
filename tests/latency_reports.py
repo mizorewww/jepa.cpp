@@ -1006,10 +1006,10 @@ check_gpu_actions("cuda", "4090-laptop")
 
 
 
-def check_clock_windows():
+def check_clock_windows(label, source):
     results = bench / "results"
-    data = json.loads((results / "sustained/zen4-clocks.json").read_text())
-    reference = json.loads((results / "zen4-cpu-panels-d44d971.json").read_text())
+    data = json.loads((results / "sustained" / label).read_text())
+    reference = json.loads((results / source).read_text())
     for key in reference.keys() - {"target_ms", "series"}:
         if data[key] != reference[key]:
             raise AssertionError(f"mismatched clock diagnostic {key}")
@@ -1048,7 +1048,8 @@ def check_clock_windows():
         start = stop
 
 
-check_clock_windows()
+check_clock_windows("zen4-clocks.json", "zen4-cpu-panels-d44d971.json")
+check_clock_windows("zen4-clocks-2af37d0.json", "zen4-cpu-short4-2af37d0.json")
 check_zen_panels()
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")

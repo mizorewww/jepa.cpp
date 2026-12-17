@@ -1368,6 +1368,17 @@ missed the target, with a p95 of 2.780217 ms. We did not sample clocks
 during these runs. Both groups missed the conditional 1.857563 ms
 threshold for 1.5× the eight-worker compute bound.
 
+A [separate 7,680-call run](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-clocks-2af37d0.json)
+sampled `scaling_cur_freq` for CPUs 0–7 and `k10temp` every 100 ms
+from CPU 15. Its median was 2.765145 ms and p95 was 2.815984 ms.
+The first three 960-call windows stayed near 3.18 GHz and the last
+five near 2.71 GHz. Grouping those windows after inspection gives
+2.364425 and 2.782312 ms medians. Multiplying each by the corresponding
+group median frequency gives approximately 7.55 and 7.54 million
+cycles per worker. This estimate uses sampled frequencies and elapsed
+time. It cannot establish why frequency changed. The diagnostic left
+the power and clock settings unchanged.
+
 ## Zen 4 exact MLP rows
 
 On the Z1 Extreme, [A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-mlp5-968e1e8.json)
