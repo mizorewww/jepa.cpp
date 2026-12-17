@@ -1032,6 +1032,14 @@ past = check_apple_schedule(
 )
 previous = check_apple_cpu_pair("pastrev", "4310037", "1d9933b", past)
 check_sustained("m3-max-cpu-past", previous, past)
+norm_base = json.loads((bench / "results/m3-max-cpu-norm4-e85eea7.json").read_text())
+norm_group = check_apple_followup("norm4", "e85eea7", "8b60251", norm_base)
+for label in ("norm4", "norm4rev"):
+    for rev, rows in (("e85eea7", None), ("8b60251", 4)):
+        record = json.loads((bench / f"results/m3-max-cpu-{label}-{rev}.json").read_text())
+        if any(run.get("apple_condition_rows") != rows for run in audit(record)):
+            raise AssertionError("incorrect Apple conditioning schedule")
+
 
 
 def check_repeated_products():

@@ -659,6 +659,39 @@ includes the first call, candidate permutation and three warmups in
 each device trace. The maximum absolute cost errors were 0.00008392334
 for recorded execution and 0.000099182129 for persistent execution.
 
+## Four-row conditioning on Apple CPU
+
+On M3 Max, four workers now process independent rows together in both
+modulated normalization stages. Transposing the partial sums preserves
+the order of FP32 additions within each row. Shared attention prefixes,
+tails and the final unmodulated head keep the single-row path.
+
+The frozen LeWM profile uses synchronous FP32 scoring of all 64 plans.
+Each order below contains four pairs of processes with 120 warm scores
+per process. Combined columns take the median of eight process statistics.
+
+| Revision | AB BA BA AB median (ms) | BA AB AB BA median (ms) | Combined median (ms) | Combined p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| A · `e85eea7` | [1.574729](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm4-e85eea7.json) | [1.577438](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm4rev-e85eea7.json) | 1.574729 | 1.682917 |
+| B · `8b60251` | [1.561177](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm4-8b60251.json) | [1.566000](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-norm4rev-8b60251.json) | 1.563761 | 1.660854 |
+
+All eight warm pairs improved, with a 0.70% reduction in combined median.
+Median first-call latency rose from 2.303 to 2.391 ms. In the
+[sustained run](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-norm4.json)
+all four pairs improved. Pooling 7,680 calls per revision gave medians
+of 1.584646 and 1.566146 ms and p95 of 1.680375 and 1.666917 ms.
+Candidate 26 won throughout. Maximum absolute error was 0.000068664551.
+The two-model replay below matched all 98 FP32 arrays bit for bit.
+
+The Release `jepa-kernel-bench` at `997d8ce` checks the grouped output
+against the single-row result, including the 18- and 33-row tails.
+For 48 rows, median latency fell from 2.25 to 1.42 µs and p95 from
+2.33 to 1.46 µs over 201 samples after 20 warmups. The full scorer
+still performs 1,670,711,296 counted FLOPs. The
+[observed 2,107.06 GFLOP/s](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-af4dd10.json)
+requires at most 1.189367 ms for the 1.5× goal. This necessary condition
+remains unmet.
+
 ## Shared action encoding on Apple CPU
 
 On M3 Max, `4310037` shares the two history actions across each worker's
