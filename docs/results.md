@@ -81,6 +81,37 @@ effect of the MLP changes.
 | [Apple CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json) | ≤ 1.464128 | Excluded |
 | Zen 4 CPU, 1,733,459,968 dense FLOPs | ≤ 1.977993 | Missed at 1.936× |
 
+## Apple MLP layout
+
+The four-worker CPU scorer writes each of the 2,048 hidden channels
+contiguously across 16 candidates or 48 history rows. The expansion
+produces this order directly. The second projection reads it directly.
+Each worker broadcasts one bias per channel in the NEON activation loop.
+Neither the FP32 matrix sizes nor the private workspace size changed.
+
+We repeated the [NEON comparison](#neon-activation-on-m3-max) with the
+same NEON library as the baseline. Each entry covers four processes of
+120 warm synchronous scores. All processes selected candidate 26 with
+maximum absolute cost error 0.00006104.
+
+| Hidden layout | Warm median (ms) | p95 range (ms) | First call range (ms) |
+| --- | ---: | ---: | ---: |
+| [Row-major · 8a68712](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-channels-8a68712.json) | 2.082583 | 2.166–2.590 | 2.721–3.021 |
+| [Channel-major · 61fb40e](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-channels-61fb40e.json) | 1.783427 | 1.877–1.904 | 2.531–2.884 |
+
+Both median and p95 fell in all four pairs. The median of medians fell
+14.36%. One first call was slower. In a separate check, all 64 costs
+matched bit for bit across both libraries on ten input cases per model
+and worker count. We used trained and synthetic weights with 1, 2, 4,
+8, 16, 32 and 64 workers. Only four workers use the new layout.
+
+The [product rounds](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-channels-61fb40e.json)
+in this comparison require at most 1.516646 ms to reach 1.5× the compute
+floor. The [earlier CPU products](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-08890c9.json)
+give a tighter necessary threshold of 1.464128 ms. That requires at least
+another 17.9% reduction in warm latency. The [Metal control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-channels-61fb40e.json)
+used the candidate library and replayed 118 commands per score.
+
 ## NEON activation on M3 Max
 
 We compared two four-worker Accelerate builds in A B, B A, B A, A B

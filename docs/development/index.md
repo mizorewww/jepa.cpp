@@ -52,6 +52,12 @@ bias plus GELU for 16 and 48 rows of 2,048 channels. Those are the two
 workloads per worker in the four-worker Apple scorer. The benchmark
 restores the same input before each timed in-place operation.
 
+For the complete Apple silicon MLP, enable `JEPA_APPLE_SCORE` and
+`JEPA_TESTS`. Run `build/test-apple-mlp --profile` on macOS 15 or newer.
+It checks the hidden activations and output against FP64 at two input
+scales, then reports single-threaded latency for the two projections
+and activation together. Each shape gets 20 warmups and 201 samples.
+
 ## Time GPU kernels
 
 Build with `JEPA_TESTS=ON`, `JEPA_GPU_SCORE=ON` and one of `GGML_CUDA=ON`
