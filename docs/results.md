@@ -266,3 +266,25 @@ and selected candidate 26. The table reports the largest absolute error across a
 
 The single-worker run exceeded the 18.112 ms fixed-implementation target. Performance
 varies on this shared host. The earlier 1.478× result has not held across sessions.
+
+## M3 Max four-worker scoring
+
+On macOS 27.2.1, Apple clang 21.0.0, Release with Accelerate and
+`JEPA_APPLE_SCORE=ON`, revision `ff59d7a` ran four consecutive series with
+the [frozen profile](performance.md#frozen-latency-profile). Both paths used
+the same degree-eight GELU tail approximation. The specialized path transposes
+weights once and splits the candidates among four independent workers.
+
+| Order | Mode | Median (ms) | p95 (ms) |
+| ---: | --- | ---: | ---: |
+| 1 | auto (ggml) | 3.760 | 4.431 |
+| 2 | specialized | 2.386 | 2.498 |
+| 3 | specialized | 2.382 | 2.523 |
+| 4 | auto (ggml) | 3.895 | 4.445 |
+
+All 120 timed calls in each series matched the FP32 reference and chose
+candidate 26. The specialized path met the 2.70 ms median budget twice.
+Its maximum absolute score error was 0.0000611 or less. The lower-bound
+ratio remains unverified. Reproduce with `--mode auto` and `--mode specialized`.
+[Raw samples and build flags](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-ff59d7a.json)
+include both controls.
