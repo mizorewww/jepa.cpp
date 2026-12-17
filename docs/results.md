@@ -52,7 +52,8 @@ contains four independent runs of the [Metal profiler](development/index.md#time
 at `ed03d1a`. Each column summarizes the four process statistics by
 their median. Units are microseconds per dispatch, measured in a serial
 batch of 32 on resident FP32 fixtures. The synthetic fixtures exercise
-the shapes used by the specialized scorer.
+the shapes used by the specialized scorer. This 12-case archive
+predates the separate `prepare` case added at `de9a1a0`.
 
 | Operation | Rows | Parts | Median (µs) | p95 (µs) |
 | --- | ---: | ---: | ---: | ---: |
