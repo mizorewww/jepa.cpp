@@ -519,6 +519,45 @@ if packed["libjepa_sha256"] != shifted["libjepa_sha256"]:
     raise AssertionError("Metal experiments must share the intermediate library")
 
 
+def check_query_schedules():
+    before, after = "09710a3", "d9d97f9"
+    base, compact = check_metal_transition("queries", before, after, 118, 118)
+    check_pairs("m3-max-metal", "queriesreverse", after, before)
+    check_pairs("m3-max-metal", "queriestimed", before, after)
+    results = bench / "results"
+    for label in ("queries", "queriesreverse", "queriestimed"):
+        for ref in (base, compact):
+            rev = ref["revision"]
+            path = results / f"m3-max-metal-{label}-{rev}.json"
+            record = json.loads(path.read_text())
+            timed = label == "queriestimed"
+            if (record["libjepa_sha256"] == ref["libjepa_sha256"]) == timed:
+                raise AssertionError("incorrect Metal timing binary")
+            for run in audit(record):
+                if run.get("metal_qkv_queries") != (4 if rev == after else None):
+                    raise AssertionError("wrong Metal projection schedule")
+                if ("metal_timing_ms" in run) != timed:
+                    raise AssertionError("wrong Metal instrumentation")
+
+    product = json.loads((results / f"apple-products-queries-{after}.json").read_text())
+    threshold, _ = limits(product, compact)
+    full = deepcopy(compact)
+    for run in full["series"]:
+        del run["metal_qkv_queries"]
+    old, _ = limits(product, full)
+    if not math.isclose(threshold / old, 1_752_334_336 / 1_785_888_768):
+        raise AssertionError("incorrect compact projection bound")
+    full["series"][0]["metal_qkv_queries"] = 4
+    try:
+        limits(product, full)
+    except ValueError:
+        return
+    raise AssertionError("accepted mixed Metal projection counts")
+
+
+check_query_schedules()
+
+
 def check_apple_cpu_pair(label, old, new, previous):
     results = bench / "results"
     after = check_pairs("m3-max-cpu", label, old, new)
