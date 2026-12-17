@@ -442,20 +442,27 @@ def check_zen_panels():
     original = json.loads((results / f"zen4-cpu-{before}.json").read_text())
     if old["libjepa_sha256"] != original["libjepa_sha256"] or old["affinity"] != "0-7":
         raise AssertionError("incorrect Zen 4 baseline or affinity")
-    sustained = json.loads((results / "sustained/zen4-panels.json").read_text())
+    # Zen 4 includes an initial diagnostic before the paired sequence.
+    check_sustained("zen4-panels", old, new, diagnostic=True)
+
+
+def check_sustained(label, old, new, *, diagnostic=False):
+    path = bench / "results" / "sustained" / f"{label}.json"
+    sustained = json.loads(path.read_text())
     for key in old.keys() - {"revision", "libjepa_sha256", "target_ms", "series"}:
         if sustained[key] != old[key] or sustained[key] != new[key]:
             raise AssertionError(f"mismatched sustained measurement {key}")
     runs = sustained["series"]
-    # One initial diagnostic, then A B B A and B A A B. Keep the warm
-    # challenge at 120 calls and verify these longer runs separately.
-    expected = [new, old, new, new, old, new, old, old, new]
+    # Keep the challenge at 120 calls and audit these longer runs separately.
+    expected = ([new] if diagnostic else []) + [(old, new)[i] for i in ORDER]
     if len(runs) != len(expected) or sustained["calls_per_process"] != 1920:
         raise AssertionError("incomplete sustained campaign")
     for index, (run, source) in enumerate(zip(runs, expected)):
         values = run["samples_ms"]
         if (
             run["order"] != index
+            or not math.isfinite(run["first_ms"])
+            or run["first_ms"] <= 0
             or run["revision"] != source["revision"]
             or run["libjepa_sha256"] != source["libjepa_sha256"]
             or run["best"] != 26
@@ -465,7 +472,7 @@ def check_zen_panels():
             or not math.isclose(statistics.median(values), run["median_ms"], abs_tol=1e-6)
             or not math.isclose(sorted(values)[1823], run["p95_ms"], abs_tol=1e-6)
         ):
-            raise AssertionError(f"invalid sustained Zen 4 run {index}")
+            raise AssertionError(f"invalid sustained {label} run {index}")
 
 
 def check_clock_windows():
@@ -615,7 +622,8 @@ def check_metal_series(label, old, new, *, queue=False):
 def check_metal_prefix():
     old, new = "7f966cd", "7531558"
     _, compact = check_metal_series("mtlprefix", old, new)
-    queue_base, _ = check_metal_series("queue", "957c09e", "9239b8a", queue=True)
+    queue_base, queue = check_metal_series("queue", "957c09e", "9239b8a", queue=True)
+    check_sustained("m3-max-metal-queue", queue_base, queue)
     if queue_base["libjepa_sha256"] != compact["libjepa_sha256"]:
         raise AssertionError("queue baseline must match the shared MLP library")
     path = bench / "results" / f"apple-products-mtlprefix-{new}.json"
@@ -740,9 +748,15 @@ normalized = check_apple_cpu_pair("norm64", "93193f5", "5a88aa6", queue_score)
 original = check_apple_cpu_pair("norm64rev", "5a88aa6", "93193f5", normalized)
 if original["libjepa_sha256"] != queue_score["libjepa_sha256"]:
     raise AssertionError("incorrect reverse normalization baseline")
-for record in (original, normalized):
+check_sustained("m3-max-cpu-norm64", original, normalized)
+interleaved = check_apple_cpu_pair("chains", "ebae283", "6f5429d", normalized)
+baseline_chains = check_apple_cpu_pair("chainsrev", "6f5429d", "ebae283", interleaved)
+if baseline_chains["libjepa_sha256"] != normalized["libjepa_sha256"]:
+    raise AssertionError("incorrect reverse GELU baseline")
+check_sustained("m3-max-cpu-chains", baseline_chains, interleaved)
+for record in (original, normalized, baseline_chains, interleaved):
     if any(run.get("apple_prefix_rows") != [[18, 20], [33, 36]] for run in audit(record)):
-        raise AssertionError("incorrect normalization schedule")
+        raise AssertionError("incorrect four-worker prefix schedule")
 
 
 def check_repeated_products():
