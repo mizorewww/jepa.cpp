@@ -61,6 +61,27 @@ def check_metal_timings():
 check_metal_timings()
 
 
+def check_metal_comparisons():
+    a, b = "specialized", "persistent"
+    order = [a, b, b, a, b, a, a, b]
+    for rev, width in (("58c4b92", 3), ("90771d8", 5)):
+        path = bench / "results" / f"m3-max-metal-timing-{rev}.json"
+        data = json.loads(path.read_text())
+        runs = audit(data)
+        if data["revision"] != rev or [r["mode"] for r in runs] != order:
+            raise AssertionError("incorrect Metal timing comparison")
+        for run in runs:
+            if len(run["metal_timing_ms"][0]) != width:
+                raise AssertionError("missing Metal timing columns")
+            if run["mode"] == "specialized" and run["metal_indirect_commands"] != 118:
+                raise AssertionError("expected recorded score")
+        if len({tuple(run["samples_ms"]) for run in runs}) != 8:
+            raise AssertionError("duplicate Metal timing series")
+
+
+check_metal_comparisons()
+
+
 seen = set()
 for path in sorted((bench / "results").glob("*.json")):
     data = json.loads(path.read_text())
