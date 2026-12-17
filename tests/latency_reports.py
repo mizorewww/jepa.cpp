@@ -301,6 +301,41 @@ check_gpu_pair("cuda", "4090-laptop", "frames", "6c1f09e", "0c03bd3")
 check_gpu_pair("hip", "z1-extreme", "verify", "ecd0e95", "6c1f09e")
 
 
+def check_zen_panels():
+    results = bench / "results"
+    before, after = "beadd36", "d44d971"
+    new = check_pairs("zen4-cpu", "panels", before, after)
+    old = json.loads((results / f"zen4-cpu-panels-{before}.json").read_text())
+    original = json.loads((results / f"zen4-cpu-{before}.json").read_text())
+    if old["libjepa_sha256"] != original["libjepa_sha256"] or old["affinity"] != "0-7":
+        raise AssertionError("incorrect Zen 4 baseline or affinity")
+    sustained = json.loads((results / "sustained/zen4-panels.json").read_text())
+    for key in old.keys() - {"revision", "libjepa_sha256", "target_ms", "series"}:
+        if sustained[key] != old[key] or sustained[key] != new[key]:
+            raise AssertionError(f"mismatched sustained measurement {key}")
+    runs = sustained["series"]
+    # One initial diagnostic, then A B B A and B A A B. Keep the warm
+    # challenge at 120 calls and verify these longer runs separately.
+    expected = [new, old, new, new, old, new, old, old, new]
+    if len(runs) != len(expected) or sustained["calls_per_process"] != 1920:
+        raise AssertionError("incomplete sustained campaign")
+    for index, (run, source) in enumerate(zip(runs, expected)):
+        values = run["samples_ms"]
+        if (
+            run["order"] != index
+            or run["revision"] != source["revision"]
+            or run["libjepa_sha256"] != source["libjepa_sha256"]
+            or run["best"] != 26
+            or not 0 <= run["max_abs"] <= 1e-4
+            or len(values) != 1920
+            or not all(math.isfinite(x) and x > 0 for x in values)
+            or not math.isclose(statistics.median(values), run["median_ms"], abs_tol=1e-6)
+            or not math.isclose(sorted(values)[1823], run["p95_ms"], abs_tol=1e-6)
+        ):
+            raise AssertionError(f"invalid sustained Zen 4 run {index}")
+
+
+check_zen_panels()
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")
 check_pairs("m3-max-metal", "split", "14b9bab", "9ee6603")
