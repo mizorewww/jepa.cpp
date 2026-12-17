@@ -349,6 +349,40 @@ observations leave the larger between-session change unexplained.
 Every run selected candidate 26. Maximum absolute errors remained
 0.00008392334 on CUDA and 0.000061035156 on ROCm.
 
+### Consecutive short runs and prior GPU work
+
+A separate session reused the exact `390cb5b` executables and libraries.
+We ran four short ROCm processes, then four short CUDA processes.
+Finally we ran four CUDA cycles, each with 1,920 calls followed by
+120 calls in a fresh process. The usual first call and three warmups
+are excluded throughout. Rows pool the four processes in each group.
+
+| Backend and archive | Calls | Median (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| ROCm `short4` | 480 | 1.612927 | 3.466741 |
+| CUDA `short4` | 480 | 0.379365 | 0.379896 |
+| CUDA `sustained/after1920` | 7,680 | 0.322169 | 0.333099 |
+| CUDA `after1920` | 480 | 0.305508 | 0.320445 |
+
+All four consecutive CUDA short medians exceeded 0.35 ms. All four
+sustained and subsequent short medians met it. The SM clock read
+2,340 MHz after each long process. We did not measure in-flight clocks.
+This comparison uses the same code throughout and cannot establish a
+kernel speedup. Every process returned candidate 26 and checked all
+64 costs. Maximum absolute errors were 0.00008392334 on CUDA and
+0.000061035156 on ROCm.
+
+Independent FP32 products from the same builds put the necessary
+1.5× thresholds at most at 0.117622 ms for CUDA and 1.401178 ms for
+ROCm. Even the fastest process medians exceed these thresholds.
+
+```sh
+python bench/compute_gap.py bench/results/cuda-products-short4-390cb5b.json \
+    bench/results/4090-laptop-after1920-390cb5b.json
+python bench/compute_gap.py bench/results/hip-products-short4-390cb5b.json \
+    bench/results/z1-extreme-short4-390cb5b.json
+```
+
 ## Shared GPU action tile
 
 At `3647a67`, CUDA and HIP pack both history actions into

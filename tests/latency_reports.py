@@ -847,6 +847,34 @@ check_gpu_duration("3647a67")
 check_gpu_duration("390cb5b")
 
 
+def check_gpu_short_runs():
+    results = bench / "results"
+    for target, backend in (("4090-laptop", "cuda"), ("z1-extreme", "hip")):
+        baseline = json.loads((results / f"{target}-duration-390cb5b.json").read_text())
+        probe = json.loads((results / f"{backend}-products-short4-390cb5b.json").read_text())
+        for tag in (("short4", "after1920") if backend == "cuda" else ("short4",)):
+            name = f"{target}-{tag}-390cb5b.json"
+            score = json.loads((results / name).read_text())
+            if any(score[key] != baseline[key] for key in baseline.keys() - {"series"}):
+                raise AssertionError("short run reference build mismatch")
+            if [r["order"] for r in audit(score)] != [1, 2, 3, 4]:
+                raise AssertionError("incorrect short run order")
+            for run in score["series"]:
+                for key in ("mode", "gpu_action_rows", "gpu_mlp_rows", f"{backend}_qkv_queries"):
+                    if run[key] != baseline["series"][0][key]:
+                        raise AssertionError("short run schedule changed")
+            limits(probe, score)
+            if tag == "after1920":
+                long = json.loads((results / "sustained" / name).read_text())
+                for key in score.keys() - {"series", "revision", "target_ms", "libjepa_sha256"}:
+                    if long[key] != score[key]:
+                        raise AssertionError("preceding score build changed")
+                audit_sustained_runs(name, long, [score] * 4)
+
+
+check_gpu_short_runs()
+
+
 def check_hip_rebuild():
     results = bench / "results"
     control = json.loads((results / "sustained/z1-extreme-rebuild-390cb5b.json").read_text())
