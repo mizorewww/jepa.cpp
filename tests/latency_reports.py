@@ -4,6 +4,7 @@ import json
 import math
 import statistics
 import sys
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -11,6 +12,7 @@ bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
 from compare_v1 import compare
 from compute_gap import limits
+from gpu_pair import ORDER, identities
 from report import PROFILE, audit, check_challenge
 
 
@@ -242,6 +244,62 @@ for backend, target in (("hip", "z1-extreme"), ("cuda", "4090-laptop")):
     order = [backend, backend + "-packed", backend + "-tiled"] * 4 + [backend + "-wide"] * 2
     if [r["target"] for r in products["series"]] != order:
         raise AssertionError("incorrect product order for the MLP tile comparison")
+
+def check_pair_inputs():
+    with tempfile.TemporaryDirectory() as tmp:
+        a, b = [Path(tmp) / name for name in ("before", "after")]
+        for root in (a, b):
+            root.mkdir()
+            for name in ("jepa-bench", "libjepa.so", "test-gpu-projection", "CMakeCache.txt"):
+                (root / name).write_bytes(b"same")
+        (b / "jepa-gpu-product").write_bytes(b"probe")
+        for library, executable in ((b"same", b"same"), (b"new", b"different")):
+            (b / "libjepa.so").write_bytes(library)
+            (b / "jepa-bench").write_bytes(executable)
+            try:
+                identities([a, b])
+            except ValueError:
+                continue
+            raise AssertionError("accepted stale libraries or a different benchmark")
+        (b / "jepa-bench").write_bytes(b"same")
+        identities([a, b])
+
+
+def check_gpu_pair(backend, target, label, before, after):
+    results = bench / "results"
+
+    def read(name):
+        return json.loads((results / f"{name}.json").read_text())
+
+    candidate = check_pairs(target, label, before, after)
+    baseline = read(f"{target}-{label}-{before}")
+    products = read(f"{backend}-products-{label}-{after}")
+    expected = [backend, backend + "-packed", backend + "-tiled"] * 4 + [backend + "-wide"] * 2
+    if [r["target"] for r in products["series"]] != expected:
+        raise AssertionError("incorrect paired product order")
+    for score in (baseline, candidate):
+        rev = score["revision"]
+        check_gpu_events(backend, f"{label}-{rev}", score, wide=True)
+        events = read(f"{backend}-kernels-{label}-{rev}")
+        if not 0 <= events["max_abs"] <= 2e-5 or events["device"] != score["device"]:
+            raise AssertionError("unexpected projection error or device")
+        if backend == "cuda" and any(r["post_sm_mhz"] <= 0 for r in score["series"]):
+            raise AssertionError("missing post-run clock")
+        if score is baseline or backend == "hip":
+            # The rerun must use the binaries from the earlier MLP tile experiment.
+            for current, name in ((score, target), (events, f"{backend}-kernels")):
+                original = read(f"{name}-rows-{rev}")
+                for key in ("executable_sha256", "libjepa_sha256", "build"):
+                    if original.get(key) != current.get(key):
+                        raise AssertionError(f"mismatched {name} rerun at {rev}")
+
+
+check_pair_inputs()
+if ORDER != (0, 1, 1, 0, 1, 0, 0, 1):
+    raise AssertionError("paired runner changed the archived experiment order")
+check_gpu_pair("cuda", "4090-laptop", "frames", "6c1f09e", "0c03bd3")
+check_gpu_pair("hip", "z1-extreme", "verify", "ecd0e95", "6c1f09e")
+
 
 for target in ("m3-max-cpu", "zen4-cpu"):
     check_pairs(target, "reuse", "f9e32bd", "5975bbb")
