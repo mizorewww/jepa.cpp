@@ -95,9 +95,12 @@ inline void affine4(const float *const *x, float *out, const float *const *mod, 
     auto inv =
         vdivq_f32(vdupq_n_f32(1.f),
                   vsqrtq_f32(vfmaq_n_f32(vdupq_n_f32(Modulate ? 1e-6f : 1e-5f), var, 1.f / 64)));
+    // Visit the same four channels in each row before advancing. Each
+    // store follows its own input load, including the in-place second pass.
+#pragma clang loop unroll(disable)
+    for (int k = 0; k < 64; k += 4) {
 #pragma clang loop unroll(full)
-    for (int r = 0; r < 4; r++) {
-        for (int k = 0; k < 64; k += 4) {
+        for (int r = 0; r < 4; r++) {
             float32x4_t z = vmulq_n_f32(vld1q_f32(x[r] + k) - m[r], inv[r]);
             auto scale = Modulate ? vaddq_f32(vdupq_n_f32(1.f), vld1q_f32(mod[r] + k + 64))
                                   : vld1q_f32(norm.weight + k);
