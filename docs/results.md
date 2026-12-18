@@ -37,6 +37,46 @@ pairs per step. The x86 runtime library is byte-identical to the
 previous challenge. Linux used one updated benchmark executable
 across the three builds. No power profile or clock setting changed.
 
+## Zen 4 MLP contraction length
+
+Keeping partial sums in registers for 256 hidden channels reduced
+aggregate user cycles in all eight pairs, yet **increased sustained
+latency in all eight**. Revision `940bce4` restored the 64-channel
+loop. Revision `a3db8b2` had grouped four 64-channel expansions in
+the existing KV scratch area, keeping FP32 accumulation order and the
+same 2,310,144-byte allocation. Two-model replay matched across 56
+score and plan arrays at 1, 2, 4 and 8 workers.
+
+The [paired CPU experiment](performance.md#paired-cpu-measurements)
+used the 30-epoch LeWM Toy Square synchronous strict FP32 score at
+S64 H3 K8 D64. Both builds selected candidate 26 with maximum absolute
+cost error 6.104 × 10⁻⁵ rounded up. Values are pooled median / p95 in ms.
+
+| Phase | Calls per build | [64 channels](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-contraction-b7b7314.json) | [256 channels](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-contraction-a3db8b2.json) | 256-channel median wins |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 960 | 2.683050 / 2.758079 | 2.711843 / 2.754833 | 2/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-contraction.json) | 15,360 | 2.725712 / 2.776791 | 2.743681 / 2.795567 | 0/8 |
+
+In separate counter processes the median team total fell from
+[57,574,713.5](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-contraction-b7b7314.json)
+to [57,089,459](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-contraction-a3db8b2.json)
+user cycles. Median user cycles per running ns also fell from 2.67108
+to 2.64788. Counters cannot establish why the wall times changed.
+
+The [isolated MLP profiles](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/x86-mlp-contraction.json)
+used CPU 0 and `test-projection --profile` in ABBA order, 20 warmups
+and 201 samples per shape per process. The historical harness aligned
+the weights only. Median time fell from 29.785 to 28.894 µs for eight
+rows and from 88.496 to 86.392 µs for 24 rows. Both builds passed the
+FP64 reference check. Run the following after 4,800 control calls on
+CPUs 0–7 with a shared benchmark executable and GCC 16.2.1.
+
+```sh
+taskset -c 0-7 python bench/cpu_pair.py zen4-cpu model.gguf reference64.bin cpu-out \
+    --before b7b7314 build-before --after a3db8b2 build-after \
+    --name contraction --compiler 'GCC 16.2.1' --team-cycles
+```
+
 ## Zen 4 cycles during continuous scoring
 
 The first three windows of [run A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cycles/zen4-cpu-bdc2f07-a.json)

@@ -1308,6 +1308,33 @@ def check_cpu_storage(target, records):
             raise AssertionError("incorrect CPU workspace footprint or dispatch")
 
 
+def check_mlp_contraction():
+    data = json.loads((bench / "results/x86-mlp-contraction.json").read_text())
+    if (data["target"], data["affinity"], data["warmup"]) != ("zen4-cpu", "0", 20):
+        raise AssertionError("unexpected MLP kernel setup")
+    binaries = {}
+    unique = set()
+    order = ["b7b7314", "a3db8b2", "a3db8b2", "b7b7314"]
+    for revision, process in zip(order, data["processes"], strict=True):
+        digest = process["executable_sha256"]
+        if (process["revision"] != revision or not 0 <= process["max_abs"] <= 5e-5
+                or binaries.setdefault(revision, digest) != digest):
+            raise AssertionError("MLP contraction build or correctness changed")
+        for rows, record in zip((8, 24, 12, 18, 10, 17), process["series"], strict=True):
+            samples = record["samples_us"]
+            if (record["kernel"] != "avx512_mlp" or record["rows"] != rows
+                    or len(samples) != 201 or any(not math.isfinite(x) or x <= 0 for x in samples)
+                    or record["median_us"] != statistics.median(samples)
+                    or record["p95_us"] != sorted(samples)[190]):
+                raise AssertionError("invalid MLP contraction kernel profile")
+            unique.add(tuple(samples))
+    if len(set(binaries.values())) != 2 or len(unique) != 24:
+        raise AssertionError("duplicate MLP contraction builds or results")
+
+
+check_mlp_contraction()
+
+
 def check_dot64_events():
     results = bench / "results"
     report = json.loads((results / "x86-attention-dot64.json").read_text())
@@ -1429,7 +1456,7 @@ def check_cpu_workspace(target, experiment, revisions):
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
-                shared = experiment in ("coordinate", "compactloop", "dot64") or (experiment == "kvshare" and index == 1)
+                shared = experiment in ("coordinate", "compactloop", "dot64", "contraction") or (experiment == "kvshare" and index == 1)
                 if ("avx512_kv_rows" in row) != shared:
                     raise AssertionError("incorrect Zen 4 KV trace")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
@@ -1449,10 +1476,11 @@ def check_cpu_workspace(target, experiment, revisions):
         if any(schedule(row) != reference for record in records for row in audit(record)):
             raise AssertionError("final history shift changed CPU dispatch or workspace")
         check_paired_duration(label, *records)
-    elif experiment in ("coordinate", "compactloop", "dot64", "arena"):
-        if experiment == "arena":
+    elif experiment in ("coordinate", "compactloop", "dot64", "arena", "contraction"):
+        if experiment in ("arena", "contraction"):
             backend = "cpu" if target == "zen4-cpu" else "apple"
-            path = results / f"challenge/0d417fb/{backend}/{target}.json"
+            control = "b612f3c" if experiment == "contraction" else "0d417fb"
+            path = results / f"challenge/{control}/{backend}/{target}.json"
             archive = json.loads(path.read_text())
             original = archive | archive["series"][0]
             if any(record["compiler"] != archive["compiler"] for record in records):
@@ -1547,6 +1575,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
 
 check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
 check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
+check_cpu_workspace("zen4-cpu", "contraction", ("b7b7314", "a3db8b2"))
 check_cpu_workspace("zen4-cpu", "compactloop", ("c9e6ab2", "a9272e4"))
 check_cpu_workspace("zen4-cpu", "dot64", ("8f5fc4d", "fc2e48f"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
