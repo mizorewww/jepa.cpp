@@ -1,5 +1,8 @@
 #pragma once
 #include "projection.cuh"
+#if !defined(__HIPCC__) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+#include <cuda_pipeline.h>
+#endif
 
 namespace jepa::kernels::gpu {
 // One thread per (hidden, channel) pair. Pack the two FP32 matrices once
@@ -50,19 +53,43 @@ __device__ __forceinline__ void direct_product(const float *__restrict__ weights
     }
 }
 #else
-// Load a depth x 64 panel. Each thread accumulates the same thread_rows x 4 output
-// patch at every step. The caller synchronizes before reusing scratch.
-template <bool interleaved = false>
-__device__ __forceinline__ void product(const float *weights, float (&b)[depth][width],
-                                        const float (*a)[rows + 4], float (&acc)[thread_rows][4]) {
-    const int tid = threadIdx.x;
+// Both packed matrices and shared slots are 16-byte aligned. Each lane
+// copies two disjoint float4 vectors from a contiguous [16,64] panel.
+using weight_tile = float[depth][width];
+__device__ __forceinline__ void stage_weights(const float *weights, weight_tile &tile) {
 #pragma unroll
     for (int p = 0; p < depth * width / (threads * 4); ++p) {
-        const int offset = (tid + p * threads) * 4;
-        *reinterpret_cast<float4 *>(&b[offset / width][offset % width]) =
-            *reinterpret_cast<const float4 *>(weights + offset);
+        const int offset = (threadIdx.x + p * threads) * 4;
+        float *dst = &tile[offset / width][offset % width];
+#if __CUDA_ARCH__ >= 800
+        __pipeline_memcpy_async(dst, weights + offset, 16);
+#else
+        *reinterpret_cast<float4 *>(dst) = *reinterpret_cast<const float4 *>(weights + offset);
+#endif
     }
+#if __CUDA_ARCH__ >= 800
+    __pipeline_commit();
+#endif
+}
+
+// A block barrier publishes the current panel and retires every read of
+// the opposite slot before it is reused. Overlap the next copy with the
+// current FP32 product on SM 80+. Keep synchronous loads on older GPUs.
+template <bool interleaved = false>
+__device__ __forceinline__ void product(const float *weights, const float *next,
+                                        weight_tile (&tiles)[stages], int slot,
+                                        const float (*a)[rows + 4], float (&acc)[thread_rows][4]) {
+    const int tid = threadIdx.x;
+    const auto &b = tiles[slot];
+#if __CUDA_ARCH__ >= 800
+    __pipeline_wait_prior(0);
     __syncthreads();
+    if (next)
+        stage_weights(next, tiles[1 - slot]);
+#else
+    stage_weights(weights, tiles[slot]);
+    __syncthreads();
+#endif
     const int r = tid / 16 * thread_rows, c = tid % 16 * 4;
 #pragma unroll
     for (int j = 0; j < depth; ++j)
@@ -118,6 +145,9 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
     for (int panel = 0; panel < panels; ++panel) {
         const int col0 = (split * panels + panel) * width;
         float acc[thread_rows][4] = {};
+#if !defined(__HIPCC__) && __CUDA_ARCH__ >= 800
+        stage_weights(up + col0 * width, b[0]);
+#endif
 #pragma unroll
         for (int k = 0; k < width; k += depth) {
             const int slot = k / depth % stages;
@@ -138,7 +168,10 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             __syncthreads();
             direct_product<false>(up + (col0 + k) * width, a[slot], acc);
 #else
-            product(up + (col0 + k) * width, b[slot], a[slot], acc);
+            // The last expansion slice starts the first contraction load.
+            const float *weights = up + (col0 + k) * width;
+            const float *next = k + depth < width ? weights + depth * width : down + col0 * width;
+            product(weights, next, b, slot, a[slot], acc);
 #endif
         }
 #ifndef __HIPCC__
@@ -181,7 +214,9 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             direct_product<true>(down + (col0 + k) * width, hidden + k / 4, sums);
 #else
             const int slot = k / depth % stages;
-            product<true>(down + (col0 + k) * width, b[slot], hidden + k / 4, sums);
+            const float *weights = down + (col0 + k) * width;
+            const float *next = k + depth < width ? weights + depth * width : nullptr;
+            product<true>(weights, next, b, slot, hidden + k / 4, sums);
 #endif
         }
     }
