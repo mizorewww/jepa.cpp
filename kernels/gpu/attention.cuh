@@ -15,7 +15,9 @@ __device__ __forceinline__ float sum32(float x) {
 }
 
 // One logical warp computes a 64-wide head. Each pointer includes the
-// lane offset. Keys and values span three frames at the specified stride.
+// lane offset. The first query copies V directly. For the other queries
+// t is warp-uniform (1 or 2). Skip future frames in both FP32 reductions
+// so a masked non-finite value cannot enter the result as 0 * NaN.
 template <int stride>
 __device__ __forceinline__ void mix(const float *q, const float *keys, const float *values, int t,
                                     float *out) {
@@ -23,14 +25,17 @@ __device__ __forceinline__ void mix(const float *q, const float *keys, const flo
     float scores[3], top = -INFINITY;
 #pragma unroll
     for (int j = 0; j < H; ++j) {
+        if (j > t)
+            break;
         const float *key = keys + j * stride;
-        const float val = sum32(q[0] * key[0] + q[32] * key[32]) * .125f;
-        scores[j] = j <= t ? val : -INFINITY;
+        scores[j] = sum32(q[0] * key[0] + q[32] * key[32]) * .125f;
         top = fmaxf(top, scores[j]);
     }
     float a = 0, b = 0, total = 0;
 #pragma unroll
     for (int j = 0; j < H; ++j) {
+        if (j > t)
+            break;
         const float p = expf(scores[j] - top);
         const float *v = values + j * stride;
         a += p * v[0];

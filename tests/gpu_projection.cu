@@ -10,10 +10,8 @@
 #include <string>
 #include <vector>
 
-#ifndef __HIPCC__
-#include "../kernels/gpu/attention.cuh"
-#endif
 #include "../kernels/gpu/actions.cuh"
+#include "../kernels/gpu/attention.cuh"
 #include "../kernels/gpu/mlp.cuh"
 #include "../kernels/gpu/projection.cuh"
 
@@ -54,6 +52,29 @@ struct device_buffer {
                   "Memcpy D2H");
     }
 };
+
+// The middle query must not read a masked future value, even when it is
+// non-finite. A zero probability multiplied by NaN still produces NaN.
+__global__ void middle_query(const float *keys, const float *values, float *out) {
+    const int lane = threadIdx.x;
+    jepa::kernels::gpu::mix<D>(keys + lane, keys + lane, values + lane, 1, out + lane);
+}
+
+void check_causal_mask() {
+    std::vector<float> keys(H * D, 0.f), values(H * D, kNan), result(D);
+    std::fill_n(keys.data() + 2 * D, D, kNan);
+    std::fill_n(values.data(), D, 1.f);
+    std::fill_n(values.data() + D, D, 3.f);
+    device_buffer k(H * D), v(H * D), output(D);
+    k.upload(keys);
+    v.upload(values);
+    middle_query<<<1, 32>>>(k.ptr, v.ptr, output.ptr);
+    check(GPU(GetLastError)(), "middle_query");
+    output.download(result);
+    for (float x : result)
+        if (x != 2.f)
+            throw std::runtime_error("masked frame affected the middle query");
+}
 
 std::vector<float> fill(std::size_t n, double limit, std::uint64_t &state) {
     std::vector<float> v(n);
@@ -436,6 +457,8 @@ int main(int argc, char **argv) {
             return 1;
         }
         check(GPU(SetDevice)(0), "SetDevice");
+        if (argc == 1)
+            check_causal_mask();
 
         std::uint64_t state = 0x4a455041475055ULL;
         double worst = 0.0;
