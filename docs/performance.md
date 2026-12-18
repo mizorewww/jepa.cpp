@@ -1051,6 +1051,56 @@ Use these counts only for the eight-worker trace. Other supported worker
 counts share past actions but retain full per-candidate projection
 and MLP rows.
 
+## Reproduce the five-device challenge
+
+Use `bench/challenge.py` from `59f7346` or later with the builds of the
+scoring revision you want to measure. Use shared Release libraries,
+enable product tools, and export the frozen checkpoint and 64-cost
+reference paths as `MODEL` and `REFERENCE`. The revision argument labels
+the binaries. Build from that commit before collecting. The harness
+checks the loaded library and records its digest, but cannot infer a
+source commit from a binary. Supply the actual compiler descriptions.
+
+Run the three Linux commands sequentially in their corresponding SDK
+environments. On the Z1 Extreme host, CPUs 0–7 select one logical CPU
+on each of eight physical cores. Run the Apple command on the M3 Max
+with both Apple CPU and Metal enabled in the same build.
+
+```sh
+rev=0d417fb
+out="results/$rev"
+taskset -c 0-7 python bench/challenge.py "$out" "$rev" cpu build-cpu "$MODEL" "$REFERENCE" --compiler "$CPU_CC"
+taskset -c 0-7 python bench/challenge.py "$out" "$rev" cuda build-cuda "$MODEL" "$REFERENCE" --compiler "$CUDA_CC"
+taskset -c 0-7 python bench/challenge.py "$out" "$rev" hip build-hip "$MODEL" "$REFERENCE" --compiler "$HIP_CC"
+python bench/challenge.py "$out" "$rev" apple build-apple "$MODEL" "$REFERENCE" --compiler "$APPLE_CC"
+```
+
+Each collector writes a new backend directory. Combine the four
+directories under one root without renaming files. To audit the
+[published run](results.md#five-device-challenge-at-0d417fb), use
+
+```sh
+out=bench/results/challenge/0d417fb
+python bench/challenge.py "$out" 0d417fb check
+python bench/challenge.py "$out" 0d417fb check --require-latency
+```
+
+The first command verifies consistency and reports measured misses.
+The second also requires four passing warm process medians and one
+passing continuous median per target. It exits with an error for Zen 4
+in this archive. Initial results, p95 and individual windows are separate
+diagnostics. The latency check makes no claim about the 1.5× compute goal.
+
+Each device runs one initial 120-call process. Zen 4 then runs three
+additional 120-call warmup processes. Each GPU runs its default product
+probe. The Apple probe measures both CPU and Metal before each target.
+Four fresh 120-call processes follow, then one 7,680-call process without
+an intervening cooldown. Each process records setup and first-call
+timing separately and discards three warmup calls before measuring.
+CUDA and HIP complete the packed, tiled and wide probes, then repeat
+all four product modes. Running the continuous phase after these short
+scores changes the starting conditions relative to an isolated long run.
+
 ## Audit recorded timings
 
 Run `python tests/latency_reports.py` to check the committed FP32 archives for

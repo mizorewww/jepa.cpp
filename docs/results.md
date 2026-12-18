@@ -5,6 +5,54 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device challenge at 0d417fb
+
+All 20 warm process medians passed. Four of five continuous medians
+passed. Zen 4 crossed 2.60 ms during the third 960-call window and
+remained above it. CUDA missed the initial median target and the
+first continuous window. ROCm short-run p95 exceeded 2.70 ms.
+
+The [challenge archive](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb)
+uses one scoring revision, LeWM trained for 30 epochs on Toy Square,
+strict FP32, S64 H3 K8 D64. Timing includes synchronization, input
+transfers and all 64 returned costs. Every process selected candidate
+26. Maximum absolute cost error was 8.392334 × 10⁻⁵. See the
+[collection order and checks](performance.md#reproduce-the-five-device-challenge).
+
+All times are ms. The first column of measurements is the median of
+120 timed calls in the initial process. Warm columns take the median
+of each statistic across four new processes. Continuous statistics
+cover all 7,680 calls. Windows count passing medians out of eight.
+
+| Device | Initial | Warm median / p95 | Continuous median / p95 | Windows | Goal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [CUDA](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb/cuda) | 0.365550 | 0.296718 / 0.301837 | 0.313148 / 0.363250 | 7/8 | 0.35 |
+| [ROCm](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb/hip) | 1.481555 | 1.488014 / 3.045618 | 1.607678 / 1.627094 | 8/8 | 2.70 |
+| [Metal](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb/apple) | 0.750042 | 0.704583 / 0.899854 | 0.737625 / 0.857958 | 8/8 | 1.50 |
+| [M3 Max CPU, four workers](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb/apple) | 1.543000 | 1.545177 / 1.614146 | 1.541458 / 1.609333 | 8/8 | 2.70 |
+| [Zen 4 CPU, eight workers](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/0d417fb/cpu) | 2.302312 | 2.299502 / 2.342166 | 2.691666 / 2.733543 | 2/8 | 2.60 |
+
+### Compute gap in the same run
+
+The [independent product probes](performance.md#check-compute-gap-evidence)
+give **necessary** latency ceilings. A measured product rate is a lower
+bound on possible throughput. The dense work divided by that rate is
+therefore an upper bound on the compute floor. Faster probes can tighten
+these limits. For Zen 4 the calculation instead uses the
+[conditional eight-core peak](#a-conditional-ceiling-for-zen-4)
+and [1,603,948,544 dense FLOPs](performance.md#native-scorer-work-counts).
+
+| Device | Necessary latency for 1.5× (ms) | Continuous median / compute floor |
+| --- | ---: | ---: |
+| CUDA | 0.117511 | ≥ 3.997× |
+| ROCm | 1.418905 | ≥ 1.699× |
+| Metal | 0.599514 | ≥ 1.845× |
+| M3 Max CPU | 1.445693 | ≥ 1.599× |
+| Zen 4 CPU | 1.830211 | 2.206× conditional |
+
+None of these five continuous runs meets the 1.5× dense compute goal.
+The separate single-worker Zen 4 result uses a different worker count.
+
 ## Zen 4 compact attention
 
 At `fc2e48f`, the AVX-512 scorer widens two groups of eight FP32

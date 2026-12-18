@@ -89,32 +89,26 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-All five devices ran the specialized path from [one revision](https://mizorewww.github.io/jepa.cpp/results/#five-device-grouped-hip-recheck)
-at `6e4afa2`. Each process measures 120 synchronous FP32 calls on the
-same LeWM trained for 30 epochs on Toy Square. A call scores 64 candidate
-sequences of eight actions from three 64-channel states and returns all
-64 costs. Timing includes transfers and excludes image encoding and
-[outer planning](https://mizorewww.github.io/jepa.cpp/results/#closed-loop-cuda-and-rocm-planning).
+The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-0d417fb)
+at `0d417fb` passed all **20 warm process medians** and **four of five
+continuous medians**. Each synchronous FP32 call scores 64 sequences of
+eight actions from three 64-channel states and returns all 64 costs.
+The model is LeWM trained for 30 epochs on Toy Square. Timing includes
+transfers and excludes image encoding and [outer planning](https://mizorewww.github.io/jepa.cpp/results/#closed-loop-cuda-and-rocm-planning).
 
-| Device | Initial median (ms) | Warm median (ms) | Warm p95 (ms) | Target (ms) | Warm passes |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.373086](bench/results/4090-laptop-initial-6e4afa2.json) | [0.299430](bench/results/4090-laptop-6e4afa2.json) | 0.299988 | 0.35 | 4/4 |
-| Z1 Extreme ROCm | [1.512952](bench/results/z1-extreme-initial-6e4afa2.json) | [1.518181](bench/results/z1-extreme-6e4afa2.json) | 3.063198 | 2.70 | 4/4 |
-| M3 Max Metal | [0.747208](bench/results/m3-max-metal-initial-6e4afa2.json) | [0.730771](bench/results/m3-max-metal-6e4afa2.json) | 2.314958 | 1.50 | 4/4 |
-| M3 Max CPU, 4 workers | [1.554750](bench/results/m3-max-cpu-initial-6e4afa2.json) | [1.565656](bench/results/m3-max-cpu-6e4afa2.json) | 1.646312 | 2.70 | 4/4 |
-| Zen 4 CPU, 8 workers | [2.317287](bench/results/zen4-cpu-initial-6e4afa2.json) | [2.317776](bench/results/zen4-cpu-6e4afa2.json) | 2.340978 | 2.60 | 4/4 |
+| Device | Warm median (ms) | Continuous median (ms) | Continuous p95 (ms) | Target (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | [0.296718](bench/results/challenge/0d417fb/cuda/4090-laptop.json) | [0.313148](bench/results/challenge/0d417fb/cuda/4090-laptop-continuous.json) | 0.363250 | 0.35 |
+| Z1 Extreme ROCm | [1.488014](bench/results/challenge/0d417fb/hip/z1-extreme.json) | [1.607678](bench/results/challenge/0d417fb/hip/z1-extreme-continuous.json) | 1.627094 | 2.70 |
+| M3 Max Metal | [0.704583](bench/results/challenge/0d417fb/apple/m3-max-metal.json) | [0.737625](bench/results/challenge/0d417fb/apple/m3-max-metal-continuous.json) | 0.857958 | 1.50 |
+| M3 Max CPU, 4 workers | [1.545177](bench/results/challenge/0d417fb/apple/m3-max-cpu.json) | [1.541458](bench/results/challenge/0d417fb/apple/m3-max-cpu-continuous.json) | 1.609333 | 2.70 |
+| Zen 4 CPU, 8 workers | [2.299502](bench/results/challenge/0d417fb/cpu/zen4-cpu.json) | [2.691666](bench/results/challenge/0d417fb/cpu/zen4-cpu-continuous.json) | 2.733543 | 2.60 |
 
-**20 of 20 warm process medians passed.** The warm columns give the
-median of each statistic across four processes. CUDA missed its target
-in the separate initial process. ROCm and Metal exceeded their median
-budgets at p95. Zen 4 used one logical CPU per core and passed the short
-test. At `74e0afe`, two [7,680-call runs](https://mizorewww.github.io/jepa.cpp/results/#zen-4-power-and-clocks)
-exceeded 2.60 ms at 2.723 and 2.735 ms.
-
-In a [7,680-call check on all five devices](https://mizorewww.github.io/jepa.cpp/results/#continuous-scoring-on-five-devices)
-at `20609f2`, four full-process medians passed. Zen 4 rose from 2.314 ms
-in the first 960 calls to 2.724 ms in the last 960. Its overall median was
-2.704 ms. CUDA exceeded its median budget in the first window only.
+Warm latency is the median of four 120-call process medians. Continuous
+latency covers 7,680 calls in one process. Zen 4 exceeded 2.60 ms in
+the last six 960-call windows. CUDA exceeded 0.35 ms in the first window
+and the separate initial process. ROCm warm p95 was 3.046 ms.
+[Reproduce or audit these measurements](https://mizorewww.github.io/jepa.cpp/performance/#reproduce-the-five-device-challenge).
 
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
