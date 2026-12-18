@@ -5,6 +5,38 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Interleaved NEON conditioning
+
+On M3 Max, processing four channels across four rows before moving to
+the next channels reduced sustained median score time by 0.39%. The
+reduction order, worker schedule and 3,465,216-byte workspace stayed
+unchanged. Scores and four iterations of CEM and MPPI matched the old
+build byte for byte across 98 output arrays from two models and seven
+thread counts.
+
+The [paired CPU protocol](performance.md#paired-cpu-measurements) used four
+threads and synchronous FP32 LeWM 30-epoch Toy Square S64 H3 K8 D64 scores.
+The table pools calls per build in ms. Wins count pairs with a lower
+process median for the new build. Both builds had maximum absolute
+error 0.000068664551 against the reference.
+
+| Run | Calls per build | [f22e34f](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-affine4-f22e34f.json) median / p95 | [3456db2](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-affine4-3456db2.json) median / p95 | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 960 | 1.538437 / 1.613625 | 1.530105 / 1.597750 | 7/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-affine4.json) | 15,360 | 1.539459 / 1.613833 | 1.533396 / 1.599667 | 8/8 |
+
+In isolation, the median of four process medians for
+`jepa-kernel-bench` case `condition_mod4` fell from 0.46 to 0.40 µs
+for 16 rows, 0.58 to 0.50 for 18, 1.00 to 0.88 for 33 and 1.38 to
+1.21 for 48. This kernel accounts for only part of a full score.
+
+The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/apple-products-affine4-3456db2.json)
+puts necessary thresholds for the 1.5× goal at 1.445530 ms on CPU
+and 0.629824 ms on Metal. All eight new CPU process medians and all
+four [Metal controls](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-affine4-3456db2.json)
+exceeded those thresholds. Passing this screen alone would still leave
+the theoretical target unverified.
+
 ## Five-device challenge at a5e7eed
 
 All 20 warm process medians and four of five continuous medians met

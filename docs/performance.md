@@ -537,7 +537,9 @@ retaining all three keys and values. With `JEPA_TRACE_DISPATCH=1`,
 On Apple silicon, [NEON conditioning](results.md#neon-conditioning-on-apple-cpu)
 keeps the eight FP32 reduction lanes in two vectors. Both normalization
 stages reduce the lanes in scalar order before applying the reciprocal
-standard deviation. NEON also adds the bias and applies GELU
+standard deviation. Both output loops process the same four channels
+across [four rows](results.md#interleaved-neon-conditioning) at a time.
+NEON also adds the bias and applies GELU
 in place. It keeps the portable FP32 polynomial of degree eight, its
 evaluation order and three squarings. With four workers, the expansion
 writes `[2048, rows]` directly and the reduction reads it as a transposed

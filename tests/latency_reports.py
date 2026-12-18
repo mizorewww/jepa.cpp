@@ -1194,7 +1194,7 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
-            if experiment in ("scratch", "tail", "bias", "facgt", "finalshift", "arena"):
+            if experiment in ("scratch", "tail", "bias", "facgt", "affine4", "finalshift", "arena"):
                 continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
@@ -1269,16 +1269,20 @@ def check_cpu_workspace(target, experiment, revisions):
         if len(unique) != len(order):
             raise AssertionError("duplicate Zen 4 paired worker traces")
         check_paired_duration(label, *records)
-    elif experiment in ("tail", "bias", "facgt"):
+    elif experiment in ("tail", "bias", "facgt", "affine4"):
         reference = schedule(records[0]["series"][0])
         if any(schedule(row) != reference for record in records for row in audit(record)):
             raise AssertionError(f"{experiment} experiment changed the CPU schedule")
         check_paired_duration(label, *records)
-        if experiment in ("bias", "facgt"):
+        if experiment in ("bias", "facgt", "affine4"):
             control = json.loads((results / f"m3-max-metal-{experiment}-{revisions[1]}.json").read_text())
             if control["libjepa_sha256"] != records[1]["libjepa_sha256"]:
                 raise AssertionError("Metal control differs from the measured Apple library")
-            source = "fb44f73" if experiment == "bias" else "bias-3343764"
+            source = {
+                "bias": "fb44f73",
+                "facgt": "bias-3343764",
+                "affine4": "arena-da8a10b",
+            }[experiment]
             previous = json.loads((results / f"m3-max-cpu-{source}.json").read_text())
             if any(records[0][k] != previous[k] for k in ("libjepa_sha256", "executable_sha256")):
                 raise AssertionError("Apple comparison changed the baseline")
@@ -1618,6 +1622,7 @@ for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "scratch", ("58be583", "5ab3f21"))
 
 
+check_cpu_workspace("m3-max-cpu", "affine4", ("f22e34f", "3456db2"))
 check_cpu_workspace("m3-max-cpu", "facgt", ("3343764", "cf34818"))
 check_cpu_workspace("m3-max-cpu", "bias", ("dfa36c1", "3343764"))
 check_cpu_workspace("m3-max-cpu", "tail", ("e584d11", "b78fa04"))
