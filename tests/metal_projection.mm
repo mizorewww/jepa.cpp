@@ -235,8 +235,6 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
                         [enc setBuffer:input offset:0 atIndex:0];
                         if (fused)
                             [enc setBuffer:weights offset:0 atIndex:1];
-                        else
-                            [enc setBytes:&last length:sizeof(last) atIndex:2];
                         [enc setBuffer:output offset:guard * sizeof(float) atIndex:fused ? 2 : 1];
                     });
         for (unsigned i = 0; i < guard; ++i)
@@ -698,14 +696,15 @@ kernel void test_rollout_product(device const float *x, device const float *w,
         if (!prepare || prepare.threadExecutionWidth != 32)
             throw std::runtime_error("Metal prepare unavailable");
         check_prepare(queue, prepare);
-        auto attn = [lib newFunctionWithName:@"attention"];
-        if (!attn)
-            throw std::runtime_error("missing Metal attention");
-        auto attention = [device newComputePipelineStateWithFunction:attn error:&err];
-        if (!attention || attention.threadExecutionWidth != 32)
-            throw std::runtime_error("Metal attention unavailable");
-        for (unsigned last : {0u, 1u})
+        for (unsigned last : {0u, 1u}) {
+            auto attn = [lib newFunctionWithName:last ? @"attention_last" : @"attention_full"];
+            if (!attn)
+                throw std::runtime_error("missing Metal attention");
+            auto attention = [device newComputePipelineStateWithFunction:attn error:&err];
+            if (!attention || attention.threadExecutionWidth != 32)
+                throw std::runtime_error("Metal attention unavailable");
             check_attention(queue, attention, last);
+        }
         for (unsigned last : {0u, 1u}) {
             auto function = [lib newFunctionWithName:last ? @"qkv_last" : @"qkv_full"];
             if (!function)

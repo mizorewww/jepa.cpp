@@ -159,10 +159,10 @@ struct recorded_score {
 // Pipeline states depend on the device and shader schedule only. Encoders,
 // command queues, bound resources and all model data stay with the scorer.
 struct score_pipelines {
-    pipeline prepare, product, packed_product, fused_mlp, activate, attention, finish, draw, update;
+    pipeline prepare, product, packed_product, fused_mlp, activate, finish, draw, update;
     pipeline history, attention_residual[2], mlp_residual[2];
     pipeline fixed[metal::projections.size()];
-    pipeline projected_attention[2];
+    pipeline attention[2], projected_attention[2];
     pipeline rollout = nil;
     unsigned rollout_threads = 0;
     bool indirect;
@@ -229,7 +229,8 @@ struct score_pipelines {
             attention_residual[1] = compile(@"condition_attention_last");
             mlp_residual[0] = compile(@"condition_mlp_full");
             mlp_residual[1] = compile(@"condition_mlp_last");
-            attention = compile(@"attention");
+            attention[0] = compile(@"attention_full");
+            attention[1] = compile(@"attention_last");
             projected_attention[0] = compile(@"qkv_full");
             projected_attention[1] = compile(@"qkv_last");
             finish = compile(@"finish");
@@ -572,8 +573,7 @@ struct metal_score final : scorer {
                     enc.groups(MTLSizeMake(B / 8, 4, 1), metal::attention_threads);
                 } else {
                     mm(enc, H * B, 768, D, h, b.qkv, qkv, 1, l == 1);
-                    enc.bind(programs->attention, {qkv, mixed});
-                    enc.constant(2, l);
+                    enc.bind(programs->attention[l], {qkv, mixed});
                     enc.run(rows * 128);
                 }
                 mm(enc, rows, D, 256, mixed, b.projection, proj, projection_parts[l]);

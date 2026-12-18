@@ -307,9 +307,17 @@ inline void attention_tile(device const float2 *qkv, device float2 *out, uint la
     out[i] = base[256] * p.x + base[B * 384 + 256] * p.y + base[2 * B * 384 + 256] * p.z;
 }
 
-kernel void attention(device const float2 *qkv, device float2 *out, constant uint &last,
-                      uint i [[thread_position_in_grid]]) {
-    attention_tile(qkv, out, last, i);
+// Split QKV is contiguous [3, B, 3, 256] FP32. Dispatch 128 lanes per
+// output row into disjoint [3, B, 256] or [B, 256] storage. The last-only
+// projection leaves Q0 and Q1 unwritten, so fix the query at compile time.
+kernel void attention_full(device const float2 *qkv, device float2 *out,
+                           uint i [[thread_position_in_grid]]) {
+    attention_tile(qkv, out, 0, i);
+}
+
+kernel void attention_last(device const float2 *qkv, device float2 *out,
+                           uint i [[thread_position_in_grid]]) {
+    attention_tile(qkv, out, 1, i);
 }
 
 // One threadgroup owns a head and eight candidates. Pairs of SIMD groups
