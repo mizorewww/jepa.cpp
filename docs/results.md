@@ -5,6 +5,37 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA score and clock transitions
+
+On the RTX 4090 Laptop, five processes scored the frozen 30-epoch Toy
+Square model at strict FP32 S64 H3 K8 D64. Each process ran 1,920
+synchronous calls using the `5791053` library and the timestamp-enabled
+benchmark from `c02d14a`. The [raw archive](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-clocks-5791053.json)
+includes the pilot and all four repeats. The maximum absolute error
+was 0.00008392334. The system remained in balanced mode with driver
+620.85.02. No clocks were locked.
+
+The [clock diagnostic](performance.md#align-cuda-clocks-with-scores)
+groups consecutive scores into eight windows of 240 calls. The last
+two columns give the first window number where the median crosses
+each threshold, counting from one.
+
+| Process | Median ms | p95 ms | Score below 0.35 ms | Reported SM above 1815 MHz |
+| --- | ---: | ---: | ---: | ---: |
+| Pilot | 0.313084 | 0.363649 | 4 | 6 |
+| 1 | 0.313165 | 0.364410 | 4 | 6 |
+| 2 | 0.313075 | 0.363398 | 2 | 5 |
+| 3 | 0.313255 | 0.364330 | 4 | 7 |
+| 4 | 0.313144 | 0.364210 | 3 | 6 |
+
+All five first windows took 0.363–0.365 ms per score at the median.
+The pilot first reported 210 MHz, while the repeats reported 1815 MHz.
+The final windows took 0.312–0.314 ms with reported SM medians of
+2175–2190 MHz. The reported frequency transition followed the latency
+transition by two or three windows. Polling NVML cannot establish the
+actual clock at each launch or prove what caused the change. These
+long diagnostics do not qualify for the 120-call challenge.
+
 ## Fixed Metal attention pipelines
 
 At `6a25d4a`, separate Metal attention has full-history and last-frame

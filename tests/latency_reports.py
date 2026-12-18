@@ -130,6 +130,26 @@ def check_cuda_timeline():
 check_cuda_timeline()
 
 
+def check_cuda_clock_archive():
+    records = json.loads((bench / "results/cuda-clocks-5791053.json").read_text())
+    if len(records) != 5:
+        raise AssertionError("incomplete CUDA clock series")
+    first = records[0]["score"]
+    for record in records:
+        score = record["score"]
+        if (record["device"] != "NVIDIA GeForce RTX 4090 Laptop GPU"
+                or record["driver"] != "620.85.02" or record["compiler"] != "GCC 16.2.1 + NVCC 13.5.79"
+                or score["revision"] != "5791053" or score["gpu_attention_pairs"] != 8
+                or any(score[k] != first[k] for k in ("build", "executable_sha256", "libjepa_sha256"))
+                or schedule(score) != schedule(first) or len(cuda_windows(record)) != 8):
+            raise AssertionError("inconsistent CUDA clock series")
+    if len({r["score"]["start_ns"][0] for r in records}) != len(records):
+        raise AssertionError("repeated CUDA timeline")
+
+
+check_cuda_clock_archive()
+
+
 def check_continuous_windows():
     base = json.loads((bench / "results/m3-max-metal-6e4afa2.json").read_text())
     row = base.pop("series")[0]
