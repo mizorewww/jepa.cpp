@@ -5,6 +5,47 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## PyTorch eager comparison on Apple M3 Max
+
+Both Python callers start with the same FP32 arrays in host memory and
+return all 64 costs to the host. Each candidate uses three 64-dimensional
+states, two past actions and eight proposed actions. Each timing includes
+action assembly, eight predictions, final squared distance and any device
+transfers. It excludes loading, image encoding and planner iterations.
+
+| Device | CleanJepa with PyTorch eager, median / p95 (ms) | jepa.cpp 2.0, median / p95 (ms) | Median speedup |
+| --- | ---: | ---: | ---: |
+| [CPU, four threads](https://github.com/mizorewww/jepa.cpp/blob/v2.0.0/bench/results/torch/cpu.json) | 19.193 / 21.352 | 2.182 / 2.548 | 8.80× |
+| [GPU, MPS vs Metal](https://github.com/mizorewww/jepa.cpp/blob/v2.0.0/bench/results/torch/mps.json) | 10.446 / 12.513 | 0.744 / 0.904 | 14.04× |
+
+The baseline uses [CleanJepa rollout](https://github.com/HappyFox001/CleanJepa/blob/0f7dcd41e4de893f7196eb0c48f1dec02eb383e0/cleanjepa/models/jepa.py)
+in PyTorch 2.15.0 inference mode. It materializes the trajectory before
+scoring the final state. The specialized jepa.cpp scorer computes the
+costs directly. This comparison covers the same scoring task with those
+two implementations. It does not measure compiled PyTorch, CUDA, ROCm,
+image encoders or end-to-end control.
+
+The [runner](https://github.com/mizorewww/jepa.cpp/blob/v2.0.0/bench/compare_torch.py)
+uses the 30-epoch Toy Square LeWM checkpoint, Python 3.12.13 and macOS
+27.2.1. Build with `-DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF
+-DGGML_METAL=ON -DJEPA_METAL_SCORE=ON -DJEPA_APPLE_SCORE=ON`. Install
+the linked CleanJepa revision and supply its pretrained directory and
+matching FP32 GGUF and reference. The two implementations alternate in
+ABBA order twice per device in a single process. Each block records its
+first call, warms up three more times and measures 120 calls. Speedup
+divides the two pooled medians over 480 calls each. All costs were
+checked after each call. The maximum absolute difference from the frozen
+reference was below 0.000084 and both chose candidate 26.
+
+```sh
+export JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1
+export PYTORCH_MPS_FAST_MATH=0 PYTORCH_ENABLE_MPS_FALLBACK=0
+for device in cpu mps; do
+    python bench/compare_torch.py pretrained model.gguf reference64.bin \
+        build/libjepa.dylib "$device" > "$device.json"
+done
+```
+
 ## Five-device challenge at b612f3c
 
 All five initial process medians and all 20 warm process medians

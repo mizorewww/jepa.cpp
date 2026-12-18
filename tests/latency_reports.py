@@ -150,6 +150,37 @@ def check_cuda_clock_archive():
 check_cuda_clock_archive()
 
 
+def check_torch_comparison():
+    versions = set()
+    for device, threads, speedup in (("cpu", 4, 8.80), ("mps", 1, 14.04)):
+        data = json.loads((bench / "results/torch" / f"{device}.json").read_text())
+        if (data["device"] != device or data["threads"] != threads
+                or data["hardware"] != "Apple M3 Max" or data["torch_version"] != "2.15.0"
+                or any(data[k] != PROFILE[k] for k in ("model_sha256", "reference_sha256"))):
+            raise AssertionError("changed PyTorch comparison setup")
+        versions.add(tuple(data[k] for k in ("python", "platform", "weights_sha256",
+                                               "config_sha256", "library_sha256")))
+        pooled = {"torch": [], "jepa": []}
+        order = ("torch", "jepa", "jepa", "torch") * 2
+        for engine, row in zip(order, data["series"], strict=True):
+            samples = row["samples_ms"]
+            if (row["engine"] != engine or row["best"] != 26 or not 0 <= row["max_abs"] < .000084
+                    or len(samples) != 120 or any(not math.isfinite(t) or t <= 0
+                                                  for t in [row["first_ms"], *samples])
+                    or statistics.median(samples) != row["median_ms"]
+                    or sorted(samples)[113] != row["p95_ms"]):
+                raise AssertionError("invalid PyTorch comparison block")
+            pooled[engine].extend(samples)
+        ratio = statistics.median(pooled["torch"]) / statistics.median(pooled["jepa"])
+        if round(ratio, 2) != speedup:
+            raise AssertionError("published PyTorch comparison disagrees with samples")
+    if len(versions) != 1:
+        raise AssertionError("PyTorch comparison mixed software or weights")
+
+
+check_torch_comparison()
+
+
 def check_continuous_windows():
     base = json.loads((bench / "results/m3-max-metal-6e4afa2.json").read_text())
     row = base.pop("series")[0]
