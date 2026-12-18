@@ -171,6 +171,11 @@ python bench/report.py cpu-out/m3-max-cpu-*.json
 python bench/report.py --sustained cpu-out/sustained/*.json
 ```
 
+For the [Metal causal mask comparison](results.md#metal-causal-mask) use
+the same command with target `m3-max-metal`, `--name visible`,
+`--before 90f4368 build-before` and `--after e6939b9 build-after`.
+Use `m3-max-metal-*.json` for the short reports.
+
 For Zen 4 select `zen4-cpu`, supply the actual compiler version and
 use `taskset -c 0-7` before the command if those logical CPUs occupy
 eight different cores. The runner records the inherited CPU affinity.
@@ -906,6 +911,8 @@ for the four-query schedule from `7531558`. Use `--specialized metal-persistent`
 from `5ae508a`. When the trace includes `metal action_rows=514 padded=528`,
 use `metal-actions` for fused attention, `metal-split-actions` for separate
 QKV and attention, or `metal-persistent-actions` for persistent scores.
+When `metal attention_pairs=8` is also present, use `metal-causal`,
+`metal-split-causal` or `metal-persistent-causal` respectively.
 Supply the
 `--peak-gflops` and `--median-ms` arguments above. Before sharing, each candidate needs ten
 action projections and eight predictor evaluations. Let Q count query-key
@@ -1031,6 +1038,13 @@ rows from useful work and 112 rows from execution. Fused Metal therefore
 needs **1,621,443,072 useful FLOPs**. The 14 redundant action rows and
 21 MLP padding rows add 12,504,576 FLOPs for **1,633,947,648 executed**.
 The persistent path shares the same action tile but keeps all MLP rows.
+
+From `e6939b9` Metal attention uses 5 + 3 pairs. The fused and persistent
+paths save one pair per candidate per step. The separate projection path
+still projects four queries, but copies the first value and omits the
+future key and value for the middle query, saving four pairs. Useful
+dense counts are **1,620,918,784** for fused, **1,637,696,000** for split
+and **1,720,009,216** for persistent scoring. Padding is unchanged.
 
 From `97d7d8c` the AVX-512 scorer projects K and V for all six frame rows
 but only three Q rows. The first frame always copies V. Only the newest

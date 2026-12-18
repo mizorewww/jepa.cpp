@@ -555,6 +555,9 @@ for path in sorted((bench / "results").glob("*.json")):
             direct = record.copy()
             direct.pop("metal_indirect_commands", None)
             direct.pop("metal_action_rows", None)
+            direct.pop("metal_attention_pairs", None)
+            for invalid in (True, 8.0, 9, None):
+                check_rejection(record, metal_attention_pairs=invalid)
             direct.pop("metal_workspace_bytes", None)
             direct.pop("metal_qkv_queries", None)
             direct.pop("metal_mlp_rows", None)
@@ -1228,6 +1231,38 @@ def check_dot64_events():
 
 
 check_dot64_events()
+
+
+def check_visible_metal():
+    label = "m3-max-metal-visible"
+    builds = []
+    for side, revision in enumerate(("90f4368", "e6939b9")):
+        record = json.loads((bench / f"results/{label}-{revision}.json").read_text())
+        builds.append(record)
+        rows = audit(record)
+        order = ORDER + tuple(1 - i for i in ORDER)
+        if (record["revision"] != revision or record["target"] != "m3-max-metal"
+                or [row["order"] for row in rows] != [i + 1 for i, k in enumerate(order) if k == side]
+                or any(schedule(r) != schedule(rows[0]) for r in rows)
+                or rows[0].get("metal_attention_pairs") != (8 if side else None)
+                or rows[0].get("metal_fused_attention") != 16):
+            raise AssertionError("unexpected paired Metal attention trace")
+        if score_work(record)[0] != (1_620_918_784 if side else 1_621_443_072):
+            raise AssertionError("incorrect visible Metal work")
+        check_metal_kernel_samples(revision, residuals=True, finish=True, attention=True, action_rows=528)
+    check_paired_duration(label, *builds)
+    mixed = deepcopy(builds[1])
+    del mixed["series"][0]["metal_attention_pairs"]
+    try:
+        score_work(mixed)
+    except ValueError as error:
+        if "mixed GPU attention schedules" not in str(error):
+            raise
+    else:
+        raise AssertionError("combined masked and causal Metal bounds")
+
+
+check_visible_metal()
 
 
 def check_cpu_workspace(target, experiment, revisions):

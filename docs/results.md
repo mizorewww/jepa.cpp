@@ -5,6 +5,46 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Metal causal mask
+
+At `e6939b9`, the middle query uses two visible keys and values in the
+split and fused Metal kernels. The split kernel also copies the first
+value directly. The persistent rollout shares the split attention code.
+A correctness-only pass replaces the entire third frame with NaNs
+and compares both earlier frames with an independent FP64 reference.
+The old split kernel failed. Both kernels passed after the change.
+Specialized and persistent scoring each reproduced 14 FP32 arrays byte
+for byte in the two-model score and planner replay.
+
+On M3 Max, [paired measurements](performance.md#paired-cpu-measurements)
+used the trained 30-epoch Toy Square model with synchronous FP32 S64 H3 K8 D64
+scoring and fused attention. Each cell shows pooled median / p95 in ms.
+Wins compare process medians. Maximum absolute error was 0.00008392334
+for both builds.
+
+| Phase | Calls per build | [90f4368](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-visible-90f4368.json) | [e6939b9](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-metal-visible-e6939b9.json) | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 960 | 0.790896 / 0.932250 | 0.785584 / 0.935625 | 5/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-visible.json) | 15,360 | 0.779146 / 0.860834 | 0.776917 / 0.862000 | 4/8 |
+
+The sustained pairs split evenly and p95 increased in both phases.
+These data do not establish a speedup. The change prevents future values
+from affecting earlier frames.
+
+For the [old](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-90f4368.json)
+and [new](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-e6939b9.json)
+kernel profiles, run `test-metal-projection --profile` in AB BA BA AB
+order. Each process times 120 samples of 32 dispatches after four
+warmups. Median process medians in µs show a regression for separate
+attention. Only the fused kernels ran in the full score above.
+
+| Kernel | Output rows | Old | New |
+| --- | ---: | ---: | ---: |
+| Fused QKV and attention | 192 | 5.6865 | 5.6670 |
+| Fused QKV and attention | 64 | 5.4059 | 5.3073 |
+| Separate attention | 192 | 2.8799 | 3.0986 |
+| Separate attention | 64 | 2.3096 | 2.7480 |
+
 ## GPU causal mask
 
 At `5791053` the specialized CUDA and HIP attention kernels stop both reductions
