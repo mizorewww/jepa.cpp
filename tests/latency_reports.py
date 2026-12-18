@@ -1265,6 +1265,35 @@ def check_visible_metal():
 check_visible_metal()
 
 
+def check_fixed_metal_attention():
+    revisions = ("2675926", "6a25d4a")
+    for revision in revisions:
+        check_metal_kernel_samples(revision, residuals=True, finish=True, attention=True, action_rows=528)
+    order = ORDER + tuple(1 - i for i in ORDER)
+    for experiment, selection, queries, work in (
+        ("splitfixed", "forced-split", 4, 1_637_696_000),
+        ("fusedcontrol", "automatic", 3, 1_620_918_784),
+    ):
+        label = f"m3-max-metal-{experiment}"
+        builds = []
+        for side, revision in enumerate(revisions):
+            record = json.loads((bench / f"results/{label}-{revision}.json").read_text())
+            builds.append(record)
+            rows = audit(record)
+            if (record["revision"] != revision or record["target"] != "m3-max-metal"
+                    or [r["order"] for r in rows] != [i + 1 for i, k in enumerate(order) if k == side]
+                    or any(schedule(r) != schedule(builds[0]["series"][0]) for r in rows)
+                    or rows[0]["metal_qkv_queries"] != queries
+                    or rows[0]["metal_attention_pairs"] != 8 or score_work(record)[0] != work):
+                raise AssertionError("unexpected fixed Metal attention schedule")
+        comparison = check_paired_duration(label, *builds)
+        if any(r["attention_selection"] != selection for r in [*builds, comparison]):
+            raise AssertionError("incorrect Metal attention selection")
+
+
+check_fixed_metal_attention()
+
+
 def check_cpu_workspace(target, experiment, revisions):
     label = f"{target}-{experiment}"
     results = bench / "results"

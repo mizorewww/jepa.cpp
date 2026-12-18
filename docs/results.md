@@ -5,6 +5,49 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Fixed Metal attention pipelines
+
+At `6a25d4a`, separate Metal attention has full-history and last-frame
+entry points. Both use 128 lanes per output row. The host selects the
+pipeline instead of encoding a scalar argument. The fused FP32 path is
+unchanged. The M3 Max replay matched all 63 FP32 arrays byte for byte
+across four comparisons. Separate, fused and persistent scoring each
+covered two models. A fourth comparison covered F16, Q8_0 and Q4_0
+weights. Only strict FP32 scores enter the timings below.
+
+The [paired runs](performance.md#paired-cpu-measurements) used synchronous
+S64 H3 K8 D64 scoring on the 30-epoch Toy Square model. The first pair
+of builds forced separate QKV for diagnosis. The second used automatic
+selection and ran fused QKV. Compare revisions within each row. Cells
+show pooled median / p95 in ms, with 960 short or 15,360 sustained calls
+per build. Wins count lower process medians across eight pairs.
+
+| Path | Phase | 2675926 | 6a25d4a | Wins |
+| --- | --- | ---: | ---: | ---: |
+| Forced split | Short | 0.819355 / 0.973125 | 0.821230 / 0.960459 | 4/8 |
+| Forced split | [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-splitfixed.json) | 0.757834 / 0.885375 | 0.771105 / 0.888750 | 6/8 |
+| Automatic | Short | 0.706500 / 0.857958 | 0.706688 / 0.878458 | 5/8 |
+| Automatic | [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-metal-fusedcontrol.json) | 0.707166 / 0.801542 | 0.706250 / 0.797292 | 7/8 |
+
+Maximum absolute error was 0.00008392334 throughout. The separate
+path's sustained pooled median rose 1.75% despite winning six pairs.
+The automatic median moved by less than 0.2% in both phases. These
+runs establish no end-to-end speedup.
+
+Run `test-metal-projection --profile` in AB BA BA AB order for the
+[baseline](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-2675926.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/metal-kernels-6a25d4a.json).
+Each process measured 120 samples of 32 dispatches after four warmups.
+Cells show the median of four process medians / median of four p95s in µs.
+The unchanged fused controls also varied. Compare only within this session.
+
+| Kernel | Output rows | 2675926 | 6a25d4a |
+| --- | ---: | ---: | ---: |
+| Separate attention | 192 | 7.3698 / 7.4082 | 6.6325 / 6.6621 |
+| Separate attention | 64 | 6.3590 / 6.3919 | 5.4769 / 5.5130 |
+| Fused QKV and attention | 192 | 8.4076 / 16.4505 | 7.4368 / 16.4336 |
+| Fused QKV and attention | 64 | 5.0615 / 5.7767 | 5.3678 / 5.7904 |
+
 ## Metal causal mask
 
 At `e6939b9`, the middle query uses two visible keys and values in the

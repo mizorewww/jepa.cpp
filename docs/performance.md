@@ -176,6 +176,16 @@ the same command with target `m3-max-metal`, `--name visible`,
 `--before 90f4368 build-before` and `--after e6939b9 build-after`.
 Use `m3-max-metal-*.json` for the short reports.
 
+For the [fixed Metal attention comparison](results.md#fixed-metal-attention-pipelines)
+use `m3-max-metal`, `--before 2675926 build-before` and
+`--after 6a25d4a build-after`. Use `--name fusedcontrol` for unmodified
+builds. For `--name splitfixed`, make diagnostic copies of both revisions,
+replace `fuse_attention = !persistent;` with `fuse_attention = false;`
+in `kernels/metal/score.mm` and rebuild both. Verify 118 indirect commands
+and four queries per step for split, 102 and three for fused. The archived
+short and sustained records include an additional top-level
+`attention_selection` field (`forced-split` or `automatic` respectively).
+
 For Zen 4 select `zen4-cpu`, supply the actual compiler version and
 use `taskset -c 0-7` before the command if those logical CPUs occupy
 eight different cores. The runner records the inherited CPU affinity.
