@@ -1,5 +1,6 @@
 #include "../score.h"
 #include "../team.h"
+#include "attention.h"
 #include "avx512.h"
 #include "normalize.h"
 #include <cstdio>
@@ -63,7 +64,7 @@ struct packed_projection {
             mm(8, 512, D, x, {w, nullptr}, kv);
             avx512::project_impl<false, D, 9>(x + 8 * D, w, nullptr, kv + 8 * 512, 9, 512, D, 0, 1);
         }
-        compact_attention<Shared>(queries, kv, v.mixed.data(), n, layer != 0);
+        compact_attention<Shared, avx512::dot64>(queries, kv, v.mixed.data(), n, layer != 0);
     }
     template <class Workspace>
     static void attention(Workspace &v, int n, int layer, affine qkv, int common) {
@@ -83,7 +84,8 @@ struct packed_projection {
         mm(n * count, 256, D, v.hidden.data(), qkv, queries);
         // The panel boundary at channel 256 separates Q from K and V.
         mm(n * H, 512, D, v.conditioned(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
-        compact_attention(queries, v.hidden.data(), v.mixed.data(), n, layer != 0);
+        compact_attention<0, avx512::dot64>(queries, v.hidden.data(), v.mixed.data(), n,
+                                            layer != 0);
     }
     static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {
         avx512::mlp(rows, x, up.weight, up.bias, down.weight, down.bias, hidden, out);
@@ -123,6 +125,7 @@ std::unique_ptr<scorer> make_avx512_scorer(std::shared_ptr<const cpu::panels> we
     if (std::getenv("JEPA_TRACE_DISPATCH"))
         std::fprintf(stderr, "jepa: cpu workspace_bytes=%zu\n", result->workspace_bytes());
     if (workers == 8 && std::getenv("JEPA_TRACE_DISPATCH")) {
+        std::fprintf(stderr, "jepa: avx512 dot64_lanes=16\n");
         std::fprintf(stderr, "jepa: avx512 condition_rows=4\n");
         std::fprintf(stderr, "jepa: avx512 kv_rows=10,17 first_queries=9,16\n");
         using p = packed_projection;

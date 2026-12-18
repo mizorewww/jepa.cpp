@@ -129,6 +129,10 @@ def audit(record, *, sustained=False, continuous=False):
                 or any(type(n) is not int for group in [*rows, actions] for n in group)
             ):
                 raise ValueError("unexpected AVX-512 prefix schedule")
+        if "avx512_dot64_lanes" in run:
+            lanes = run["avx512_dot64_lanes"]
+            if "avx512_kv_rows" not in run or type(lanes) is not int or lanes != 16:
+                raise ValueError("unexpected AVX-512 attention reduction")
         if "avx512_condition_rows" in run:
             rows = run["avx512_condition_rows"]
             if "avx512_prefix_rows" not in run or type(rows) is not int or rows != 4:

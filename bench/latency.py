@@ -209,6 +209,11 @@ def main():
             record["avx512_action_rows"] = [66, 66]
         else:
             raise SystemExit("unexpected AVX-512 schedule")
+    dot = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 dot64_lanes=")]
+    if dot:
+        if dot != ["jepa: avx512 dot64_lanes=16"] or not avx:
+            raise SystemExit("unexpected AVX-512 attention reduction")
+        record["avx512_dot64_lanes"] = 16
     conditioning = [s for s in result.stderr.splitlines() if s.startswith("jepa: avx512 condition_rows=")]
     if conditioning:
         if conditioning != ["jepa: avx512 condition_rows=4"] or not avx:
