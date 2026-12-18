@@ -5,6 +5,27 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## GPU causal mask
+
+At `5791053` the specialized CUDA and HIP attention kernels stop both reductions
+at the last visible frame. In `test-gpu-projection`, the middle query sees
+two equal logits and values 1 and 3. The third key and value contain NaNs.
+The previous implementation failed on both devices. With the fix, every
+output channel equals 2 on the RTX 4090 Laptop and Z1 Extreme. Both
+projection suites reported maximum absolute error 0.00001522. CUDA
+Compute Sanitizer reported zero errors in memcheck and synccheck for
+the middle-query test and fused attention.
+
+Against the previous runtime, `tests/cpu_replay.py --device CUDA0` and
+`--device ROCm0` each reproduced 14 FP32 arrays byte for byte across the
+30-epoch Toy Square LeWM model and the score64 fixture. Each model
+contributes ten score batches in one array and six resident plans
+covering CEM and MPPI at 1, 3 and 32 iterations. History and device
+planning checks passed on both models. On the frozen 64-candidate input,
+both runtime traces reported eight pairs. Maximum absolute score errors
+were 0.00008392334 on CUDA and 0.000061035156 on HIP. The [work count](performance.md#reproduce-the-dense-scoring-count)
+decreased. Concurrent load prevented a clean latency comparison.
+
 ## Interleaved NEON conditioning
 
 On M3 Max, processing four channels across four rows before moving to

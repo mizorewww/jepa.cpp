@@ -893,7 +893,9 @@ for CUDA and HIP before `e323592` and older full-QKV Metal scores.
 Use `--specialized gpu-prefix` for HIP from `e323592` until `95b8716` and CUDA at `e323592`.
 Use `--specialized cuda-compact` for CUDA from `c196d26` and
 `--specialized hip-compact` for HIP from `95b8716`. From `3647a67` use
-`--specialized gpu-actions` for both CUDA and HIP. To reproduce the
+`--specialized gpu-actions` for CUDA and HIP archives without a pair count.
+For runs with `gpu attention_pairs=8`, use `--specialized gpu-causal`.
+To reproduce the
 [16-row HIP experiment](results.md#hip-prefix-tile-size) at `bd84800`,
 select `--specialized hip-prefix16`. Only the executed padding changes.
 Use `--specialized metal`
@@ -965,8 +967,8 @@ the padding from the lower bound.
 Compact CUDA and HIP keep the same shared MLP schedule. The first block copies
 the first value and computes the two remaining queries. The second block
 projects only the final query. Both retain all keys and values. With
-`cuda qkv_queries=3` or `hip qkv_queries=3`, Q = 6 + 3 because the middle row still evaluates
-one masked key. Subtract 64 × 8 × (3 × 2 × 64 × 256 + 3 × 4 × 256)
+`cuda qkv_queries=3` or `hip qkv_queries=3` and no pair count, Q = 6 + 3
+because the middle row still evaluates one masked key. Subtract 64 × 8 × (3 × 2 × 64 × 256 + 3 × 4 × 256)
 from 1,686,798,336 to get 1,634,893,824 useful FLOPs.
 
 From `3647a67`, `gpu action_rows=514 padded=544` means the two past
@@ -979,6 +981,17 @@ useful FLOPs**. The 30 extra action rows and 61 extra MLP rows bring
 the scheduled total to 1,656,627,200 FLOPs. Only useful work enters
 the bound. The two action and two modulation buffers shrink by
 96 × 2 × (64 + 384) × 4 bytes, or 336 KiB per scorer.
+
+On CUDA and HIP, `gpu attention_pairs=8` means the middle query reads
+only the first two keys and values. This prevents a masked future value
+from entering the weighted sum through a zero multiplied by NaN.
+The first block evaluates 2 + 3 pairs and the last block evaluates 3.
+Each omitted pair saves one dot product and one weighted sum across four
+64-channel heads. Subtract 64 × 8 × 4 × 256 = 524,288 FLOPs from the
+previous action-sharing schedule for **1,620,918,784 useful FLOPs** and
+1,656,102,912 scheduled FLOPs including padding. The FP32 order of
+the visible terms is unchanged. Older nine-pair records retain their
+original count. The [causal test](results.md#gpu-causal-mask) checks both backends.
 
 Four-query Metal still evaluates those 12 pairs. Dropping two Q rows per
 candidate per step saves 2 × 64 × 8 × 2 × 64 × 256 = 33,554,432 FLOPs.
