@@ -5,6 +5,44 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA MLP shared memory
+
+At `a5e7eed` the CUDA expansion borrows the first half of the
+[GELU tile](performance.md#gpu-workspace-lifetimes) for its two input
+stages. Removing weight padding saves another 512 bytes. On SM 89,
+`cuobjdump --dump-resource-usage` reports **17,408 bytes per block**
+instead of 22,528, a 22.7% reduction. Both builds use 91 registers per
+thread with zero local bytes. Global workspace and FP32 reduction order
+are unchanged.
+
+The [control](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-mlpscratch-80a7995.json)
+and [candidate](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-mlpscratch-a5e7eed.json)
+use 120 event samples of 32 launches per shape. The table gives median
+microseconds per fused expansion, GELU and contraction launch.
+
+| Rows | 64 | 96 | 160 | 192 |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 3.744 | 5.760 | 7.488 | 7.552 |
+| Shared tile | 3.712 | 5.472 | 7.360 | 7.456 |
+
+On the RTX 4090 Laptop, synchronous Toy Square 30-epoch LeWM scoring
+used strict FP32 S64 H3 K8 D64 with TF32 disabled. Each build contributes
+480 short and 15,360 sustained calls. Times are pooled median / p95
+in ms. Wins compare paired process medians.
+
+| Phase | Control | Shared tile | Wins |
+| --- | ---: | ---: | ---: |
+| Short | [0.296630 / 0.297050](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpscratch-80a7995.json) | [0.292161 / 0.296419](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpscratch-a5e7eed.json) | 4/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-mlpscratch.json) | 0.315405 / 0.320444 | 0.313581 / 0.316156 | 8/8 |
+
+Compute Sanitizer racecheck, synccheck and memcheck reported zero
+errors for `fused_ffn` in the projection suite. Maximum projection error
+against the FP64 oracle was 0.00001522. Across two models, 14 FP32
+arrays matched byte for byte, including CEM and MPPI at one and four
+iterations. The HIP library retained its control SHA-256 digest.
+Repeat the [paired GPU protocol](performance.md#pair-two-linux-gpu-builds)
+with `--name mlpscratch --before 80a7995 build-before --after a5e7eed build-after --sustained`.
+
 ## Aligned CPU activations
 
 At `da8a10b` each scorer makes one FP32 activation allocation with

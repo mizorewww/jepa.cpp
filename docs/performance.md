@@ -489,6 +489,15 @@ Four depth steps per projection guarantee the last expansion and first
 contraction use different weight slots. The first contraction barrier
 also publishes the GELU outputs. Both paths keep the existing FP32 reduction order.
 
+Since [the CUDA shared tile change](results.md#cuda-mlp-shared-memory),
+the two 16 × 36 input slots occupy the first 32 rows of the 64 × 36
+GELU array. Each group of 16 lanes reads and writes the same four
+candidate rows. After the last expansion barrier all remaining input
+reads are local to that group. A warp barrier retires them before the
+GELU stores reuse the slots. CUDA processes one panel per block. Two
+16 × 64 weight slots and the GELU array require
+`4 × (2 × 16 × 64 + 64 × 36) = 17,408` bytes per block.
+
 The [HIP direct MLP](results.md#hip-direct-mlp-weights) stages only
 activations. A 32 × 36 input tile and a 64 × 36 hidden tile use 13,824
 bytes of shared memory per block. Each 64-channel expansion uses two

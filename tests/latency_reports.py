@@ -894,6 +894,7 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
     check_event_series(events["series"], expected)
     if score["series"][0].get("gpu_action_grids") == 1:
         check_action_events(events["action_comparison"])
+    return events
 
 
 def check_gpu_queries(backend, target, old, new):
@@ -1801,6 +1802,30 @@ def check_action_fusion(backend, target):
     complete = {k: v for k, v in new.items() if k != "series"} | new["series"][0]
     check_rejection(complete, gpu_action_grids=True)
     check_rejection(complete, gpu_action_grids=3)
+
+
+def check_cuda_mlp_scratch():
+    root = bench / "results"
+    target = "4090-laptop"
+    label = "mlpscratch"
+    old = json.loads((root / f"{target}-{label}-80a7995.json").read_text())
+    new = check_pairs(target, label, "80a7995", "a5e7eed")
+    previous = json.loads((root / "cuda-kernels-mixedspace-f08fbdc.json").read_text())
+    control = json.loads((root / f"{target}-mixedspace-f08fbdc.json").read_text())
+    expected = schedule(control["series"][0])
+    probes = []
+    for record in (old, new):
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("CUDA shared tile changed dispatch or global workspace")
+        events = check_gpu_events("cuda", f"{label}-{record['revision']}", record, True, True, True)
+        probes.append(events["executable_sha256"])
+    if probes[0] != previous["executable_sha256"] or probes[0] == probes[1]:
+        raise AssertionError("unexpected CUDA MLP benchmark binaries")
+    check_paired_duration(f"{target}-{label}", old, new)
+    check_product_limit("cuda", new, f"{label}-a5e7eed")
+
+
+check_cuda_mlp_scratch()
 
 
 def check_mixed_storage(backend, target):
