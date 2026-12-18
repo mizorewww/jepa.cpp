@@ -5,6 +5,38 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device challenge at b612f3c
+
+All five initial process medians and all 20 warm process medians
+met their latency targets. Four continuous medians passed. Zen 4
+exceeded 2.60 ms in the final six 960-call windows. Its first two
+windows took 2.289 and 2.287 ms. The last six ranged from 2.676 to
+2.698 ms. CUDA passed all eight windows and its initial process with
+the [combined attention kernel](#cuda-attention-output-fusion).
+
+The [raw archive](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/b612f3c)
+covers synchronous strict FP32 scoring on the 30-epoch Toy Square LeWM
+model, S64 H3 K8 D64. Each short process timed 120 calls. Warm columns
+give the median of four process statistics. Continuous columns use all
+7,680 calls. Latencies and screening limits are in ms.
+
+| Target | Initial | Warm median / p95 | Continuous median / p95 | 1.5× screen | Continuous ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 4090 Laptop CUDA | 0.346429 | 0.280286 / 0.280601 | 0.299807 / 0.305257 | 0.116828 | ≥ 3.849 |
+| Z1 Extreme ROCm | 1.488576 | 1.496709 / 3.051005 | 1.614020 / 1.634758 | 1.429925 | ≥ 1.693 |
+| M3 Max Metal | 0.796188 | 0.769813 / 0.933813 | 0.765480 / 0.860833 | 0.638966 | ≥ 1.797 |
+| M3 Max CPU, 4 workers | 1.542771 | 1.535875 / 1.600313 | 1.531792 / 1.599250 | 1.444873 | ≥ 1.590 |
+| Zen 4 CPU, 8 workers | 2.312523 | 2.297442 / 2.346180 | 2.681554 / 2.725475 | 1.830211 | 2.198 conditional |
+
+All five missed the [compute screen](performance.md#reproduce-the-five-device-challenge).
+The first four ratios use the fastest matching matrix product in this
+campaign. They give lower bounds on the dense compute ratio. Zen 4
+uses the [conditional CPU ceiling](#a-conditional-ceiling-for-zen-4).
+The NVIDIA, AMD and Metal schedules now count eight visible attention
+pairs per step. The x86 runtime library is byte-identical to the
+previous challenge. Linux used one updated benchmark executable
+across the three builds. No power profile or clock setting changed.
+
 ## CUDA attention output fusion
 
 At `b612f3c`, each CUDA attention head [projects its mixed values](performance.md#gpu-workspace-lifetimes)

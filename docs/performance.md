@@ -1167,7 +1167,7 @@ for both builds in a comparison.
 
 ## Reproduce the five-device challenge
 
-Use `bench/challenge.py` from `59f7346` or later with the builds of the
+Use `bench/challenge.py` from `b612f3c` or later with the builds of the
 scoring revision you want to measure. Use shared Release libraries,
 enable product tools, and export the frozen checkpoint and 64-cost
 reference paths as `MODEL` and `REFERENCE`. The revision argument labels
@@ -1178,26 +1178,28 @@ source commit from a binary. Supply the actual compiler descriptions.
 Run the three Linux commands sequentially in their corresponding SDK
 environments. On the Z1 Extreme host, CPUs 0–7 select one logical CPU
 on each of eight physical cores. Run the Apple command on the M3 Max
-with both Apple CPU and Metal enabled in the same build.
+with both Apple CPU and Metal enabled in the same build. The Linux
+GPU runs inherited CPUs 0–15. Use the actual permitted compositor
+for the [CUDA client check](#check-cuda-clients).
 
 ```sh
-rev=a5e7eed
+rev=b612f3c
 out="results/$rev"
 taskset -c 0-7 python bench/challenge.py "$out" "$rev" cpu build-cpu "$MODEL" "$REFERENCE" --compiler "$CPU_CC"
-taskset -c 0-7 python bench/challenge.py "$out" "$rev" cuda build-cuda "$MODEL" "$REFERENCE" --compiler "$CUDA_CC"
-taskset -c 0-7 python bench/challenge.py "$out" "$rev" hip build-hip "$MODEL" "$REFERENCE" --compiler "$HIP_CC"
+python bench/challenge.py "$out" "$rev" cuda build-cuda "$MODEL" "$REFERENCE" --compiler "$CUDA_CC" --cuda-clients /usr/bin/kwin_wayland
+python bench/challenge.py "$out" "$rev" hip build-hip "$MODEL" "$REFERENCE" --compiler "$HIP_CC"
 python bench/challenge.py "$out" "$rev" apple build-apple "$MODEL" "$REFERENCE" --compiler "$APPLE_CC"
 ```
 
 Each collector writes a new backend directory. Combine the four
 directories under one root without renaming files. To audit the
-[published run](results.md#five-device-challenge-at-a5e7eed), use
+[published run](results.md#five-device-challenge-at-b612f3c), use
 
 ```sh
-out=bench/results/challenge/a5e7eed
-python bench/challenge.py "$out" a5e7eed check
-python bench/challenge.py "$out" a5e7eed check --require-latency
-python bench/challenge.py "$out" a5e7eed check --require-compute-screen
+out=bench/results/challenge/b612f3c
+python bench/challenge.py "$out" b612f3c check
+python bench/challenge.py "$out" b612f3c check --require-latency
+python bench/challenge.py "$out" b612f3c check --require-compute-screen
 ```
 
 The first command verifies consistency and reports measured misses.
@@ -1205,7 +1207,7 @@ The second also requires four passing warm process medians and one
 passing continuous median per target. It exits with an error for Zen 4
 in this archive. Initial results, p95 and individual windows are separate
 diagnostics. The third command independently checks the same five medians per
-target against the [compute screening limits](results.md#five-device-challenge-at-a5e7eed).
+target against the [compute screening limits](results.md#five-device-challenge-at-b612f3c).
 Combine both flags to report both sets of misses in one invocation.
 Comparisons use unrounded limits and allow equality. All five targets
 miss the compute screen in this archive.

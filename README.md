@@ -89,8 +89,8 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-a5e7eed)
-at `a5e7eed` passed all **20 warm process medians** and **four of five
+The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-b612f3c)
+at `b612f3c` passed all **20 warm process medians** and **four of five
 continuous medians**. Each synchronous FP32 call scores 64 sequences of
 eight actions from three 64-channel states and returns all 64 costs.
 The model is LeWM trained for 30 epochs on Toy Square. Timing includes
@@ -98,26 +98,26 @@ transfers and excludes image encoding and [outer planning](https://mizorewww.git
 
 | Device | Warm median (ms) | Continuous median (ms) | Continuous p95 (ms) | Target (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.291938](bench/results/challenge/a5e7eed/cuda/4090-laptop.json) | [0.313151](bench/results/challenge/a5e7eed/cuda/4090-laptop-continuous.json) | 0.362432 | 0.35 |
-| Z1 Extreme ROCm | [1.503880](bench/results/challenge/a5e7eed/hip/z1-extreme.json) | [1.625028](bench/results/challenge/a5e7eed/hip/z1-extreme-continuous.json) | 1.644709 | 2.70 |
-| M3 Max Metal | [0.781448](bench/results/challenge/a5e7eed/apple/m3-max-metal.json) | [0.775625](bench/results/challenge/a5e7eed/apple/m3-max-metal-continuous.json) | 0.858250 | 1.50 |
-| M3 Max CPU, 4 workers | [1.543604](bench/results/challenge/a5e7eed/apple/m3-max-cpu.json) | [1.538271](bench/results/challenge/a5e7eed/apple/m3-max-cpu-continuous.json) | 1.606583 | 2.70 |
-| Zen 4 CPU, 8 workers | [2.286603](bench/results/challenge/a5e7eed/cpu/zen4-cpu.json) | [2.694584](bench/results/challenge/a5e7eed/cpu/zen4-cpu-continuous.json) | 2.738596 | 2.60 |
+| RTX 4090 Laptop CUDA | [0.280286](bench/results/challenge/b612f3c/cuda/4090-laptop.json) | [0.299807](bench/results/challenge/b612f3c/cuda/4090-laptop-continuous.json) | 0.305257 | 0.35 |
+| Z1 Extreme ROCm | [1.496709](bench/results/challenge/b612f3c/hip/z1-extreme.json) | [1.614020](bench/results/challenge/b612f3c/hip/z1-extreme-continuous.json) | 1.634758 | 2.70 |
+| M3 Max Metal | [0.769813](bench/results/challenge/b612f3c/apple/m3-max-metal.json) | [0.765480](bench/results/challenge/b612f3c/apple/m3-max-metal-continuous.json) | 0.860833 | 1.50 |
+| M3 Max CPU, 4 workers | [1.535875](bench/results/challenge/b612f3c/apple/m3-max-cpu.json) | [1.531792](bench/results/challenge/b612f3c/apple/m3-max-cpu-continuous.json) | 1.599250 | 2.70 |
+| Zen 4 CPU, 8 workers | [2.297442](bench/results/challenge/b612f3c/cpu/zen4-cpu.json) | [2.681554](bench/results/challenge/b612f3c/cpu/zen4-cpu-continuous.json) | 2.725475 | 2.60 |
 
 Warm latency is the median of four 120-call process medians. Continuous
 latency covers 7,680 calls in one process. Zen 4 exceeded 2.60 ms in
-the last six 960-call windows. CUDA exceeded 0.35 ms in the first window
-and the separate initial process. ROCm warm p95 was 3.056 ms.
+the last six 960-call windows. CUDA met 0.35 ms in all eight windows
+and the initial process (0.346429 ms). ROCm warm p95 was 3.051 ms.
 [Reproduce or audit these measurements](https://mizorewww.github.io/jepa.cpp/performance/#reproduce-the-five-device-challenge).
 
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
 remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
 made it possible to rule out the goal on ROCm too.
 
-On the [RTX 4090 Laptop](https://mizorewww.github.io/jepa.cpp/results/#parallel-cuda-frame-projections),
-projecting three attention frames in parallel reduced the warm median
-from 0.3240 to 0.3143 ms. All four paired medians improved. The slowest
-p95 was 0.338 ms with the new kernel.
+[Fusing the CUDA attention output projection](https://mizorewww.github.io/jepa.cpp/results/#cuda-attention-output-fusion)
+removed 16 kernel launches per score. In a separate paired comparison
+the isolated short median fell from 0.355842 to 0.346144 ms. All four
+pairs improved.
 
 On [Zen 4 with eight workers](https://mizorewww.github.io/jepa.cpp/results/#zen-4-panel-pairs),
 processing two weight panels together reduced the warm median from

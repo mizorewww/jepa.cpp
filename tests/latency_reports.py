@@ -220,6 +220,7 @@ def check_screen_boundary():
 
 
 def check_five_devices(revision):
+    projected = revision == "b612f3c"
     root = bench / "results/challenge" / revision
     compute_misses = []
     if check_all(root, revision, compute_misses=compute_misses) != ["zen4-cpu"]:
@@ -233,13 +234,15 @@ def check_five_devices(revision):
         "m3-max-metal": "6e4afa2",
         "zen4-cpu": "dot64-fc2e48f",
     }
-    if revision == "a5e7eed":
+    if revision == "a5e7eed" or projected:
         sources.update({
             "4090-laptop": "mlpscratch-a5e7eed",
             "z1-extreme": "mixedspace-f08fbdc",
             "m3-max-cpu": "arena-da8a10b",
             "zen4-cpu": "arena-da8a10b",
         })
+    if projected:
+        sources.update({"4090-laptop": "headout-b612f3c", "m3-max-metal": "fusedcontrol-6a25d4a"})
     for backend, targets in TARGETS.items():
         records = {p.stem: json.loads(p.read_text()) for p in (root / backend).glob("*.json")}
         for target in targets:
@@ -248,7 +251,7 @@ def check_five_devices(revision):
             expected_work = {
                 "zen4-cpu": 1_603_948_544,
                 "m3-max-cpu": 1_610_033_152,
-            }.get(target, 1_621_443_072)
+            }.get(target, 1_620_918_784 if projected else 1_621_443_072)
             if score_work(warm)[0] != expected_work:
                 raise AssertionError("challenge work differs from model count")
             if backend in ("cuda", "hip"):
@@ -257,6 +260,7 @@ def check_five_devices(revision):
                     row["gpu_attention_pairs"] = 8
                 if score_work(causal)[0] != 1_620_918_784:
                     raise AssertionError("incorrect visible GPU pair count")
+                causal["series"][0].pop("cuda_projected_attention", None)
                 del causal["series"][0]["gpu_attention_pairs"]
                 try:
                     score_work(causal)
@@ -273,15 +277,22 @@ def check_five_devices(revision):
                 for field in ("libjepa_sha256", "executable_sha256"):
                     if warm[field] != previous[field]:
                         raise AssertionError("challenge differs from paired binaries")
-            if schedule(long) != schedule(previous["series"][0]):
+            reference = schedule(previous["series"][0])
+            if projected and backend == "hip":
+                reference["gpu_attention_pairs"] = 8
+            if projected and backend == "cuda":
+                for field in ("libjepa_sha256", "executable_sha256"):
+                    if warm[field] != previous[field]:
+                        raise AssertionError("CUDA challenge differs from projection comparison")
+            if schedule(long) != reference:
                 raise AssertionError("incorrect challenge kernel or workspace")
-            if first["met_latency_target"] != (target != "4090-laptop"):
+            if first["met_latency_target"] != (projected or target != "4090-laptop"):
                 raise AssertionError("unexpected initial latency verdict")
             if not all(row["met_latency_target"] for row in warm["series"]):
                 raise AssertionError("unexpected warm latency miss")
             windows = continuous_windows(long)
             misses = {i for i, ms in enumerate(windows) if ms > long["target_ms"]}
-            expected = {"zen4-cpu": set(range(2, 8)), "4090-laptop": {0}}
+            expected = {"zen4-cpu": set(range(2, 8)), "4090-laptop": set() if projected else {0}}
             if misses != expected.get(target, set()):
                 raise AssertionError("unexpected continuous latency misses")
 
@@ -320,6 +331,7 @@ def check_five_devices(revision):
 check_screen_boundary()
 check_five_devices("0d417fb")
 check_five_devices("a5e7eed")
+check_five_devices("b612f3c")
 
 
 def check_team_counts():
