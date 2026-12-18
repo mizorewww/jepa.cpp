@@ -2017,7 +2017,7 @@ def check_cuda_mlp_scratch():
 check_cuda_mlp_scratch()
 
 
-def check_cuda_isolation(name, isolated, before, after, threshold, probe_count):
+def check_cuda_isolation(name, isolated, before, after, threshold, probe_count, *, projected=False):
     root = bench / "results"
     target = "4090-laptop"
     schedules = []
@@ -2029,7 +2029,12 @@ def check_cuda_isolation(name, isolated, before, after, threshold, probe_count):
             work, runs = score_work(record)
             if work != 1_620_918_784 or any(r["max_abs"] > 1e-4 for r in runs):
                 raise AssertionError("unexpected CUDA paired work or score error")
-            schedules.extend(schedule(r) for r in runs)
+            for run in runs:
+                dispatch = schedule(run)
+                expected = 16 if projected and record is new else None
+                if dispatch.pop("cuda_projected_attention", None) != expected:
+                    raise AssertionError("unexpected projected attention dispatch")
+                schedules.append(dispatch)
             key = f"{name}-{record['revision']}"
             if label == name:
                 events = check_gpu_events("cuda", key, record, True, True, True)
@@ -2050,6 +2055,7 @@ def check_cuda_isolation(name, isolated, before, after, threshold, probe_count):
 
 check_cuda_isolation("mlpprefetch", "mlpisolated", "1e1a9b9", "a9686cc", 0.117151, 2)
 check_cuda_isolation("rowbound", "rowbound-isolated", "674b98b", "3442300", 0.117056, 1)
+check_cuda_isolation("headout", "headout-isolated", "ad9a1ff", "b612f3c", 0.117010, 2, projected=True)
 
 
 def check_cuda_projected_attention():

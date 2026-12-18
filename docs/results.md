@@ -5,6 +5,61 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA attention output fusion
+
+At `b612f3c`, each CUDA attention head [projects its mixed values](performance.md#gpu-workspace-lifetimes)
+before leaving the block. On the RTX 4090 Laptop, all four isolated
+120-call processes met the 0.35 ms target. The pooled median dropped
+2.73% in isolation, 2.82% after matrix products and 1.19% in sustained
+scoring. Every pair favored the new median.
+
+These are strict FP32 synchronous scores of the 30-epoch Toy Square
+LeWM model at S64 H3 K8 D64. Values show pooled median / p95 in ms.
+The [paired runner](performance.md#pair-two-linux-gpu-builds) used
+`--name headout --before ad9a1ff build-before --after b612f3c build-after`
+and `--isolated --sustained` with the client check, GCC 16.2.1,
+NVCC 13.5.79 and driver 620.85.02.
+
+| Phase | Calls per build | ad9a1ff | b612f3c | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Isolated short | 480 | [0.355842 / 0.356362](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-headout-isolated-ad9a1ff.json) | [0.346144 / 0.347286](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-headout-isolated-b612f3c.json) | 4/4 |
+| Short with preceding products | 480 | [0.288446 / 0.288857](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-headout-ad9a1ff.json) | [0.280301 / 0.280752](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-headout-b612f3c.json) | 4/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-headout.json) | 15,360 | 0.308563 / 0.313282 | 0.304896 / 0.305217 | 8/8 |
+
+One isolated candidate process had a p95 of 0.362734 ms. The target
+applies to medians. Both builds reported 1815 MHz after each isolated
+process and 2340 MHz after each interleaved short process. The readings
+can [lag the work](#cuda-score-and-clock-transitions).
+
+CUPTI concurrent kernel traces counted 99 launches per score before
+and 83 after. Excluding five weight packing launches, each trace
+covered 126 sequences including initialization, checks and warmups.
+Fusion eliminates one logical write and read of the mixed values,
+`2 × 8 × (192 + 64) × 256 × 4 = 4,194,304` bytes per score. Actual
+DRAM traffic depends on caches. Per-block shared memory rises from
+12 KiB to 32 KiB for full history and 30 KiB for the last frame.
+
+[Earlier events](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-headout-ad9a1ff.json)
+time attention and output separately. The [new events](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-headout-b612f3c.json)
+time the combined kernel. Each cell gives median / p95 in µs from
+120 samples of 32 launches. Separate percentiles cannot be added
+to obtain a combined percentile.
+
+| Rows | Earlier attention | Earlier output | Combined |
+| ---: | ---: | ---: | ---: |
+| 192 | 3.516 / 3.680 | 1.568 / 1.600 | 4.864 / 4.896 |
+| 64 | 3.072 / 3.072 | 1.472 / 1.504 | 4.192 / 4.416 |
+
+The independent FP64 test checks all 16 projection slices, including
+guard regions and changed inputs. Maximum absolute error across the
+suite was 0.00001522 or less. Compute Sanitizer reported zero memory,
+synchronization and race errors for the combined kernel. CUDA and
+ROCm each matched 14 FP32 arrays byte for byte and passed history and
+device planning on both models. Maximum absolute score error was
+0.00008392334. The [product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-headout-b612f3c.json)
+still excludes 1.5× the dense compute bound. The necessary threshold
+was at most 0.117010 ms for 1,620,918,784 useful FLOPs.
+
 ## CUDA single-warp reductions
 
 At `3442300`, the CUDA compiler sees a 32-thread launch bound for

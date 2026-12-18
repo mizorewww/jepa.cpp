@@ -402,8 +402,9 @@ control and the fused kernel in both orders. The GPU pair harness records
 these [device events](results.md#gpu-action-fusion) separately from the
 synchronous score when the dispatch trace reports `gpu action_grids=1`.
 
-From `f08fbdc`, both CUDA and HIP [store mixed attention values inside
+At `f08fbdc`, CUDA and HIP [stored mixed attention values inside
 the split projection allocation](results.md#gpu-attention-output-storage).
+Since `b612f3c`, CUDA keeps those values in block-local memory.
 The full MLP needs 32 FP32 slices on CUDA and 16 on HIP. Each slice
 holds 192 × 64 floats. Conditioning consumes the previous MLP result
 before attention starts. The table shows half-open slice ranges for
@@ -412,15 +413,16 @@ the largest window, with 192 rows.
 | Operation | CUDA reads | CUDA writes | HIP reads | HIP writes |
 | --- | --- | --- | --- | --- |
 | QKV | Fused | Fused | Conditioned input | [0, 12) |
-| Attention | Conditioned input | [16, 20) | [0, 12) | [12, 16) |
-| Output projection | [16, 20) | [0, 16) | [12, 16) | [0, 8) |
+| Attention | Conditioned input | Shared tile | [0, 12) | [12, 16) |
+| Output projection | Shared tile | [0, 16) | [12, 16) | [0, 8) |
 | Residual and normalization | [0, 16) | Conditioned input | [0, 8) | Conditioned input |
 | MLP | Conditioned input | [0, 32) | Conditioned input | [0, 16) |
 
-Each row completes before the next one starts on the captured stream.
-The second block still consumes all three input frames. Its 64-row
-attention output starts at the same offset and fits in the first third
-of the reserved region. The packed CUDA QKV weights remain shared
+CUDA attention and output projection share one kernel with a block
+barrier between the two operations. Separate kernels run in order on
+the captured stream. The second block still consumes all three input
+frames. Its 64-row HIP attention output starts at the same offset
+and fits in the first third of the reserved region. The packed CUDA QKV weights remain shared
 across calls. Each context owns its activation buffers.
 
 The [earlier HIP layout](results.md#hip-conditioning-workspace) put
@@ -440,7 +442,7 @@ stores to other arrays. State and history still update in place through
 their respective pointers. The [paired measurements](results.md#gpu-conditioning)
 keep the same reduction order and workspace size.
 
-Action, modulation and attention output projections use a 32 × 32 FP32 tile.
+The standalone action, modulation and attention output projections use a 32 × 32 FP32 tile.
 Each 64-thread block uses 16-byte loads and accumulates 16 outputs per
 thread. Since `28f138e`, compact HIP QKV uses 64 × 64 tiles. A block
 covers one frame across all 64 candidates. Each thread accumulates
@@ -465,6 +467,16 @@ four candidate vectors per group and preserves channel order. See the
 in parallel, each lane accumulating four
 FP32 values in channel order. A warp then mixes each requested output row.
 The shared input and QKV tiles occupy 12 KiB per block in total.
+The [CUDA output projection](results.md#cuda-attention-output-fusion)
+adds a transposed 64 × 68 FP32 weight panel and a 12 × 64 or 4 × 64
+attention tile. The first 256 lanes each own one of four splits and
+one output channel. Each split accumulates 16 consecutive channels
+in the original order. The four heads write disjoint groups of four
+splits, preserving the layout consumed by the attention residual.
+The trace reports `cuda projected_attention=16` for this schedule.
+The MLP still needs the whole split buffer, so total global workspace
+is unchanged.
+
 On both GPUs the first frame copies its causal value in block one.
 Only the newest query survives in block two. Both blocks retain all
 three K/V frames. See the [work count](#native-scorer-work-counts).
