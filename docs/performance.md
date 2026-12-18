@@ -1098,7 +1098,7 @@ on each of eight physical cores. Run the Apple command on the M3 Max
 with both Apple CPU and Metal enabled in the same build.
 
 ```sh
-rev=0d417fb
+rev=a5e7eed
 out="results/$rev"
 taskset -c 0-7 python bench/challenge.py "$out" "$rev" cpu build-cpu "$MODEL" "$REFERENCE" --compiler "$CPU_CC"
 taskset -c 0-7 python bench/challenge.py "$out" "$rev" cuda build-cuda "$MODEL" "$REFERENCE" --compiler "$CUDA_CC"
@@ -1108,13 +1108,13 @@ python bench/challenge.py "$out" "$rev" apple build-apple "$MODEL" "$REFERENCE" 
 
 Each collector writes a new backend directory. Combine the four
 directories under one root without renaming files. To audit the
-[published run](results.md#five-device-challenge-at-0d417fb), use
+[published run](results.md#five-device-challenge-at-a5e7eed), use
 
 ```sh
-out=bench/results/challenge/0d417fb
-python bench/challenge.py "$out" 0d417fb check
-python bench/challenge.py "$out" 0d417fb check --require-latency
-python bench/challenge.py "$out" 0d417fb check --require-compute-screen
+out=bench/results/challenge/a5e7eed
+python bench/challenge.py "$out" a5e7eed check
+python bench/challenge.py "$out" a5e7eed check --require-latency
+python bench/challenge.py "$out" a5e7eed check --require-compute-screen
 ```
 
 The first command verifies consistency and reports measured misses.
@@ -1122,7 +1122,7 @@ The second also requires four passing warm process medians and one
 passing continuous median per target. It exits with an error for Zen 4
 in this archive. Initial results, p95 and individual windows are separate
 diagnostics. The third command independently checks the same five medians per
-target against the [compute screening limits](results.md#compute-gap-in-the-same-run).
+target against the [compute screening limits](results.md#five-device-challenge-at-a5e7eed).
 Combine both flags to report both sets of misses in one invocation.
 Comparisons use unrounded limits and allow equality. All five targets
 miss the compute screen in this archive.

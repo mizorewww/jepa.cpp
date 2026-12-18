@@ -89,8 +89,8 @@ for the trained checkpoint, Linux builds and device-side planning.
 
 ## Results and limitations
 
-The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-0d417fb)
-at `0d417fb` passed all **20 warm process medians** and **four of five
+The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-a5e7eed)
+at `a5e7eed` passed all **20 warm process medians** and **four of five
 continuous medians**. Each synchronous FP32 call scores 64 sequences of
 eight actions from three 64-channel states and returns all 64 costs.
 The model is LeWM trained for 30 epochs on Toy Square. Timing includes
@@ -98,16 +98,16 @@ transfers and excludes image encoding and [outer planning](https://mizorewww.git
 
 | Device | Warm median (ms) | Continuous median (ms) | Continuous p95 (ms) | Target (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.296718](bench/results/challenge/0d417fb/cuda/4090-laptop.json) | [0.313148](bench/results/challenge/0d417fb/cuda/4090-laptop-continuous.json) | 0.363250 | 0.35 |
-| Z1 Extreme ROCm | [1.488014](bench/results/challenge/0d417fb/hip/z1-extreme.json) | [1.607678](bench/results/challenge/0d417fb/hip/z1-extreme-continuous.json) | 1.627094 | 2.70 |
-| M3 Max Metal | [0.704583](bench/results/challenge/0d417fb/apple/m3-max-metal.json) | [0.737625](bench/results/challenge/0d417fb/apple/m3-max-metal-continuous.json) | 0.857958 | 1.50 |
-| M3 Max CPU, 4 workers | [1.545177](bench/results/challenge/0d417fb/apple/m3-max-cpu.json) | [1.541458](bench/results/challenge/0d417fb/apple/m3-max-cpu-continuous.json) | 1.609333 | 2.70 |
-| Zen 4 CPU, 8 workers | [2.299502](bench/results/challenge/0d417fb/cpu/zen4-cpu.json) | [2.691666](bench/results/challenge/0d417fb/cpu/zen4-cpu-continuous.json) | 2.733543 | 2.60 |
+| RTX 4090 Laptop CUDA | [0.291938](bench/results/challenge/a5e7eed/cuda/4090-laptop.json) | [0.313151](bench/results/challenge/a5e7eed/cuda/4090-laptop-continuous.json) | 0.362432 | 0.35 |
+| Z1 Extreme ROCm | [1.503880](bench/results/challenge/a5e7eed/hip/z1-extreme.json) | [1.625028](bench/results/challenge/a5e7eed/hip/z1-extreme-continuous.json) | 1.644709 | 2.70 |
+| M3 Max Metal | [0.781448](bench/results/challenge/a5e7eed/apple/m3-max-metal.json) | [0.775625](bench/results/challenge/a5e7eed/apple/m3-max-metal-continuous.json) | 0.858250 | 1.50 |
+| M3 Max CPU, 4 workers | [1.543604](bench/results/challenge/a5e7eed/apple/m3-max-cpu.json) | [1.538271](bench/results/challenge/a5e7eed/apple/m3-max-cpu-continuous.json) | 1.606583 | 2.70 |
+| Zen 4 CPU, 8 workers | [2.286603](bench/results/challenge/a5e7eed/cpu/zen4-cpu.json) | [2.694584](bench/results/challenge/a5e7eed/cpu/zen4-cpu-continuous.json) | 2.738596 | 2.60 |
 
 Warm latency is the median of four 120-call process medians. Continuous
 latency covers 7,680 calls in one process. Zen 4 exceeded 2.60 ms in
 the last six 960-call windows. CUDA exceeded 0.35 ms in the first window
-and the separate initial process. ROCm warm p95 was 3.046 ms.
+and the separate initial process. ROCm warm p95 was 3.056 ms.
 [Reproduce or audit these measurements](https://mizorewww.github.io/jepa.cpp/performance/#reproduce-the-five-device-challenge).
 
 The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)

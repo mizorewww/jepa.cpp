@@ -5,6 +5,36 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Five-device challenge at a5e7eed
+
+All 20 warm process medians and four of five continuous medians met
+their absolute targets. Zen 4 with eight workers exceeded 2.60 ms in
+the last six windows. CUDA missed its 0.35 ms target in the initial
+process and first window. Its continuous p95 also exceeded 0.35 ms.
+ROCm warm p95 exceeded 2.70 ms. No target met the 1.5× compute goal.
+
+The [raw archive](https://github.com/mizorewww/jepa.cpp/tree/main/bench/results/challenge/a5e7eed)
+covers the same synchronous 30-epoch Toy Square LeWM FP32 S64 H3 K8 D64
+workload as the [earlier run](#five-device-challenge-at-0d417fb).
+All medians and p95 values are in ms. Initial uses one 120-call process.
+Warm uses the median of each statistic across four 120-call processes.
+Continuous uses all 7,680 calls in one process. The [audit commands](performance.md#reproduce-the-five-device-challenge)
+check raw samples, dispatch and all absolute and compute verdicts.
+
+| Target | Initial | Warm median / p95 | Continuous median / p95 | 1.5× screen (ms) | Continuous ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [CUDA](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/challenge/a5e7eed/cuda/4090-laptop-continuous.json) | 0.362893 | 0.291938 / 0.296154 | 0.313151 / 0.362432 | 0.117160 | ≥ 4.009 |
+| [ROCm](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/challenge/a5e7eed/hip/z1-extreme-continuous.json) | 1.506197 | 1.503880 / 3.056250 | 1.625028 / 1.644709 | 1.435268 | ≥ 1.698 |
+| [Metal](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/challenge/a5e7eed/apple/m3-max-metal-continuous.json) | 0.793229 | 0.781448 / 0.870167 | 0.775625 / 0.858250 | 0.639763 | ≥ 1.819 |
+| [M3 Max CPU](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/challenge/a5e7eed/apple/m3-max-cpu-continuous.json) | 1.539916 | 1.543604 / 1.613125 | 1.538271 / 1.606583 | 1.447874 | ≥ 1.594 |
+| [Zen 4 CPU](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/challenge/a5e7eed/cpu/zen4-cpu-continuous.json) | 2.275798 | 2.286603 / 2.313508 | 2.694584 / 2.738596 | 1.830211 | 2.208 conditional |
+
+The ratios use [the same calculation](#compute-gap-in-the-same-run)
+with product rates from this archive and the conditional Zen 4 peak.
+Probe-based ratios are lower bounds. For the impact of individual
+changes, see the paired [CUDA](#cuda-mlp-shared-memory) and
+[CPU](#aligned-cpu-activations) measurements below.
+
 ## CUDA MLP shared memory
 
 At `a5e7eed` the CUDA expansion borrows the first half of the
