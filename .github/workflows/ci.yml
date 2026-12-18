@@ -24,6 +24,11 @@ jobs:
           ${{ runner.os == 'macOS' && '-DJEPA_APPLE_SCORE=ON' || '' }}
       - run: cmake --build build --parallel 3
       - run: ctest --test-dir build --output-on-failure
+      - name: Include the Metal scorer in the Apple Silicon package
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S . -B build -DGGML_METAL=ON -DJEPA_METAL_SCORE=ON
+          cmake --build build --parallel 3
       - name: Package shared runtime and verify checksum
         working-directory: build
         run: |
