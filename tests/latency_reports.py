@@ -1037,6 +1037,40 @@ def check_cpu_storage(target, records):
             raise AssertionError("incorrect CPU workspace footprint or dispatch")
 
 
+def check_dot64_events():
+    results = bench / "results"
+    report = json.loads((results / "x86-attention-dot64.json").read_text())
+    if (report["target"], report["affinity"], report["groups"], report["launches"]) != (
+        "zen4-cpu", "0", 8, 32
+    ):
+        raise AssertionError("unexpected compact attention setup")
+    hashes = {}
+    fingerprints = {}
+    revisions = ["8f5fc4d", "fc2e48f"]
+    for rev, process in zip(revisions + revisions[::-1], report["processes"], strict=True):
+        score = json.loads((results / f"zen4-cpu-dot64-{rev}.json").read_text())
+        if process["revision"] != rev or any(report[k] != score[k] for k in ("compiler", "platform")):
+            raise AssertionError("mismatched compact attention build")
+        digest = process["executable_sha256"]
+        if hashes.setdefault(rev, digest) != digest or len(bytes.fromhex(digest)) != 32:
+            raise AssertionError("compact attention binary changed")
+        shapes = [(shared, last) for last in (False, True) for shared in (2, 1, 0)]
+        for shape, row in zip(shapes, process["series"], strict=True):
+            if (row["shared"], row["last"]) != shape:
+                raise AssertionError("unexpected attention shape")
+            output = row["output_hash"]
+            if fingerprints.setdefault(shape, output) != output or len(bytes.fromhex(output)) != 8:
+                raise AssertionError("compact attention outputs changed")
+            samples = row["samples_us"]
+            if len(samples) != 120 or any(not math.isfinite(x) or x <= 0 for x in samples):
+                raise AssertionError("invalid compact attention timing")
+    if len(set(hashes.values())) != 2:
+        raise AssertionError("identical attention builds")
+
+
+check_dot64_events()
+
+
 def check_cpu_workspace(target, experiment, revisions):
     label = f"{target}-{experiment}"
     results = bench / "results"
@@ -1063,7 +1097,7 @@ def check_cpu_workspace(target, experiment, revisions):
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
                     raise AssertionError("unexpected Zen 4 workspace schedule")
-                shared = experiment in ("coordinate", "compactloop") or (experiment == "kvshare" and index == 1)
+                shared = experiment in ("coordinate", "compactloop", "dot64") or (experiment == "kvshare" and index == 1)
                 if ("avx512_kv_rows" in row) != shared:
                     raise AssertionError("incorrect Zen 4 KV trace")
             elif row["apple_action_rows"] != 130 or row["apple_condition_rows"] != 4:
@@ -1083,7 +1117,7 @@ def check_cpu_workspace(target, experiment, revisions):
         if any(schedule(row) != reference for record in records for row in audit(record)):
             raise AssertionError("final history shift changed CPU dispatch or workspace")
         check_paired_duration(label, *records)
-    elif experiment in ("coordinate", "compactloop"):
+    elif experiment in ("coordinate", "compactloop", "dot64"):
         if experiment == "coordinate":
             original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
         else:
@@ -1093,7 +1127,13 @@ def check_cpu_workspace(target, experiment, revisions):
             if records[0][key] != original[key]:
                 raise AssertionError("Zen 4 paired baseline changed")
         unique = set()
-        for record in records:
+        for index, record in enumerate(records):
+            expected = schedule(original)
+            if experiment == "dot64" and index == 1:
+                expected["avx512_dot64_lanes"] = 16
+                full = {k: v for k, v in record.items() if k != "series"} | record["series"][0]
+                check_rejection(full, avx512_dot64_lanes=8)
+                check_rejection(full, avx512_dot64_lanes=16.0)
             name = f"zen4-cpu-cycles-{experiment}-{record['revision']}.json"
             timed = json.loads((results / name).read_text())
             for key in record.keys() - {"series"}:
@@ -1105,7 +1145,7 @@ def check_cpu_workspace(target, experiment, revisions):
             if [row["order"] for row in ordinary] != [row["order"] for row in counters]:
                 raise AssertionError("Zen 4 paired cycle comparison changed visit order")
             for row in ordinary + counters:
-                if schedule(row) != schedule(original):
+                if schedule(row) != expected:
                     raise AssertionError("Zen 4 paired comparison changed the scorer schedule")
             for row in counters:
                 cycles = row["team_user_cycles"]
@@ -1160,6 +1200,7 @@ def check_apple_schedule(label, revisions, field, error_name, work_ratio):
 check_cpu_workspace("zen4-cpu", "kvshare", ("49b510e", "883c6c0"))
 check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
 check_cpu_workspace("zen4-cpu", "compactloop", ("c9e6ab2", "a9272e4"))
+check_cpu_workspace("zen4-cpu", "dot64", ("8f5fc4d", "fc2e48f"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
     check_cpu_workspace(cpu_target, "finalshift", ("f4a7906", "2d5de98"))
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))

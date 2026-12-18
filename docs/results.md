@@ -5,6 +5,64 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Zen 4 compact attention
+
+At `fc2e48f`, the AVX-512 scorer widens two groups of eight FP32
+channels to double, accumulates 16 independent lanes and preserves the
+original reduction tree. Each causal row uses a fixed loop over two or
+three keys. Zero logit differences contribute exactly one. Probabilities
+and the value mix stay in FP32.
+
+Against `8f5fc4d`, the sustained median dropped 0.98%. All eight
+process pairs improved, but all eight new process medians still exceeded
+2.60 ms. Short p95 rose 0.19%. The [paired CPU protocol](performance.md#paired-cpu-measurements)
+used 4,800 control calls before timing the 30-epoch LeWM Toy Square
+strict FP32 S64 H3 K8 D64 score on eight workers. Values are pooled
+synchronous median / p95 in ms.
+
+| Phase | Calls per build | Previous | Vector reduction | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 960 | [2.722297 / 2.774150](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-dot64-8f5fc4d.json) | [2.689782 / 2.779319](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-dot64-fc2e48f.json) | 7/8 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-dot64.json) | 15,360 | 2.762938 / 2.806450 | 2.735997 / 2.789999 | 8/8 |
+
+In separate instrumented runs, median aggregate user cycles fell from
+58,168,808 to 57,697,396.5. The median per-call maximum worker count
+fell from 7,291,868.5 to 7,226,374.5 cycles. At an assumed 2.70 GHz,
+2.60 ms allows 7,020,000 cycles per worker including scheduling overhead.
+Both builds had maximum absolute reference cost error 6.1035156 × 10⁻⁵.
+All 56 FP32 replay arrays matched bit for bit across two models and
+1, 2, 4 and 8 workers.
+
+The [isolated kernel](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/x86-attention-dot64.json)
+uses eight groups with disjoint Q, KV and output. Each cell shows pooled
+median / p95 in µs. Each process warms up 32 times and times 120 batches
+of 32 calls per shape. All six output fingerprints matched across ABBA
+processes. Projection, normalization and the MLP are excluded here.
+
+| Output | Shared frames | Previous | Vector reduction |
+| --- | ---: | ---: | ---: |
+| Full | 2 | 1.659 / 1.767 | 1.085 / 1.093 |
+| Full | 1 | 2.645 / 2.734 | 1.650 / 1.697 |
+| Full | 0 | 2.721 / 2.793 | 1.702 / 1.770 |
+| Last | 2 | 1.542 / 1.583 | 0.994 / 1.004 |
+| Last | 1 | 1.538 / 1.545 | 0.997 / 1.006 |
+| Last | 0 | 1.513 / 1.519 | 0.996 / 1.001 |
+
+Use source roots for the two revisions and the probe from `fff5fb0`
+or later on an AVX-512F and FMA host.
+
+```sh
+probe=bench/kernels/compact_attention.cpp
+g++ -std=c++17 -O3 -fPIC -mavx512f -mfma "$probe" -I"$OLD" -DJEPA_BASELINE_ATTENTION -o old-att
+g++ -std=c++17 -O3 -fPIC -mavx512f -mfma "$probe" -I"$NEW" -o new-att
+for exe in old-att new-att new-att old-att; do taskset -c 0 "./$exe"; done
+taskset -c 0-7 python bench/cpu_pair.py zen4-cpu "$MODEL" "$REFERENCE" out \
+    --name dot64 --before 8f5fc4d build-before --after fc2e48f build-after \
+    --compiler 'GCC 16.2.1' --team-cycles
+python bench/report.py --worker-ghz 2.7 out/zen4-cpu-cycles-*.json
+python bench/report.py --sustained out/sustained/*.json
+```
+
 ## GPU action fusion
 
 At `8479b72`, [one grid](performance.md#gpu-workspace-lifetimes) replaces
