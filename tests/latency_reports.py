@@ -867,6 +867,8 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
         prefix_tile=score["series"][0].get("gpu_mlp_rows", [[66, 96]])[0][1] - 64,
     )
     check_event_series(events["series"], expected)
+    if score["series"][0].get("gpu_action_grids") == 1:
+        check_action_events(events["action_comparison"])
 
 
 def check_gpu_queries(backend, target, old, new):
@@ -1752,7 +1754,6 @@ def check_action_fusion(backend, target):
     check_product_limit(backend, new, "actfusion-8479b72")
     events = json.loads((results / f"{backend}-kernels-actfusion-8479b72.json").read_text())
     comparison = events["action_comparison"]
-    check_action_events(comparison)
     replay = CompletedProcess(
         [], 0, stdout="\n".join(map(json.dumps, comparison["series"])),
         stderr=f"max_abs={comparison['max_abs']}\n",
@@ -1764,7 +1765,29 @@ def check_action_fusion(backend, target):
     check_rejection(complete, gpu_action_grids=3)
 
 
+def check_mixed_storage(backend, target):
+    root = bench / "results"
+    previous = json.loads((root / "challenge/0d417fb" / backend / f"{target}.json").read_text())
+    old = json.loads((root / f"{target}-mixedspace-871a0c7.json").read_text())
+    new = check_pairs(target, "mixedspace", "871a0c7", "f08fbdc")
+    for key in ("libjepa_sha256", "executable_sha256"):
+        if old[key] != previous[key]:
+            raise AssertionError("mixed storage control differs from the challenge")
+    original = schedule(previous["series"][0])
+    # The old HIP conditioning occupied part of mixed. Reserve its 64
+    # channels separately when moving the 256-channel output into proj.
+    saved = 4 * 192 * (256 if backend == "cuda" else 256 - 64)
+    updated = original | {"gpu_workspace_bytes": original["gpu_workspace_bytes"] - saved}
+    for record, expected in ((old, original), (new, updated)):
+        if any(schedule(row) != expected for row in audit(record)):
+            raise AssertionError("unexpected attention storage or dispatch")
+        check_gpu_events(backend, "mixedspace-" + record["revision"], record, True, True, True)
+    check_paired_duration(target + "-mixedspace", old, new)
+    check_product_limit(backend, new, "mixedspace-f08fbdc")
+
+
 for backend, target in (("cuda", "4090-laptop"), ("hip", "z1-extreme")):
+    check_mixed_storage(backend, target)
     check_action_fusion(backend, target)
     check_gpu_layout(backend, target, "prefix16", "bd84800")
     check_gpu_layout(backend, target, "condspace", "e334259")

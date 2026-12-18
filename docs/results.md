@@ -5,6 +5,50 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## GPU attention output storage
+
+At `f08fbdc`, mixed attention values occupy [unused MLP projection
+slices](performance.md#gpu-workspace-lifetimes). The output projection
+reads them while writing its partial sums into a disjoint range.
+This removes a separate 192 × 256 FP32 array. HIP needs 192 × 64 floats
+back for conditioning. Neither backend adds a copy or a kernel launch.
+
+| Private workspace per scorer | Control `871a0c7` | Shared storage `f08fbdc` | Saving |
+| --- | ---: | ---: | ---: |
+| CUDA | 3,724,688 bytes | 3,528,080 bytes | 192 KiB |
+| HIP | 2,889,104 bytes | 2,741,648 bytes | 144 KiB |
+
+These are requested device bytes, excluding model weights, packed
+panels and driver overhead. The context test checked all eight native
+allocations per backend across creation, concurrent use and teardown.
+On each backend, two models produced 14 FP32 arrays identical to the
+control, including iterative CEM and MPPI results.
+
+The control libraries match the [five-device run](#five-device-challenge-at-0d417fb)
+by SHA-256. The strict FP32 workload is the same trained 30-epoch LeWM
+Toy Square S64 H3 K8 D64 score. Values below are pooled synchronous
+median / p95 in ms. Each build contributes 480 short and 15,360
+sustained calls per backend. Wins compare paired process medians.
+
+| Device and phase | Control | Shared storage | Wins |
+| --- | ---: | ---: | ---: |
+| CUDA short | [0.296582 / 0.297003](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mixedspace-871a0c7.json) | [0.296743 / 0.313102](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mixedspace-f08fbdc.json) | 0/4 |
+| [CUDA sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-mixedspace.json) | 0.314996 / 0.320767 | 0.314816 / 0.320637 | 4/8 |
+| HIP short | [1.647015 / 3.645253](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-mixedspace-871a0c7.json) | [1.664438 / 3.647918](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/z1-extreme-mixedspace-f08fbdc.json) | 2/4 |
+| [HIP sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/z1-extreme-mixedspace.json) | 1.624954 / 1.646445 | 1.629342 / 1.655050 | 1/8 |
+
+The memory saving comes with some latency regressions. CUDA sustained
+median fell 0.06% while short p95 rose 5.42%. HIP sustained median rose
+0.27% and short median rose 1.06%. The reference cost error stayed
+within 8.392334 × 10⁻⁵ on CUDA and 6.1035156 × 10⁻⁵ on HIP.
+
+The HIP product probe in this run was slower than earlier runs. With
+the stronger [matching product evidence](performance.md#check-compute-gap-evidence),
+the necessary ceilings for the 1.5× compute goal remain 0.116774 ms on
+CUDA and 1.401178 ms on HIP. Both sustained medians exceed those limits.
+Reproduce with the [GPU pair runner](performance.md#gpu-weight-reuse)
+and `--name mixedspace --before 871a0c7 OLD --after f08fbdc NEW --sustained`.
+
 ## Five-device challenge at 0d417fb
 
 All 20 warm process medians passed. Four of five continuous medians

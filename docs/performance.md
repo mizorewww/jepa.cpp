@@ -379,27 +379,39 @@ two 544 × 64 action arrays occupied the attention output and split
 projection buffers. From `8479b72`, one grid broadcasts the initial
 history and evaluates both affine layers with SiLU. The first activation
 stays in block-local memory. Modulation consumes the second activation
-from the split projection buffer before attention reuses it. Neither
-allocation shrinks because attention still needs both buffers.
+from the split projection buffer before attention reuses it. Action
+fusion alone did not shrink the allocations used by attention.
 
 Use `test-gpu-projection --profile-actions` to compare the three-launch
 control and the fused kernel in both orders. The GPU pair harness records
 these [device events](results.md#gpu-action-fusion) separately from the
 synchronous score when the dispatch trace reports `gpu action_grids=1`.
 
-On HIP, conditioning reads the previous
-projection before QKV writes 192 × 768 floats into the same buffer.
-Attention consumes them before the next output projection. CUDA keeps
-its packed QKV weights across calls. Stream order enforces these
-dependencies within a context. Each context keeps its activation buffers private.
+From `f08fbdc`, both CUDA and HIP [store mixed attention values inside
+the split projection allocation](results.md#gpu-attention-output-storage).
+The full MLP needs 32 FP32 slices on CUDA and 16 on HIP. Each slice
+holds 192 × 64 floats. Conditioning consumes the previous MLP result
+before attention starts. The table shows half-open slice ranges for
+the largest window, with 192 rows.
 
-On HIP, [conditioned rows reuse the attention output allocation](results.md#hip-conditioning-workspace).
-QKV reads the normalized rows into a separate projection buffer. Attention
-then writes mixed values over the normalized rows. The output projection
-consumes those values before conditioning prepares the MLP input in the
-same allocation. Each producer and consumer is a distinct launch on the
-captured stream. CUDA's fused attention reads the input while writing the
-output, so CUDA retains independent allocations.
+| Operation | CUDA reads | CUDA writes | HIP reads | HIP writes |
+| --- | --- | --- | --- | --- |
+| QKV | Fused | Fused | Conditioned input | [0, 12) |
+| Attention | Conditioned input | [16, 20) | [0, 12) | [12, 16) |
+| Output projection | [16, 20) | [0, 16) | [12, 16) | [0, 8) |
+| Residual and normalization | [0, 16) | Conditioned input | [0, 8) | Conditioned input |
+| MLP | Conditioned input | [0, 32) | Conditioned input | [0, 16) |
+
+Each row completes before the next one starts on the captured stream.
+The second block still consumes all three input frames. Its 64-row
+attention output starts at the same offset and fits in the first third
+of the reserved region. The packed CUDA QKV weights remain shared
+across calls. Each context owns its activation buffers.
+
+The [earlier HIP layout](results.md#hip-conditioning-workspace) put
+conditioned inputs inside a separate attention output allocation. Since
+the MLP reads these inputs while writing every split, both backends now
+keep 192 × 64 conditioned values outside the split allocation.
 
 The input kernel broadcasts history and computes the two-channel action
 projection, bias and SiLU. Each subsequent step replaces the oldest frame
