@@ -1252,6 +1252,35 @@ and paired 1,920-call diagnostics. The CLI rejects combinations with
 `--challenge`, `--require-target` or `--sustained`. Record power and
 clocks separately before drawing conclusions about a slowdown's cause.
 
+## Align CUDA clocks with scores
+
+On a single NVIDIA GPU under Linux, build the shared library and
+`jepa-bench` in Release mode. Run the diagnostic from a checkout with
+the timeline option. For example, with one permitted compositor, run
+
+```sh
+python bench/cuda_clocks.py build-cuda model.gguf reference64.bin \
+    --revision 5791053 --compiler 'GCC 16.2.1 + NVCC 13.5.79' \
+    --cuda-clients /usr/bin/kwin_wayland > clocks.json
+```
+
+Supply the actual runtime revision and compiler. With no allowed clients
+omit the final option. The runner checks clients before and after each
+process and requires a single GPU. These checks cannot rule out transient
+activity. The separate Python process queries NVML for SM and memory
+clocks, sleeping 5 ms between queries. Each reading contains the query
+start and end in monotonic nanoseconds followed by the two clocks in MHz.
+
+`latency.py --sustained --timeline` retains the existing start timestamp
+of each of 1,920 synchronous calls. The benchmark stores it after the
+timed interval and prints the array after the loop. The runner assumes
+Linux libstdc++ steady time and Python monotonic time share the same
+epoch. Each 240-call window includes only queries wholly inside its
+first start and final completion, with at least three queries required.
+The window medians describe host-observed telemetry. Drivers can return
+cached values, and polling can perturb frequency and timing. These
+diagnostics are excluded from challenge and paired latency results.
+
 ## Pair two Linux GPU builds
 
 The optional [CUDA client check](#check-cuda-clients) also applies to

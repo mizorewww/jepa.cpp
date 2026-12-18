@@ -17,6 +17,7 @@ sys.path.insert(0, str(bench))
 from challenge import TARGETS, check_all, check_backend, collect as collect_challenge, screen_medians
 from compare_v1 import compare
 from compute_gap import limits, score_work
+from cuda_clocks import windows as cuda_windows
 from gpu_pair import (
     ORDER,
     action_profile,
@@ -101,6 +102,32 @@ def check_worker_budget():
 
 
 check_worker_budget()
+
+
+def check_cuda_timeline():
+    data = json.loads((bench / "results/continuous/4090-laptop-20609f2.json").read_text())
+    starts = [1_000_000 * (i + 1) for i in range(1920)]
+    score = dict(data, calls_per_process=1920, start_ns=starts, samples_ms=[0.5] * 1920,
+                 median_ms=0.5, p95_ms=0.5, met_latency_target=False)
+    readings = []
+    for i in range(8):
+        t = starts[240 * i]
+        # A read beginning before the window must not affect the median.
+        readings.append([t - 1, t + 1, 9999, 9999])
+        readings.extend([t + j * 100, t + j * 100 + 1, 1000 + i + j, 9001] for j in (1, 2, 3))
+    if cuda_windows(dict(score=score, readings=readings)) != [
+            (0.5, 1002 + i, 9001, 3) for i in range(8)]:
+        raise AssertionError("clock windows lost alignment")
+    for ticks, queries in ((starts[:-1], readings), ([1] * 1920, readings),
+                           (starts, readings[:-1]), (starts, readings[::-1])):
+        try:
+            cuda_windows(dict(score=dict(score, start_ns=ticks), readings=queries))
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid clock timeline")
+
+
+check_cuda_timeline()
 
 
 def check_continuous_windows():

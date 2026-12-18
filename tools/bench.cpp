@@ -153,6 +153,7 @@ int main(int argc, char **argv) try {
     cycle_counter counter(single);
     std::unique_ptr<team_cycles> counters;
     std::uint64_t cycles = 0;
+    std::vector<clock_type::time_point> starts;
     auto run = [&](size_t index = 0) {
         if (counters)
             counters->begin(index);
@@ -166,6 +167,8 @@ int main(int argc, char **argv) try {
         if (counters)
             counters->end(index);
         cycles = counter.read_count() - begin;
+        if (!starts.empty())
+            starts[index] = t;
         for (size_t i = 0; i < s; ++i) {
             if (!std::isfinite(costs[i]))
                 throw std::runtime_error("nonfinite cost");
@@ -203,6 +206,8 @@ int main(int argc, char **argv) try {
     for (int i = 0; i < 3; ++i)
         run();
     std::vector<double> times(n_runs);
+    if (std::getenv("JEPA_BENCH_TIMELINE"))
+        starts.resize(n_runs);
     std::vector<std::uint64_t> counts;
     if (counter.enabled())
         counts.reserve(n_runs);
@@ -219,6 +224,11 @@ int main(int argc, char **argv) try {
         std::sort(counts.begin(), counts.end());
         std::printf("median_user_cycles=%.1f\n",
                     0.5 * (double(counts[(n_runs - 1) / 2]) + double(counts[n_runs / 2])));
+    }
+    for (size_t i = 0; i < starts.size(); ++i) {
+        const auto ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(starts[i].time_since_epoch());
+        std::printf("timeline=%zu start_ns=%lld\n", i, static_cast<long long>(ns.count()));
     }
     if (std::getenv("JEPA_BENCH_SAMPLES")) {
         for (size_t i = 0; i < times.size(); ++i)

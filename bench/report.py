@@ -46,6 +46,13 @@ def audit(record, *, sustained=False, continuous=False):
             math.isfinite(x) and x > 0 for x in samples
         ):
             raise ValueError("invalid warm samples")
+        if "start_ns" in run:
+            starts = run["start_ns"]
+            if (not sustained or not isinstance(starts, list) or len(starts) != iterations
+                    or any(type(t) is not int or t <= 0 for t in starts)
+                    or any(b - a < round(ms * 1e6)
+                           for a, b, ms in zip(starts, starts[1:], samples))):
+                raise ValueError("invalid score timeline")
         median = statistics.median(samples)
         p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
         for field, computed in (("median_ms", median), ("p95_ms", p95)):
@@ -362,7 +369,7 @@ def sustained_pair(record):
 
 
 def instrumented(run):
-    return "metal_timing_ms" in run or "team_user_cycles" in run
+    return "metal_timing_ms" in run or "team_user_cycles" in run or "start_ns" in run
 
 
 def check_challenge(records, initial=None):

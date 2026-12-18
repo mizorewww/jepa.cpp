@@ -92,7 +92,10 @@ def main():
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--sustained", action="store_true", help="Collect a paired 1920-call diagnostic")
     diagnostic.add_argument("--continuous", action="store_true", help="Collect 7680 calls in one process")
+    parser.add_argument("--timeline", action="store_true", help="Include Linux steady-clock score starts")
     args = parser.parse_args()
+    if args.timeline and (sys.platform != "linux" or not args.sustained):
+        parser.error("timeline requires a Linux sustained diagnostic")
     if args.sustained or args.continuous:
         if args.mode != "specialized" or args.require_target or args.team_cycles:
             parser.error("long diagnostics require uninstrumented specialized mode without --require-target")
@@ -129,6 +132,9 @@ def main():
         JEPA_BENCH_SAMPLES="1",
         NVIDIA_TF32_OVERRIDE="0",
     )
+    env.pop("JEPA_BENCH_TIMELINE", None)
+    if args.timeline:
+        env["JEPA_BENCH_TIMELINE"] = "1"
     if args.team_cycles:
         env["JEPA_BENCH_TEAM_CYCLES"] = "1"
     shared = re.search(
@@ -378,6 +384,11 @@ def main():
         record["calls_per_process"] = profile["iterations"]
     if args.continuous and args.target == "zen4-cpu" and hasattr(os, "sched_getaffinity"):
         record["logical_cpus"] = sorted(os.sched_getaffinity(0))
+    if args.timeline:
+        matches = re.findall(r"^timeline=(\d+) start_ns=(\d+)$", result.stdout, re.MULTILINE)
+        if [int(i) for i, _ in matches] != list(range(profile["iterations"])):
+            raise SystemExit("missing or unordered score timestamps")
+        record["start_ns"] = [int(ns) for _, ns in matches]
     audit(record, sustained=args.sustained, continuous=args.continuous)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:
