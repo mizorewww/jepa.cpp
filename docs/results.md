@@ -5,6 +5,48 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## Aligned CPU activations
+
+At `da8a10b` each scorer makes one FP32 activation allocation with
+64-byte aligned worker slices.
+The old implementation allocated six arrays per worker. The logical
+payload stays at 3,465,216 bytes on four Apple workers and 2,310,144
+bytes on eight Zen 4 workers. The new allocation reserves 60 additional
+bytes for alignment. The worker descriptors and packed weights are
+separate. Allocation happens during setup, outside the timed score.
+
+On the trained 30-epoch Toy Square model, the paired runs use strict FP32
+S64 H3 K8 D64 synchronous scoring. Each build contributes 960 short and
+15,360 sustained calls. Cells show pooled median / p95 in ms. Wins count
+pairs in which the new process median was lower.
+
+| Device and phase | Control | Aligned | Wins |
+| --- | ---: | ---: | ---: |
+| M3 Max short | [1.549750 / 1.650125](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-arena-85836f8.json) | [1.544104 / 1.627834](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/m3-max-cpu-arena-da8a10b.json) | 5/8 |
+| [M3 Max sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/m3-max-cpu-arena.json) | 1.544834 / 1.615541 | 1.537375 / 1.606500 | 8/8 |
+| Zen 4 short | [2.690860 / 2.792568](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-arena-85836f8.json) | [2.673866 / 2.723221](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-arena-da8a10b.json) | 5/8 |
+| [Zen 4 sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/zen4-cpu-arena.json) | 2.735298 / 4.372603 | 2.721624 / 4.214632 | 7/8 |
+
+The pooled sustained medians fell by 0.48% on Apple and 0.50% on Zen 4.
+The last Zen 4 pair slowed to 2.855497 ms aligned and 4.358443 ms
+control. A concurrent Python process was visible during the subsequent
+counter phase. All samples remain in the archives. The median sum of
+worker cycles per call changed from [58.305 million](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-arena-85836f8.json)
+to [58.139 million](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/zen4-cpu-cycles-arena-da8a10b.json). Treat the small
+Zen 4 difference cautiously. The eight-worker median remains above
+2.60 ms and these runs do not establish a 1.5× compute result.
+
+The control libraries and executables match the [five-device
+archive](#five-device-challenge-at-0d417fb) by SHA-256. The Apple
+compiler label was corrected using the CMake build record and the
+system compiler version. The collector initially picked up Homebrew
+Clang from PATH. Timing samples are unchanged.
+
+Repeat the [paired CPU protocol](performance.md#paired-cpu-measurements)
+with `--name arena --before 85836f8 build-before --after da8a10b build-after`.
+On Zen 4 use CPUs 0–7, warm up with 4,800 control calls and add
+`--team-cycles` for the separate counter phase.
+
 ## GPU attention output storage
 
 At `f08fbdc`, mixed attention values occupy [unused MLP projection

@@ -615,7 +615,17 @@ array. The residual consumes it before MLP expansion. MLP inputs and
 outputs occupy two disjoint 3G × 64 regions of the idle attention
 output array. The dispatch trace reports the sum of private FP32
 array sizes across workers as `cpu_workspace_bytes`. This excludes
-packed weights, excess vector capacity and allocator metadata.
+packed weights, alignment slack and allocator metadata.
+
+Since [the CPU allocation change](results.md#aligned-cpu-activations),
+one FP32 allocation per scorer backs all worker slices. The allocation
+reserves 15 extra floats for the initial 64-byte alignment. Every slice
+contains the attention output, expansion scratch, two modulation arrays,
+history and residuals. Their lengths are multiples of 16 floats, so the
+next slice starts on a 64-byte boundary too. The scorer owns the data
+and the views for the lifetime of its context. No slice moves during
+execution. The `activation_storage` test walks every region in order
+for all supported worker counts and checks the reported payload.
 
 ### Metal scorer
 

@@ -1178,7 +1178,7 @@ def check_cpu_workspace(target, experiment, revisions):
         for row in rows:
             if row["mode"] != "specialized":
                 raise AssertionError("unexpected CPU workspace dispatch")
-            if experiment in ("scratch", "tail", "bias", "facgt", "finalshift"):
+            if experiment in ("scratch", "tail", "bias", "facgt", "finalshift", "arena"):
                 continue
             if target == "zen4-cpu":
                 if row["avx512_action_rows"] != [66, 66] or row["avx512_condition_rows"] != 4:
@@ -1203,15 +1203,27 @@ def check_cpu_workspace(target, experiment, revisions):
         if any(schedule(row) != reference for record in records for row in audit(record)):
             raise AssertionError("final history shift changed CPU dispatch or workspace")
         check_paired_duration(label, *records)
-    elif experiment in ("coordinate", "compactloop", "dot64"):
-        if experiment == "coordinate":
+    elif experiment in ("coordinate", "compactloop", "dot64", "arena"):
+        if experiment == "arena":
+            backend = "cpu" if target == "zen4-cpu" else "apple"
+            path = results / f"challenge/0d417fb/{backend}/{target}.json"
+            archive = json.loads(path.read_text())
+            original = archive | archive["series"][0]
+            if any(record["compiler"] != archive["compiler"] for record in records):
+                raise AssertionError("activation storage compiler changed")
+        elif experiment == "coordinate":
             original = json.loads((results / "continuous/zen4-cpu-20609f2.json").read_text())
         else:
             archive = json.loads((results / "zen4-cpu-finalshift-f4a7906.json").read_text())
             original = archive | archive["series"][0]
         for key in ("libjepa_sha256", "executable_sha256"):
             if records[0][key] != original[key]:
-                raise AssertionError("Zen 4 paired baseline changed")
+                raise AssertionError("CPU paired baseline changed")
+        if target == "m3-max-cpu":
+            if any(schedule(row) != schedule(original) for record in records for row in audit(record)):
+                raise AssertionError("activation storage changed Apple dispatch or payload size")
+            check_paired_duration(label, *records)
+            return records[1]
         unique = set()
         for index, record in enumerate(records):
             expected = schedule(original)
@@ -1288,6 +1300,7 @@ check_cpu_workspace("zen4-cpu", "coordinate", ("0aad63b", "4fee84b"))
 check_cpu_workspace("zen4-cpu", "compactloop", ("c9e6ab2", "a9272e4"))
 check_cpu_workspace("zen4-cpu", "dot64", ("8f5fc4d", "fc2e48f"))
 for cpu_target in ("m3-max-cpu", "zen4-cpu"):
+    check_cpu_workspace(cpu_target, "arena", ("85836f8", "da8a10b"))
     check_cpu_workspace(cpu_target, "finalshift", ("f4a7906", "2d5de98"))
     check_cpu_workspace(cpu_target, "actspace", ("436e065", "83cc224"))
 check_apple_schedule(
