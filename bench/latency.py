@@ -92,6 +92,8 @@ def main():
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--sustained", action="store_true", help="Collect a paired 1920-call diagnostic")
     diagnostic.add_argument("--continuous", action="store_true", help="Collect 7680 calls in one process")
+    diagnostic.add_argument("--cycle-windows", action="store_true",
+                            help="Collect 7680 instrumented Zen 4 scores outside latency gates")
     parser.add_argument("--timeline", action="store_true", help="Include Linux steady-clock score starts")
     args = parser.parse_args()
     if args.timeline and (sys.platform != "linux" or not args.sustained):
@@ -100,6 +102,11 @@ def main():
         if args.mode != "specialized" or args.require_target or args.team_cycles:
             parser.error("long diagnostics require uninstrumented specialized mode without --require-target")
         profile = PROFILE | {"iterations": CONTINUOUS_CALLS if args.continuous else SUSTAINED_CALLS}
+    if args.cycle_windows:
+        args.team_cycles = True
+        profile = PROFILE | {"iterations": CONTINUOUS_CALLS}
+        if not hasattr(os, "sched_getaffinity") or os.sched_getaffinity(0) != set(range(8)):
+            parser.error("cycle windows require affinity to CPUs 0-7")
     if args.team_cycles and (
         sys.platform != "linux" or args.target != "zen4-cpu"
         or args.mode != "specialized" or args.require_target
@@ -385,16 +392,16 @@ def main():
             )
     elif any(key in result.stdout for key in ("team_sample=", "team_runtime=", "median_user_cycles=")):
         raise SystemExit("unexpected CPU cycle diagnostics")
-    if args.sustained or args.continuous:
+    if args.sustained or args.continuous or args.cycle_windows:
         record["calls_per_process"] = profile["iterations"]
-    if args.continuous and args.target == "zen4-cpu" and hasattr(os, "sched_getaffinity"):
+    if (args.continuous or args.cycle_windows) and args.target == "zen4-cpu" and hasattr(os, "sched_getaffinity"):
         record["logical_cpus"] = sorted(os.sched_getaffinity(0))
     if args.timeline:
         matches = re.findall(r"^timeline=(\d+) start_ns=(\d+)$", result.stdout, re.MULTILINE)
         if [int(i) for i, _ in matches] != list(range(profile["iterations"])):
             raise SystemExit("missing or unordered score timestamps")
         record["start_ns"] = [int(ns) for _, ns in matches]
-    audit(record, sustained=args.sustained, continuous=args.continuous)
+    audit(record, sustained=args.sustained, continuous=args.continuous, cycle_trace=args.cycle_windows)
     print(json.dumps(record, allow_nan=False))
     if args.require_target and not passed:
         raise SystemExit(1)

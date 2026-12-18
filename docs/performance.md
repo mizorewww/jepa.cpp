@@ -234,6 +234,24 @@ taskset -c 0-7 python bench/latency.py zen4-cpu build model.gguf reference64.bin
 python bench/report.py cycles.json
 ```
 
+To follow a clock transition within one instrumented process, collect all
+7,680 scores with the same affinity. Run twice back to back to compare
+the initial windows with another process under sustained load.
+
+```sh
+for run in first repeat; do
+    taskset -c 0-7 python bench/latency.py zen4-cpu build model.gguf reference64.bin \
+        --revision "$(git rev-parse --short HEAD)" --mode specialized --cycle-windows > "$run.json"
+done
+python bench/report.py --cycle-windows first.json repeat.json
+```
+
+Each 960-call window reports medians of per-call statistics. Mean and
+maximum cycles are across eight workers. The rate divides total user
+cycles by total event running time for each call. It includes user-mode
+waiting and excludes kernel cycles, so it only approximates clock rate.
+The uninstrumented `--continuous` audit rejects both counter archives.
+
 The harness sets `JEPA_BENCH_TEAM_CYCLES=1` for the child process.
 Leave that variable and `JEPA_BENCH_CYCLES` unset in the parent.
 Neither the latency gate nor the initial process control accepts a

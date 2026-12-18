@@ -33,7 +33,7 @@ from gpu_pair import (
 from latency import metal_timings, team_counts
 from zen_power import validate_trace
 from report import (
-    CONTINUOUS_CALLS, PROFILE, WINDOW_CALLS, audit, check_challenge, continuous_windows,
+    CONTINUOUS_CALLS, PROFILE, WINDOW_CALLS, audit, check_challenge, continuous_windows, cycle_windows,
     metal_medians, schedule, sustained_pair, worker_budget,
 )
 
@@ -171,6 +171,31 @@ def check_continuous_windows():
             continue
         raise AssertionError(f"accepted invalid continuous diagnostic {list(change)}")
 
+
+
+def check_cycle_windows():
+    path = bench / "results/challenge/b612f3c/cpu/zen4-cpu-continuous.json"
+    base = json.loads(path.read_text())
+    rows = [[i * 1000000] * 7 + [i * 3000000] for i in range(1, 9)]
+    record = dict(base, team_user_cycles=[row for row in rows for _ in range(WINDOW_CALLS)],
+                  team_running_ns=[[1000000] * 8] * CONTINUOUS_CALLS)
+    expected = [(ms, sum(row) / 8, max(row), 1., sum(row) / 8e6)
+                for ms, row in zip(continuous_windows(base), rows, strict=True)]
+    if cycle_windows(record) != expected:
+        raise AssertionError("lost worker counts or window order")
+    check_rejection(record)
+    for fn, bad in [(continuous_windows, record), (cycle_windows, base),
+                    (cycle_windows, record | {"team_running_ns": None}),
+                    (cycle_windows, record | {"team_user_cycles": rows}),
+                    (cycle_windows, record | {"logical_cpus": list(range(1, 9))})]:
+        try:
+            fn(bad)
+        except ValueError:
+            continue
+        raise AssertionError("mixed instrumented and ordinary continuous scores")
+
+
+check_cycle_windows()
 
 check_continuous_windows()
 

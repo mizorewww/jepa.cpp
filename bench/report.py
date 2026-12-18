@@ -16,16 +16,19 @@ CONTINUOUS_CALLS = 7680
 WINDOW_CALLS = 960
 
 
-def audit(record, *, sustained=False, continuous=False):
-    if sustained and continuous:
+def audit(record, *, sustained=False, continuous=False, cycle_trace=False):
+    if sum((sustained, continuous, cycle_trace)) > 1:
         raise ValueError("choose one diagnostic length")
     iterations = SUSTAINED_CALLS if sustained else PROFILE["iterations"]
-    if continuous:
+    if cycle_trace and (record["target"] != "zen4-cpu" or "team_running_ns" not in record
+                        or "team_user_cycles" not in record or record.get("logical_cpus") != list(range(8))):
+        raise ValueError("expected Zen 4 cycle and runtime counters on CPUs 0-7")
+    if continuous or cycle_trace:
         iterations = CONTINUOUS_CALLS
-        if ("series" in record or record["mode"] != "specialized" or instrumented(record)
+        if ("series" in record or record["mode"] != "specialized" or instrumented(record) != cycle_trace
                 or record["max_abs"] > 1e-4 or type(record.get("calls_per_process")) is not int
                 or any(not math.isfinite(record[k]) or record[k] <= 0 for k in ("first_ms", "load_ms"))):
-            raise ValueError("expected one uninstrumented specialized continuous process")
+            raise ValueError("expected one specialized process with matching instrumentation")
     if record.get("calls_per_process", PROFILE["iterations"]) != iterations:
         raise ValueError("wrong timing campaign length")
     target = PROFILE["targets"][record["target"]]
@@ -426,6 +429,24 @@ def continuous_windows(record):
             for i in range(0, CONTINUOUS_CALLS, WINDOW_CALLS)]
 
 
+def cycle_windows(record):
+    """Return window medians of per-call statistics. Preserve paired counter readings."""
+    audit(record, cycle_trace=True)
+    windows = []
+    for start in range(0, CONTINUOUS_CALLS, WINDOW_CALLS):
+        window = slice(start, start + WINDOW_CALLS)
+        cycles = record["team_user_cycles"][window]
+        times = record["team_running_ns"][window]
+        windows.append((
+            statistics.median(record["samples_ms"][window]),
+            statistics.median(sum(row) / len(row) for row in cycles),
+            statistics.median(map(max, cycles)),
+            statistics.median(sum(row) / len(row) for row in times) / 1e6,
+            statistics.median(sum(c) / sum(t) for c, t in zip(cycles, times, strict=True)),
+        ))
+    return windows
+
+
 def worker_budget(rows, target_ms, ghz):
     """Optimistic budget for one fully scheduled worker at constant frequency."""
     if not math.isfinite(ghz) or ghz <= 0:
@@ -466,8 +487,9 @@ def main():
     diagnostic = parser.add_mutually_exclusive_group()
     diagnostic.add_argument("--sustained", action="store_true", help="Summarize paired CPU or GPU diagnostics")
     diagnostic.add_argument("--continuous", action="store_true", help="Show 960-call windows of one long process")
+    diagnostic.add_argument("--cycle-windows", action="store_true", help="Show Zen 4 worker counters by window")
     args = parser.parse_args()
-    if (args.sustained or args.continuous) and (args.challenge or args.require_target or args.initial):
+    if (args.sustained or args.continuous or args.cycle_windows) and (args.challenge or args.require_target or args.initial):
         parser.error("diagnostics are separate from latency gates")
     if args.initial and not args.challenge:
         parser.error("--initial requires --challenge")
@@ -476,6 +498,9 @@ def main():
     for path in args.files:
         try:
             report = json.loads(path.read_text())
+            if args.cycle_windows:
+                records.append((report, cycle_windows(report)))
+                continue
             if args.continuous:
                 records.append((report, continuous_windows(report)))
                 continue
@@ -494,6 +519,14 @@ def main():
             parser.error("--worker-ghz requires a CPU team cycle trace")
         if args.challenge or args.require_target or args.initial:
             parser.error("clock scenarios are separate from latency gates")
+    if args.cycle_windows:
+        print("| Revision | Calls | Score ms | Mean cycles | Max cycles | Mean running ms | Cycles/running ns |")
+        print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+        for record, windows in records:
+            for i, (ms, mean, peak, running, rate) in enumerate(windows):
+                print(f"| {record['revision']} | {i*WINDOW_CALLS+1}-{(i+1)*WINDOW_CALLS} | "
+                      f"{ms:.6f} | {mean:.1f} | {peak:.1f} | {running:.6f} | {rate:.5f} |")
+        return
     if args.continuous:
         print("| Device | Revision | Median ms | p95 ms | Consecutive 960-call medians (ms) |")
         print("| --- | --- | ---: | ---: | --- |")
