@@ -37,6 +37,41 @@ pairs per step. The x86 runtime library is byte-identical to the
 previous challenge. Linux used one updated benchmark executable
 across the three builds. No power profile or clock setting changed.
 
+## Zen 4 cycles during continuous scoring
+
+The first three windows of [run A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cycles/zen4-cpu-bdc2f07-a.json)
+took 2.284–2.298 ms. Window four took 2.701 ms. Mean user cycles per
+worker changed by less than 0.1% between the first and fourth windows.
+Over the same interval, the ratio of user cycles to event running
+nanoseconds fell from 3.164 to 2.687. Longer on-CPU time accounts for
+most of the slowdown. The counters alone cannot identify a power limit.
+
+The [cycle diagnostic](performance.md#linux-cpu-team-cycles) used
+strict FP32 synchronous scoring on the same trained LeWM model, S64
+H3 K8 D64, eight workers on CPUs 0–7 and the same runtime library as
+the [five-device challenge](#five-device-challenge-at-b612f3c).
+Each process recorded 7,680 calls. All selected candidate 26 with
+maximum absolute cost error 6.104 × 10⁻⁵ rounded up. Counter reads
+make these runs ineligible for the latency gate.
+
+| Process | Median / p95 (ms) | Mean cycles per worker | Busiest worker cycles | User cycles / running ns |
+| --- | ---: | ---: | ---: | ---: |
+| [Original executable](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cycles/zen4-cpu-d20ed88.json) | 2.667151 / 2.780096 | 7,190,179 | 7,218,283 | 2.74590 |
+| A | 2.688306 / 2.772070 | 7,182,884 | 7,191,805 | 2.69156 |
+| [B, immediately after A](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cycles/zen4-cpu-bdc2f07-b.json) | 2.752375 / 2.851488 | 7,198,268 | 7,237,834 | 2.67044 |
+
+The original executable rejected two subsequent attempts due to invalid
+counters. A diagnostic rebuild recorded a preliminary 2.679749 / 2.745873 ms
+and rejected its repeat when worker 2's running time failed to advance at
+zero-based sample 5904. No partial trace was used. A and B used that
+same rebuilt executable at `bdc2f07` with more specific error reporting.
+
+All eight windows in B exceeded 2.60 ms. At B's median rate, even a
+fully scheduled worker has about 6.943 million user cycles in 2.60 ms.
+That is 3.54% below the measured mean-worker statistic and 4.07% below
+the busiest-worker statistic. These are estimates at a fixed observed
+rate. Actual scheduling gaps leave less time to compute.
+
 ## CUDA attention output fusion
 
 At `b612f3c`, each CUDA attention head [projects its mixed values](performance.md#gpu-workspace-lifetimes)

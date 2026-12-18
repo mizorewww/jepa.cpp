@@ -195,6 +195,30 @@ def check_cycle_windows():
         raise AssertionError("mixed instrumented and ordinary continuous scores")
 
 
+
+def check_cycle_archives():
+    root = bench / "results"
+    control = json.loads((root / "challenge/b612f3c/cpu/zen4-cpu-continuous.json").read_text())
+    binaries = []
+    for tag, median, p95 in [
+        ("d20ed88", 2.667151, 2.780096),
+        ("bdc2f07-a", 2.688306, 2.772070),
+        ("bdc2f07-b", 2.752375, 2.851488),
+    ]:
+        data = json.loads((root / f"cycles/zen4-cpu-{tag}.json").read_text())
+        windows = cycle_windows(data)
+        if (len(windows) != 8 or data["revision"] != tag.split("-")[0]
+                or abs(data["median_ms"] - median) > 1e-6 or abs(data["p95_ms"] - p95) > 1e-6
+                or any(data[k] != control[k] for k in ("libjepa_sha256", "platform", "build", "max_abs"))
+                or schedule(data) != schedule(control)):
+            raise AssertionError(f"changed Zen 4 cycle diagnostic {tag}")
+        binaries.append(data["executable_sha256"])
+    if binaries[0] != control["executable_sha256"] or binaries[1] != binaries[2]:
+        raise AssertionError("changed cycle benchmark executable")
+
+
+check_cycle_archives()
+
 check_cycle_windows()
 
 check_continuous_windows()
