@@ -1084,6 +1084,29 @@ Use these counts only for the eight-worker trace. Other supported worker
 counts share past actions but retain full per-candidate projection
 and MLP rows.
 
+## Check CUDA clients
+
+For CUDA measurements on a shared machine, append `--cuda-clients` to
+the collection command in either protocol below. With no names this
+requires an empty NVIDIA compute client list. To allow one desktop
+compositor, for example, append `--cuda-clients /usr/bin/kwin_wayland`
+if that exact name appears in the following output.
+
+```sh
+nvidia-smi --query-compute-apps=process_name --format=csv,noheader,nounits
+```
+
+Each name allows one instance. The collector checks before collection
+and after each score process, product probe and kernel profile, outside
+the timed calls. An unexpected client or failed query stops collection
+before the output directory is created. The check leaves other processes
+running and keeps process names out of the archive.
+
+These snapshots can miss short jobs between checks. An idle compute
+context can also trigger rejection. Omitting the option preserves the
+original protocol and spacing between processes. Use the same option
+for both builds in a comparison.
+
 ## Reproduce the five-device challenge
 
 Use `bench/challenge.py` from `59f7346` or later with the builds of the
@@ -1193,6 +1216,9 @@ and paired 1,920-call diagnostics. The CLI rejects combinations with
 clocks separately before drawing conclusions about a slowdown's cause.
 
 ## Pair two Linux GPU builds
+
+The optional [CUDA client check](#check-cuda-clients) also applies to
+sustained pairs.
 
 Use Python 3.11 or newer. Build both revisions with the same compiler,
 GPU architecture, Release options, shared libraries, tests and benchmark

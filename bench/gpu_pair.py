@@ -9,6 +9,7 @@ import re
 import statistics
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from compute_gap import limits
@@ -133,8 +134,28 @@ def nvidia(fields):
     return output[0].split(", ")
 
 
+def cuda_client_option(parser):
+    parser.add_argument(
+        "--cuda-clients", nargs="*", metavar="NAME",
+        help="Check for competing NVIDIA compute clients, allowing only listed names",
+    )
+
+
+def check_cuda_clients(allowed):
+    if allowed is None:
+        return
+    cmd = ["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader,nounits"]
+    clients = subprocess.check_output(cmd, text=True).splitlines()
+    # One allowance per instance. Keep process names out of archives and logs.
+    if Counter(clients) - Counter(allowed):
+        raise RuntimeError("unexpected NVIDIA compute client, discard this run")
+
+
 def collect(args):
     backend = BACKENDS[args.target]
+    if backend != "cuda" and args.cuda_clients is not None:
+        raise ValueError("--cuda-clients requires a CUDA target")
+    check_cuda_clients(args.cuda_clients)
     revisions, paths = zip(args.before, args.after)
     builds = [Path(p).resolve() for p in paths]
     ids = identities(builds)
@@ -146,6 +167,7 @@ def collect(args):
 
     def product(*option):
         result = run(builds[1], builds[1] / "jepa-gpu-product", *option)
+        check_cuda_clients(args.cuda_clients)
         (device,) = re.findall(r"^GPU (.+)$", result.stderr, re.MULTILINE)
         if common.setdefault("device", device) != device:
             raise ValueError("device changed")
@@ -179,6 +201,7 @@ def collect(args):
         row["order"] = index
         if backend == "cuda":
             clock, temp = nvidia("clocks.sm,temperature.gpu")
+            check_cuda_clients(args.cuda_clients)
             row.update(post_sm_mhz=int(clock), post_temp_c=float(temp))
         print(index, revisions[i], row["median_ms"], row["p95_ms"], flush=True)
         return row
@@ -228,6 +251,7 @@ def collect(args):
             limits(probes, record)
         archives[f"{args.target}-{label}"] = record
         events = run(builds[i], builds[i] / "test-gpu-projection", "--profile")
+        check_cuda_clients(args.cuda_clients)
         archives[f"{backend}-kernels-{label}"] = dict(
             common,
             revision=rev,
@@ -236,6 +260,7 @@ def collect(args):
         )
         if scores[i][0].get("gpu_action_grids") == 1:
             comparison = run(builds[i], builds[i] / "test-gpu-projection", "--profile-actions")
+            check_cuda_clients(args.cuda_clients)
             archives[f"{backend}-kernels-{label}"]["action_comparison"] = action_profile(comparison)
     if args.sustained:
         # Keep the 120-call archive and its one-based order unchanged.
@@ -285,6 +310,7 @@ def main():
     parser.add_argument(
         "--sustained", action="store_true", help="Also measure 16 processes of 1920 calls in both orders"
     )
+    cuda_client_option(parser)
     args = parser.parse_args()
     if not re.fullmatch("[a-z0-9-]+", args.name):
         parser.error(

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from compute_gap import limits, score_work
-from gpu_pair import nvidia
+from gpu_pair import check_cuda_clients, cuda_client_option, nvidia
 from latency import digest
 from report import (
     PROFILE,
@@ -42,6 +42,8 @@ FIELDS = (
 
 def collect(args):
     backend = args.backend
+    clients = args.cuda_clients if backend == "cuda" else None
+    check_cuda_clients(clients)
     build = args.build.resolve()
     env = dict(os.environ, NVIDIA_TF32_OVERRIDE="0")
     if backend != "apple":
@@ -69,6 +71,7 @@ def collect(args):
         )
         if run.returncode:
             raise RuntimeError(run.stderr)
+        check_cuda_clients(clients)
         (name,) = re.findall(r"^GPU (.+)$", run.stderr, re.MULTILINE)
         if device is not None and device != name:
             raise ValueError("product device changed")
@@ -95,6 +98,7 @@ def collect(args):
         def score(continuous=False):
             cmd = command + (["--continuous"] if continuous else [])
             row = json.loads(subprocess.check_output(cmd, text=True, env=env))
+            check_cuda_clients(clients)
             for key in FIELDS:
                 if metadata.setdefault(key, row[key]) != row[key]:
                     raise ValueError(f"{target} changed {key}")
@@ -308,6 +312,8 @@ def main():
     )
     for backend in TARGETS:
         sub = commands.add_parser(backend)
+        if backend == "cuda":
+            cuda_client_option(sub)
         for arg in ("build", "model", "reference"):
             sub.add_argument(arg, type=Path)
         sub.add_argument("--compiler", required=True)

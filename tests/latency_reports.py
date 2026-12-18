@@ -9,16 +9,19 @@ from copy import deepcopy
 from itertools import permutations
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
+from unittest.mock import patch
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
-from challenge import TARGETS, check_all, check_backend, screen_medians
+from challenge import TARGETS, check_all, check_backend, collect as collect_challenge, screen_medians
 from compare_v1 import compare
 from compute_gap import limits, score_work
 from gpu_pair import (
     ORDER,
     action_profile,
     check_action_events,
+    check_cuda_clients,
     check_event_samples,
     check_event_series,
     check_projection_error,
@@ -32,6 +35,44 @@ from report import (
     CONTINUOUS_CALLS, PROFILE, WINDOW_CALLS, audit, check_challenge, continuous_windows,
     metal_medians, schedule, sustained_pair, worker_budget,
 )
+
+
+with patch("gpu_pair.subprocess.check_output") as query:
+    check_cuda_clients(None)
+    query.assert_not_called()
+    query.return_value = ""
+    check_cuda_clients([])
+    query.return_value = "/usr/bin/compositor\n"
+    check_cuda_clients(["/usr/bin/compositor"])
+    for clients in ("python", "/usr/bin/compositor-helper", "/usr/bin/compositor", "[Unknown]"):
+        query.return_value = "/usr/bin/compositor\n" + clients + "\n"
+        try:
+            check_cuda_clients(["/usr/bin/compositor"])
+        except RuntimeError as error:
+            if "unexpected NVIDIA compute client" not in str(error):
+                raise
+        else:
+            raise AssertionError("competing compute client accepted")
+
+
+# A client that appears during the initial score must invalidate collection
+# even when the initial snapshot was empty.
+with patch("challenge.digest", return_value="probe"), patch(
+    "challenge.subprocess.check_output",
+    side_effect=["", "GPU, driver", "{}", "worker"],
+) as query:
+    try:
+        collect_challenge(SimpleNamespace(
+            backend="cuda", cuda_clients=[], build=bench, model="model",
+            reference="reference", revision="1234567", compiler="test",
+        ))
+    except RuntimeError as error:
+        if "unexpected NVIDIA compute client" not in str(error):
+            raise
+    else:
+        raise AssertionError("concurrent client accepted during challenge")
+    if query.call_args_list[0] != query.call_args_list[-1]:
+        raise AssertionError("client query changed after first score")
 
 
 def check_rejection(record, **changes):
