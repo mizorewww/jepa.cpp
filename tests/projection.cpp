@@ -285,7 +285,7 @@ bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
                 const size_t padded = rows == 10 ? 12 : 18;
                 auto extended = x;
                 extended.resize(padded * width, kNan);
-                std::vector<float> temp(padded * jepa::avx512::mlp_tile), control(padded * width);
+                std::vector<float> temp(padded * width), control(padded * width);
                 jepa::avx512::mlp(padded, extended.data(), p.data(), bias.data(), q.data(),
                                   db.data(), temp.data(), control.data());
                 if (!std::equal(output.begin() + 1, output.end() - 1, control.begin())) {

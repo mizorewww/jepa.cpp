@@ -141,16 +141,11 @@ inline bool project_compact(const float *x, const float *w, const float *bias, f
 // The MLP consumes two packed 32-channel panels together. One broadcast
 // feeds four FP32 FMAs. The first block has 3 frames per candidate and
 // fills six-row tiles. The last block and prediction head use four rows.
-// Retain four 64-channel expansions in the existing KV workspace so the
-// contraction can keep its partial sums in registers for 256 inputs.
-inline constexpr size_t mlp_tile = 256;
-static_assert(2048 % mlp_tile == 0 && mlp_tile % 64 == 0);
+inline constexpr size_t mlp_tile = 64;
 template <bool expand, int Rows>
 inline void mlp_panel(size_t rows, const float *x, const float *w, const float *bias, float *out,
                       bool add) {
     static_assert(Rows >= 4 && Rows <= 6);
-    constexpr size_t inner = expand ? 64 : mlp_tile;
-    constexpr size_t pitch = expand ? mlp_tile : 64;
     constexpr size_t stride = (expand ? 64 : 2048) * 32;
     for (size_t r = 0; r < rows; r += Rows) {
         __m512 sum[Rows][4];
@@ -162,14 +157,14 @@ inline void mlp_panel(size_t rows, const float *x, const float *w, const float *
                 sum[i][j] = _mm512_loadu_ps(initial + j * 16);
         }
 #pragma GCC unroll 2
-        for (size_t k = 0; k < inner; ++k) {
+        for (size_t k = 0; k < 64; ++k) {
             const float *p = w + k * 32;
             const __m512 weights[] = {_mm512_loadu_ps(p), _mm512_loadu_ps(p + 16),
                                       _mm512_loadu_ps(p + stride),
                                       _mm512_loadu_ps(p + stride + 16)};
 #pragma GCC unroll 6
             for (int i = 0; i < Rows; ++i) {
-                const auto a = _mm512_set1_ps(x[(r + i) * inner + k]);
+                const auto a = _mm512_set1_ps(x[(r + i) * 64 + k]);
 #pragma GCC unroll 4
                 for (int j = 0; j < 4; ++j)
                     sum[i][j] = _mm512_fmadd_ps(a, weights[j], sum[i][j]);
@@ -181,12 +176,12 @@ inline void mlp_panel(size_t rows, const float *x, const float *w, const float *
                 activate4(sum[i]);
 #pragma GCC unroll 4
             for (int j = 0; j < 4; ++j)
-                _mm512_storeu_ps(out + (r + i) * pitch + j * 16, sum[i][j]);
+                _mm512_storeu_ps(out + (r + i) * 64 + j * 16, sum[i][j]);
         }
     }
 }
 
-// Contiguous FP32 input and output [rows,64], scratch [rows,mlp_tile]. Use a five-row
+// Contiguous [rows,64] FP32 input, scratch and output. Use a five-row
 // tail only after complete six-row panels in a 17-row prefix window.
 // Buffers are disjoint and need no extra alignment. Biases
 // have 2048 and 64 entries. Preserve the full packed weight strides and
@@ -196,18 +191,13 @@ inline void mlp_rows(size_t rows, const float *x, const float *up, const float *
                      const float *down, const float *down_bias, float *hidden, float *out) {
     const size_t full = Tail ? rows - 5 : rows;
     for (size_t h = 0; h < 2048; h += mlp_tile) {
-        for (size_t offset = 0; offset < mlp_tile; offset += 64) {
-            const size_t channel = h + offset;
-            mlp_panel<true, Rows>(full, x, up + channel * 64, bias + channel, hidden + offset,
-                                  false);
-            if constexpr (Tail)
-                mlp_panel<true, 5>(5, x + full * 64, up + channel * 64, bias + channel,
-                                   hidden + full * mlp_tile + offset, false);
-        }
+        mlp_panel<true, Rows>(full, x, up + h * 64, bias + h, hidden, false);
+        if constexpr (Tail)
+            mlp_panel<true, 5>(5, x + full * 64, up + h * 64, bias + h, hidden + full * 64, false);
         mlp_panel<false, Rows>(full, hidden, down + h * 32, down_bias, out, h != 0);
         if constexpr (Tail)
-            mlp_panel<false, 5>(5, hidden + full * mlp_tile, down + h * 32, down_bias,
-                                out + full * 64, h != 0);
+            mlp_panel<false, 5>(5, hidden + full * 64, down + h * 32, down_bias, out + full * 64,
+                                h != 0);
     }
 }
 
