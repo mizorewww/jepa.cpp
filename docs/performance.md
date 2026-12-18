@@ -504,6 +504,15 @@ Four depth steps per projection guarantee the last expansion and first
 contraction use different weight slots. The first contraction barrier
 also publishes the GELU outputs. Both paths keep the existing FP32 reduction order.
 
+Starting with [CUDA MLP prefetch](results.md#cuda-mlp-weight-prefetch),
+SM 80+ blocks issue the first 16 × 64 weight copy before loading
+activations. Each lane waits for its two 16-byte transfers. The block
+barrier then makes the entire tile readable. Lanes issue copies into
+the opposite slot before computing the current product. The last
+expansion step prefetches the first contraction panel across GELU.
+The last contraction waits without issuing another copy. Earlier CUDA
+targets retain synchronous copies.
+
 Since [the CUDA shared tile change](results.md#cuda-mlp-shared-memory),
 the two 16 × 36 input slots occupy the first 32 rows of the 64 × 36
 GELU array. Each group of 16 lanes reads and writes the same four
@@ -1301,6 +1310,17 @@ python bench/report.py --require-target frames-out/4090-laptop-*.json
 python bench/compute_gap.py frames-out/cuda-products-frames-0c03bd3.json \
     frames-out/4090-laptop-frames-0c03bd3.json
 ```
+
+For [MLP prefetch](results.md#cuda-mlp-weight-prefetch), use
+`--name mlpprefetch --before 1e1a9b9 build-before --after a9686cc build-after`
+with `--sustained`, the actual compiler string and the CUDA client check.
+The runner launches product probes before each short pair. To reproduce
+the separate `mlpisolated` series, launch only
+`python bench/latency.py 4090-laptop BUILD model.gguf reference64.bin --mode specialized --revision REV`
+in AB BA BA AB order, with the matching build first in `LD_LIBRARY_PATH`.
+Check clients around each process and record the post-process SM clock
+and temperature. Group the eight runs by revision, preserving one-based
+order and marking `product_interleaved` false.
 
 For HIP, select `z1-extreme` and supply the matching builds and compiler
 versions. On CUDA the runner expects one GPU visible to `nvidia-smi`

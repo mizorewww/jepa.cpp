@@ -5,6 +5,56 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA MLP weight prefetch
+
+On the RTX 4090 Laptop, `a9686cc` overlaps the next packed weight copy
+with the current FP32 product in [both MLP projections](performance.md#gpu-workspace-lifetimes).
+The SM 89 build uses 81 registers per thread, down from 91. Both builds
+use 17,408 shared bytes per block and zero local bytes. The HIP path
+is unchanged. The synchronous fallback passed the same projection
+suite using compute 75 PTX compiled on the 4090. Older hardware remains
+untested.
+
+The [paired runner](performance.md#pair-two-linux-gpu-builds) used the
+30-epoch Toy Square LeWM model, strict FP32 S64 H3 K8 D64, driver
+620.85.02, GCC 16.2.1 and NVCC 13.5.79. Each cell shows pooled median /
+p95 in ms. Wins compare adjacent process medians. Each short process
+made 120 calls. Each sustained process made 1,920.
+
+| Synchronous scoring | Calls per build | 1e1a9b9 | a9686cc | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Isolated short | 480 | [0.364929 / 0.367113](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpisolated-1e1a9b9.json) | [0.362164 / 0.362524](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpisolated-a9686cc.json) | 4/4 |
+| Short with preceding products | 480 | [0.296641 / 0.296942](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpprefetch-1e1a9b9.json) | [0.290891 / 0.307441](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-mlpprefetch-a9686cc.json) | 4/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-mlpprefetch.json) | 15,360 | 0.316469 / 0.321177 | 0.313282 / 0.315326 | 8/8 |
+
+The median fell 0.76% in isolation, 1.94% with preceding products
+and 1.01% in sustained scoring. The isolated runs still missed 0.35 ms.
+Short p95 rose with preceding products. Post-process SM readings were
+1815 MHz in isolation and 2340 MHz with preceding products. These
+[readings can lag](#cuda-score-and-clock-transitions). Compare builds
+within a row.
+
+The [old](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-mlpprefetch-1e1a9b9.json)
+and [new](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-kernels-mlpprefetch-a9686cc.json)
+isolated MLP events used 120 samples of 32 launches. Values are median /
+p95 in µs. The 96-row median and the two largest p95s regressed.
+
+| Rows | 1e1a9b9 | a9686cc |
+| ---: | ---: | ---: |
+| 64 | 3.712 / 3.742 | 3.615 / 3.616 |
+| 96 | 5.503 / 5.504 | 5.728 / 5.728 |
+| 160 | 7.360 / 7.392 | 7.264 / 8.384 |
+| 192 | 7.488 / 7.520 | 7.392 / 7.680 |
+
+The maximum absolute score error was 0.00008392334. Both projection
+suites reported 0.00001522 or less. Score and planner replay reproduced
+14 arrays byte for byte over two models. Compute Sanitizer reported
+no memory errors, synchronization errors or race hazards for `fused_ffn`.
+The [independent product measurements](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-mlpprefetch-a9686cc.json)
+and 1,620,918,784 useful FLOPs imply a necessary latency of at most
+0.117151 ms for 1.5×. Even the fastest short process took at least
+3.72× the dense compute bound.
+
 ## CUDA score and clock transitions
 
 On the RTX 4090 Laptop, five processes scored the frozen 30-epoch Toy

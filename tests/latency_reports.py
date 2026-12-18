@@ -2016,6 +2016,40 @@ def check_cuda_mlp_scratch():
 check_cuda_mlp_scratch()
 
 
+def check_cuda_prefetch():
+    root = bench / "results"
+    target, before, after = "4090-laptop", "1e1a9b9", "a9686cc"
+    schedules = []
+    probes = []
+    for label in ("mlpprefetch", "mlpisolated"):
+        old = json.loads((root / f"{target}-{label}-{before}.json").read_text())
+        new = check_pairs(target, label, before, after)
+        for record in (old, new):
+            work, runs = score_work(record)
+            if work != 1_620_918_784 or any(r["max_abs"] > 1e-4 for r in runs):
+                raise AssertionError("unexpected CUDA prefetch work or score error")
+            schedules.extend(schedule(r) for r in runs)
+            key = f"mlpprefetch-{record['revision']}"
+            if label == "mlpprefetch":
+                events = check_gpu_events("cuda", key, record, True, True, True)
+                probes.append(events["executable_sha256"])
+            else:
+                paired = json.loads((root / f"{target}-{key}.json").read_text())
+                if (record["product_interleaved"] is not False
+                        or any(record[k] != v for k, v in paired.items() if k != "series")):
+                    raise AssertionError("isolated CUDA benchmark configuration changed")
+        if label == "mlpprefetch":
+            check_paired_duration(f"{target}-{label}", old, new)
+            product = json.loads((root / f"cuda-products-{label}-{after}.json").read_text())
+            if round(limits(product, new)[0], 6) != 0.117151:
+                raise AssertionError("unexpected CUDA prefetch compute limit")
+    if any(s != schedules[0] for s in schedules) or len(set(probes)) != 2:
+        raise AssertionError("expected the same schedule and distinct CUDA prefetch probes")
+
+
+check_cuda_prefetch()
+
+
 def check_mixed_storage(backend, target):
     root = bench / "results"
     previous = json.loads((root / "challenge/0d417fb" / backend / f"{target}.json").read_text())
