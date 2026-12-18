@@ -1,191 +1,100 @@
 # jepa.cpp
 
-[![Runtime](https://github.com/mizorewww/jepa.cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/mizorewww/jepa.cpp/actions/workflows/ci.yml)
-[Documentation](https://mizorewww.github.io/jepa.cpp/) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/mizorewww/jepa.cpp/issues)
+[Download 2.0](https://github.com/mizorewww/jepa.cpp/releases/tag/v2.0.0) · [Documentation](https://mizorewww.github.io/jepa.cpp/) · [Examples](https://mizorewww.github.io/jepa.cpp/bindings/) · [Issues](https://github.com/mizorewww/jepa.cpp/issues)
 
-Run JEPA vision encoders and action-conditioned world models in C++17. Given a few observations,
-the actions between them and a goal, jepa.cpp predicts where each candidate sequence will end.
-A lower score means the predicted state is closer to the goal.
+Run JEPA vision encoders and world models locally in C++17. Give a world model a few
+observations, the actions between them and a goal. jepa.cpp predicts how each proposed
+sequence of actions will end and scores its distance from the goal. The lowest cost wins.
 
-The runtime uses [ggml](https://github.com/ggml-org/ggml) and one GGUF file. Python is needed
-for offline conversion and reference generation. The C library and command-line tools run offline.
+Use the command line, the [C API](include/jepa.h) or bindings for Python, Rust and Swift.
+The runtime uses [ggml](https://github.com/ggml-org/ggml) and loads a single GGUF file.
+Once you have the model, the native tools run offline without Python.
+
+## Performance
+
+On an Apple M3 Max, jepa.cpp 2.0 scored 64 candidate action sequences in **0.744 ms**
+on Metal. The same task took **10.446 ms** with CleanJepa using PyTorch eager on MPS.
+
+| Apple M3 Max | PyTorch 2.15 eager | jepa.cpp 2.0 | Speedup |
+| --- | ---: | ---: | ---: |
+| GPU, MPS vs Metal | 10.446 ms | 0.744 ms | **14.04×** |
+| CPU, four threads | 19.193 ms | 2.182 ms | **8.80×** |
+
+These are median times across 480 calls per implementation using the same FP32 LeWM
+weights trained on Toy Square. Both Python interfaces start with three 64-dimensional
+states, predict eight steps and return all 64 costs to the host. Timing includes transfers
+and excludes image encoding and planner iterations. The jepa.cpp measurement uses the
+specialized scorer. [See the comparison and raw timings](https://mizorewww.github.io/jepa.cpp/results/#pytorch-eager-comparison-on-apple-m3-max).
 
 ## Install
 
-[Download a release](https://github.com/mizorewww/jepa.cpp/releases) for Linux x86-64 or
-Apple Silicon. [Verify the checksum](https://mizorewww.github.io/jepa.cpp/install/#package-and-verify)
-and keep the extracted directory intact. Supply your own GGUF file or follow the small
-model example below. Build from source for CUDA, ROCm or Vulkan.
+Download the [Linux x86-64 or Apple Silicon archive](https://github.com/mizorewww/jepa.cpp/releases/tag/v2.0.0)
+and its SHA-256 file. [Verify the archive](https://mizorewww.github.io/jepa.cpp/install/#package-and-verify),
+extract it and keep the directory intact. Model weights are supplied separately.
 
-## Build
-
-Use CMake 3.24 or newer and a C++17 compiler. The first configure downloads a pinned ggml archive.
+With a compatible GGUF model, run these commands from the extracted directory.
 
 ```sh
-git clone https://github.com/mizorewww/jepa.cpp.git
+bin/jepa-info model.gguf
+bin/jepa-bench model.gguf CPU 4 64 8 20
+```
+
+The benchmark uses four CPU threads and reports the first call, median and p95 latency
+for scoring 64 sequences of eight actions. For the fixed FP32 LeWM configuration above,
+enable the specialized scorer on Apple Silicon with
+
+```sh
+JEPA_SCORE_MODE=specialized bin/jepa-bench model.gguf MTL0 1 64 8 120
+```
+
+Leave `JEPA_SCORE_MODE` unset for general models and shapes.
+[Supported models](https://mizorewww.github.io/jepa.cpp/models/) include I-JEPA, V-JEPA,
+V-JEPA 2, LeWM, V-JEPA 2-AC and H-JEPA.
+
+## Build from source
+
+Use CMake 3.24 or newer and a C++17 compiler. The first configure downloads a pinned ggml
+archive. See [backend options](https://mizorewww.github.io/jepa.cpp/install/#backends)
+for CUDA, ROCm, Vulkan and Apple Silicon.
+
+```sh
+git clone --branch v2.0.0 https://github.com/mizorewww/jepa.cpp.git
 cd jepa.cpp
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ```
 
-For a relocatable shared installation on macOS or Linux, run
-`cmake --install build --prefix "$PWD/build/installed"`. Link a C or C++ application
-with `find_package(jepa CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE jepa::jepa)`.
-Set `CMAKE_PREFIX_PATH` to the installation directory. See the [C example](tests/consumer).
-
 ## Try it with a small model
 
-Use Python 3.11 or newer in a virtual environment. The test creates deterministic weights and
-input files locally. The example checks the runtime against PyTorch and requires no dataset.
+From the source directory, use Python 3.11 or newer to generate a small model and
+example images locally. No training dataset is needed.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r convert/requirements.txt
-cmake -B build -DJEPA_PARITY=ON -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python"
-cmake --build build --parallel 4
-ctest --test-dir build --output-on-failure
+python tests/reference.py build/sample
 build/jepa-info build/sample/model.gguf
 build/jepa-cli encode build/sample/model.gguf build/sample/pixels.bin build/states.bin
 build/jepa-bench build/sample/model.gguf CPU 4 64 8 20
 ```
 
-The encoder writes four 32-dimensional float32 states. The benchmark scores 64 candidate
-sequences of eight actions and reports the first call, median and p95 latency in milliseconds.
+The encoder writes four 32-dimensional float32 states. The example uses the portable
+runtime. See [CLI commands and input formats](https://mizorewww.github.io/jepa.cpp/cli/)
+to roll out actions, score candidates or plan a sequence with CEM or MPPI.
 
 ## Use your own weights
+
+Convert a [CleanJepa](https://github.com/HappyFox001/CleanJepa) v2 directory containing
+`config.json` and `model.safetensors` in the same Python environment.
 
 ```sh
 python convert/convert_to_gguf.py path/to/pretrained build/model.gguf --type f32
 build/jepa-info build/model.gguf
 ```
 
-The converter reads a [CleanJepa](https://github.com/HappyFox001/CleanJepa) v2 bundle containing
-`config.json` and `model.safetensors`. The [support matrix](https://mizorewww.github.io/jepa.cpp/models/) covers
-I-JEPA, CLS encoders, V-JEPA, V-JEPA 2, LeWM, patch prediction, V-JEPA 2-AC and H-JEPA. The CLI consumes
-normalized tensors. See [file formats and planner options](https://mizorewww.github.io/jepa.cpp/cli/).
+## License and credits
 
-## Experimental scoring on main
-
-The default runtime uses ggml. The development branch also has opt-in
-LeWM scorers for AVX-512, Accelerate, Metal, CUDA and HIP. They accept a
-specific model and shape. The 32-channel example above exercises the
-portable runtime. For a 64-channel test on Apple Silicon, use the same
-Python environment on macOS 15 or newer and run
-
-```sh
-cmake -S . -B build-apple -DCMAKE_BUILD_TYPE=Release -DJEPA_PARITY=ON \
-    -DGGML_METAL=ON -DJEPA_METAL_SCORE=ON -DJEPA_APPLE_SCORE=ON \
-    -DPython3_EXECUTABLE="$VIRTUAL_ENV/bin/python"
-cmake --build build-apple --parallel 4
-ctest --test-dir build-apple -R 'score_MTL0|score_CPU|metal_planning' --output-on-failure
-JEPA_SCORE_MODE=specialized JEPA_TRACE_DISPATCH=1 build-apple/jepa-bench \
-    build-apple/sample/score64/model.gguf MTL0 1 64 8 120 build-apple/sample/score64/oracle.bin
-```
-
-This checks synthetic weights against a PyTorch reference. See the
-[benchmark protocol](https://mizorewww.github.io/jepa.cpp/performance/)
-for the trained checkpoint, Linux builds and device-side planning.
-
-## Results and limitations
-
-The [five-device challenge](https://mizorewww.github.io/jepa.cpp/results/#five-device-challenge-at-b612f3c)
-at `b612f3c` passed all **20 warm process medians** and **four of five
-continuous medians**. Each synchronous FP32 call scores 64 sequences of
-eight actions from three 64-channel states and returns all 64 costs.
-The model is LeWM trained for 30 epochs on Toy Square. Timing includes
-transfers and excludes image encoding and [outer planning](https://mizorewww.github.io/jepa.cpp/results/#closed-loop-cuda-and-rocm-planning).
-
-| Device | Warm median (ms) | Continuous median (ms) | Continuous p95 (ms) | Target (ms) |
-| --- | ---: | ---: | ---: | ---: |
-| RTX 4090 Laptop CUDA | [0.280286](bench/results/challenge/b612f3c/cuda/4090-laptop.json) | [0.299807](bench/results/challenge/b612f3c/cuda/4090-laptop-continuous.json) | 0.305257 | 0.35 |
-| Z1 Extreme ROCm | [1.496709](bench/results/challenge/b612f3c/hip/z1-extreme.json) | [1.614020](bench/results/challenge/b612f3c/hip/z1-extreme-continuous.json) | 1.634758 | 2.70 |
-| M3 Max Metal | [0.769813](bench/results/challenge/b612f3c/apple/m3-max-metal.json) | [0.765480](bench/results/challenge/b612f3c/apple/m3-max-metal-continuous.json) | 0.860833 | 1.50 |
-| M3 Max CPU, 4 workers | [1.535875](bench/results/challenge/b612f3c/apple/m3-max-cpu.json) | [1.531792](bench/results/challenge/b612f3c/apple/m3-max-cpu-continuous.json) | 1.599250 | 2.70 |
-| Zen 4 CPU, 8 workers | [2.297442](bench/results/challenge/b612f3c/cpu/zen4-cpu.json) | [2.681554](bench/results/challenge/b612f3c/cpu/zen4-cpu-continuous.json) | 2.725475 | 2.60 |
-
-Warm latency is the median of four 120-call process medians. Continuous
-latency covers 7,680 calls in one process. Zen 4 exceeded 2.60 ms in
-the last six 960-call windows. CUDA met 0.35 ms in all eight windows
-and the initial process (0.346429 ms). ROCm warm p95 was 3.051 ms.
-[Reproduce or audit these measurements](https://mizorewww.github.io/jepa.cpp/performance/#reproduce-the-five-device-challenge).
-
-The [1.5× compute-bound goal](https://mizorewww.github.io/jepa.cpp/performance/#check-compute-gap-evidence)
-remains unmet on all five targets. A [wider FP32 product](https://mizorewww.github.io/jepa.cpp/results/#wide-gpu-product)
-made it possible to rule out the goal on ROCm too.
-
-[Fusing the CUDA attention output projection](https://mizorewww.github.io/jepa.cpp/results/#cuda-attention-output-fusion)
-removed 16 kernel launches per score. In a separate paired comparison
-the isolated short median fell from 0.355842 to 0.346144 ms. All four
-pairs improved.
-
-On [Zen 4 with eight workers](https://mizorewww.github.io/jepa.cpp/results/#zen-4-panel-pairs),
-processing two weight panels together reduced the warm median from
-2.5623 to 2.4965 ms. A separate 7,680-call run had a median of 2.9477 ms
-as reported clock speeds fell. Sustained latency can exceed the budget.
-
-In a [paired comparison on Z1 Extreme](https://mizorewww.github.io/jepa.cpp/results/#eight-row-hip-mlp),
-letting each HIP thread process eight rows reduced the median from
-1.9561 to 1.8504 ms. The throughput measurements in that build require
-at most 1.5583 ms to reach the compute goal.
-
-On the [M3 Max CPU](https://mizorewww.github.io/jepa.cpp/results/#interleaved-neon-gelu),
-interleaving independent GELU evaluations reduced the four-worker warm
-median from 1.6802 to 1.6356 ms. All eight paired medians improved. With shared history the
-strongest measured throughput requires at most 1.2051 ms for the compute goal.
-
-On [M3 Max Metal](https://mizorewww.github.io/jepa.cpp/results/#metal-queue-residency),
-registering resources once per context cut encoding time from 15.34 to
-7.94 µs. The warm median fell from 0.8763 to 0.8603 ms across eight
-pairs. In longer runs it rose from 0.8379 to 0.8437 ms. The same-revision
-product probe requires at most 0.6149 ms for the compute goal.
-
-In the [earlier Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-weight-layout-and-history),
-contiguous expansion tiles reduced the warm median from 0.9614 to
-0.9129 ms. Rotating three history slots removed seven dispatches.
-The new schedule measured 0.9048 ms in a separate comparison, with
-two of four pairs faster. Its slowest first call took 63.473 ms.
-
-In a [paired Metal comparison](https://mizorewww.github.io/jepa.cpp/results/#metal-command-replay),
-recording 125 dispatches per context reduced the median from 1.1600 to
-0.9769 ms. All four warm medians were below 1 ms. The first score
-including setup took 4.287–6.752 ms.
-
-In a [separate paired comparison](https://mizorewww.github.io/jepa.cpp/results/#shared-cuda-and-hip-mlp),
-latency at `f9e32bd` was 15.2% lower on ROCm and 1.6% lower on CUDA
-than at `84ecada`. All eight new process medians passed with GPU warmup
-before each pair. The [clock-sensitive CUDA measurements](https://mizorewww.github.io/jepa.cpp/results/#fused-cuda-attention)
-show how a different warmup schedule can affect results.
-
-In [paired runs against v1.0.0](https://mizorewww.github.io/jepa.cpp/results/#direct-comparison-with-v100),
-the specialized scorer at `fb1604b` achieved speedups of 4.37× on Metal,
-4.34× on CUDA, 3.76× on ROCm, 2.18× on M3 Max CPU and 1.18× on Zen 4 CPU.
-
-### Earlier release measurements
-
-In a 32-task Toy Square run, CEM reached the goal
-28 times with FP32, FP16 and Q8_0 weights and five times with Q4_0. PushT remains unsolved
-in our small test. The [measurements](https://mizorewww.github.io/jepa.cpp/results/)
-include reproducible commands and hardware details. On one Ryzen Z1 Extreme core,
-FP32 LeWM scoring took 15.802 ms for 64 sequences of eight actions, 1.455× the dense
-compute lower bound. The eight-core run took 4.453 ms, 3.113× its own lower bound.
-
-The C interface is in [jepa.h](include/jepa.h)
-and [jepa-plan.h](include/jepa-plan.h). [Language examples](https://mizorewww.github.io/jepa.cpp/bindings/)
-cover encoding, rollout and scoring in Python, Rust and Swift. Python also supports planning.
-
-## Contributing
-
-See the [contribution guide](CONTRIBUTING.md) for builds, tests and review expectations.
-
-For a bug report, include the model architecture, backend, build revision and a minimal reproduction.
-For a new model, include a numerical comparison against the same weights in the reference runtime.
-Keep checkpoints and private observations out of issue attachments.
-
-[llama.cpp](https://github.com/ggml-org/llama.cpp) inspired the separation between the C interface,
-model storage and execution contexts. This repository is an independent implementation.
-
-## License
-
-jepa.cpp is available under the [MIT License](LICENSE). Third-party libraries and model
-weights retain their own licenses. Release archives include the ggml license separately.
+jepa.cpp is an independent project inspired by [llama.cpp](https://github.com/ggml-org/llama.cpp).
+The code is available under the [MIT License](LICENSE). Third-party libraries and weights
+retain their own licenses. [Contributing](CONTRIBUTING.md)

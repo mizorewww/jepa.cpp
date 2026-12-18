@@ -13,8 +13,8 @@ cmake --install build --prefix "$PWD/build/installed"
 ```
 
 The default shared library installs with the C headers and three command-line programs.
-For checked model examples, follow the [README](https://github.com/mizorewww/jepa.cpp#try-it-with-a-small-model)
-to enable the optional PyTorch fixture suite.
+Follow the [README](https://github.com/mizorewww/jepa.cpp#try-it-with-a-small-model)
+to generate a small model locally.
 
 ## Backends
 
@@ -36,10 +36,16 @@ AVX-512F and FMA at runtime before selecting the packed FP32 kernels. This works
 `-DGGML_NATIVE=OFF`. Use `-DJEPA_AVX512=OFF` to exclude these kernels entirely.
 A native ggml build can still depend on instructions missing from a different host.
 
-## Compatibility in 1.x
+The Apple Silicon archive includes Accelerate and Metal LeWM scoring.
+For the same options in a source build on macOS 15 or later, use
+`-DGGML_METAL=ON -DJEPA_APPLE_SCORE=ON -DJEPA_METAL_SCORE=ON`.
+For specialized CUDA or HIP scoring, add `-DJEPA_GPU_SCORE=ON` to
+the corresponding GPU build. See [scoring modes](performance.md).
+
+## Compatibility with 1.x
 
 The stable interface consists of the C declarations in `jepa.h` and `jepa-plan.h`.
-Version 1 preserves struct field order and sizes, function signatures, enum values,
+jepa.cpp 2.0 retains C ABI 1 and preserves struct field order and sizes, function signatures, enum values,
 buffer shapes and ownership. New queries can be added without changing existing
 structs. Existing GGUF schema 1 models retain their metadata and tensor conventions.
 Incompatible ABI or schema changes require a new version of the corresponding
