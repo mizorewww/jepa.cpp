@@ -12,6 +12,7 @@ from subprocess import CompletedProcess
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
+from challenge import TARGETS, check_all, check_backend
 from compare_v1 import compare
 from compute_gap import limits
 from gpu_pair import (
@@ -119,6 +120,64 @@ def check_continuous_archive(revision):
 
 
 check_continuous_archive("20609f2")
+
+
+def check_five_devices():
+    revision = "0d417fb"
+    root = bench / "results/challenge" / revision
+    if check_all(root, revision) != ["zen4-cpu"]:
+        raise AssertionError("unexpected warm or continuous target verdict")
+    sources = {
+        "4090-laptop": "actfusion-8479b72",
+        "z1-extreme": "actfusion-8479b72",
+        "m3-max-cpu": "finalshift-f4a7906",
+        "m3-max-metal": "6e4afa2",
+        "zen4-cpu": "dot64-fc2e48f",
+    }
+    for backend, targets in TARGETS.items():
+        records = {p.stem: json.loads(p.read_text()) for p in (root / backend).glob("*.json")}
+        for target in targets:
+            warm = records[target]
+            first = records[target + "-initial"]["series"][0]
+            long = records[target + "-continuous"]
+            source = bench / "results" / f"{target}-{sources[target]}.json"
+            previous = json.loads(source.read_text())
+            if schedule(long) != schedule(previous["series"][0]):
+                raise AssertionError("incorrect challenge kernel or workspace")
+            if first["met_latency_target"] != (target != "4090-laptop"):
+                raise AssertionError("unexpected initial latency verdict")
+            if not all(row["met_latency_target"] for row in warm["series"]):
+                raise AssertionError("unexpected warm latency miss")
+            windows = continuous_windows(long)
+            misses = {i for i, ms in enumerate(windows) if ms > long["target_ms"]}
+            expected = {"zen4-cpu": set(range(2, 8)), "4090-laptop": {0}}
+            if misses != expected.get(target, set()):
+                raise AssertionError("unexpected continuous latency misses")
+
+        def reject(changed, backend=backend):
+            try:
+                check_backend(backend, changed, revision)
+            except ValueError:
+                return
+            raise AssertionError("accepted a mismatched challenge archive")
+
+        target = targets[0]
+        key = target + "-continuous"
+        reject(records | {key: records[key] | {"libjepa_sha256": "0" * 64}})
+        initial = records[target + "-initial"]
+        reject(records | {target + "-initial": initial | {"series": records[target]["series"][:1]}})
+        if backend == "cpu":
+            reject(records | {key: records[key] | {"logical_cpus": list(range(1, 9))}})
+            reject(records | {target + "-warmup": initial})
+        else:
+            products = records["products"]
+            reject(records | {"products": products | {"series": products["series"][:-1]}})
+            duplicate = products["series"][:]
+            duplicate[-1] = duplicate[len(duplicate) // 2 - 1]
+            reject(records | {"products": products | {"series": duplicate}})
+
+
+check_five_devices()
 
 
 def check_team_counts():
