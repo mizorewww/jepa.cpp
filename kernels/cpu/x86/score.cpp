@@ -44,11 +44,11 @@ struct packed_projection {
         constexpr int n = prefix_candidates, suffix = H - Shared;
         constexpr int rows = Shared + n * suffix;
         const float *x = v.conditioned();
-        float *queries = v.mixed.data() + n * 256;
+        float *queries = v.mixed + n * 256;
         if (layer) {
             for (int i = 0; i < n; ++i)
-                std::copy_n(x + (H - 1 + i * suffix) * D, D, v.hidden.data() + i * D);
-            mm(n, 256, D, v.hidden.data(), qkv, queries);
+                std::copy_n(x + (H - 1 + i * suffix) * D, D, v.hidden + i * D);
+            mm(n, 256, D, v.hidden, qkv, queries);
         } else if constexpr (rows == 10) {
             avx512::project_impl<false, D, 9>(x + D, qkv.weight, qkv.bias, queries, 9, 256, D, 0,
                                               1);
@@ -56,7 +56,7 @@ struct packed_projection {
             static_assert(rows == 17);
             mm(rows - 1, 256, D, x + D, qkv, queries);
         }
-        float *kv = v.hidden.data();
+        float *kv = v.hidden;
         const float *w = qkv.weight + 256 * D;
         if constexpr (rows == 10) {
             avx512::project_impl<false, D, 10>(x, w, nullptr, kv, rows, 512, D, 0, 1);
@@ -64,7 +64,7 @@ struct packed_projection {
             mm(8, 512, D, x, {w, nullptr}, kv);
             avx512::project_impl<false, D, 9>(x + 8 * D, w, nullptr, kv + 8 * 512, 9, 512, D, 0, 1);
         }
-        compact_attention<Shared, avx512::dot64>(queries, kv, v.mixed.data(), n, layer != 0);
+        compact_attention<Shared, avx512::dot64>(queries, kv, v.mixed, n, layer != 0);
     }
     template <class Workspace>
     static void attention(Workspace &v, int n, int layer, affine qkv, int common) {
@@ -77,15 +77,14 @@ struct packed_projection {
         const int count = 2 - layer;
         for (int i = 0; i < n; ++i)
             std::copy_n(v.conditioned() + (i * H + H - count) * D, count * D,
-                        v.hidden.data() + i * count * D);
+                        v.hidden + i * count * D);
         // Q occupies at most the last 2n of 3n rows. compact_attention
         // reads each query before the corresponding output overwrites it.
-        float *queries = v.mixed.data() + n * 256;
-        mm(n * count, 256, D, v.hidden.data(), qkv, queries);
+        float *queries = v.mixed + n * 256;
+        mm(n * count, 256, D, v.hidden, qkv, queries);
         // The panel boundary at channel 256 separates Q from K and V.
-        mm(n * H, 512, D, v.conditioned(), {qkv.weight + 256 * D, nullptr}, v.hidden.data());
-        compact_attention<0, avx512::dot64>(queries, v.hidden.data(), v.mixed.data(), n,
-                                            layer != 0);
+        mm(n * H, 512, D, v.conditioned(), {qkv.weight + 256 * D, nullptr}, v.hidden);
+        compact_attention<0, avx512::dot64>(queries, v.hidden, v.mixed, n, layer != 0);
     }
     static void mlp(int rows, const float *x, affine up, affine down, float *hidden, float *out) {
         avx512::mlp(rows, x, up.weight, up.bias, down.weight, down.bias, hidden, out);
@@ -106,8 +105,8 @@ struct x86_score final : cpu_score<packed_projection, true> {
         pool.apply(&work, [](void *data, int i) noexcept {
             auto &j = *static_cast<job *>(data);
             const int n = 64 / j.self->workers;
-            j.self->run(j.self->buffers[i], n, j.states, j.past, j.plans + i * n * K * 2, j.goal,
-                        j.costs + i * n);
+            j.self->run(j.self->scratch.buffers[i], n, j.states, j.past, j.plans + i * n * K * 2,
+                        j.goal, j.costs + i * n);
         });
     }
 };

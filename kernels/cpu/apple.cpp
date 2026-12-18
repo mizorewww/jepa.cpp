@@ -58,9 +58,9 @@ struct accelerate {
 
     template <size_t Shared, class Workspace> static void attend(Workspace &v, int n, int layer) {
         if (layer)
-            short_attention<true, Shared>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+            short_attention<true, Shared>(v.hidden, v.mixed, n, H, 4, 64, 0, 1);
         else
-            short_attention<false, Shared>(v.hidden.data(), v.mixed.data(), n, H, 4, 64, 0, 1);
+            short_attention<false, Shared>(v.hidden, v.mixed, n, H, 4, 64, 0, 1);
     }
     template <class Workspace>
     static void attention(Workspace &v, int n, int layer, affine qkv, int common) {
@@ -68,9 +68,9 @@ struct accelerate {
         // SGEMM nor attention needs the output projection's padded rows.
         static_assert(scratch_width >= 768);
         if (share_prefix && layer && !common && n == prefix_candidates)
-            last_qkv(n, v.conditioned(), qkv, v.hidden.data());
+            last_qkv(n, v.conditioned(), qkv, v.hidden);
         else
-            mm(common + n * (H - common), 768, D, v.conditioned(), qkv, v.hidden.data());
+            mm(common + n * (H - common), 768, D, v.conditioned(), qkv, v.hidden);
         if (common == 2)
             return attend<2>(v, n, layer);
         if (common == 1)
@@ -116,8 +116,8 @@ struct apple_score final : cpu_score<accelerate, share_prefix> {
             if (__builtin_available(macOS 15.0, *)) {
                 auto saved = BLASGetThreading();
                 BLASSetThreading(BLAS_THREADING_SINGLE_THREADED);
-                j.self->run(j.self->buffers[i], n, j.states, j.past, j.plans + i * n * K * 2,
-                            j.goal, j.costs + i * n);
+                j.self->run(j.self->scratch.buffers[i], n, j.states, j.past,
+                            j.plans + i * n * K * 2, j.goal, j.costs + i * n);
                 BLASSetThreading(saved);
             }
         });

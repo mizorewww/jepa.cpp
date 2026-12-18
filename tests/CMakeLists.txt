@@ -24,6 +24,10 @@ add_executable(test-attention short_attention.cpp)
 target_compile_features(test-attention PRIVATE cxx_std_17)
 add_test(NAME short_attention COMMAND test-attention)
 
+add_executable(test-activation-storage activation_storage.cpp)
+target_compile_features(test-activation-storage PRIVATE cxx_std_17)
+add_test(NAME activation_storage COMMAND test-activation-storage)
+
 add_executable(test-normalize normalize.cpp)
 target_compile_features(test-normalize PRIVATE cxx_std_17)
 add_test(NAME normalize COMMAND test-normalize)

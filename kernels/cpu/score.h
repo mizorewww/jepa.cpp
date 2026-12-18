@@ -93,6 +93,50 @@ struct panels {
     }
 };
 
+// The dispatcher validates n workers dividing 64. Each worker owns
+// a disjoint slice for the entire synchronous rollout.
+template <int Width> struct activation_storage {
+    // All regions are multiples of D floats. Align the first one and every
+    // row remains aligned, including the boundary between workers.
+    static_assert(D % 16 == 0 && Width % 16 == 0);
+    static_assert(2 * D <= 256 && Width >= D);
+    struct workspace {
+        float *mixed, *hidden, *mod[2], *history, *x;
+        int state;
+        float *conditioned() { return mixed; }
+        float *mlp_output() { return mixed + state; }
+    };
+    // One fixed allocation owns the activation data. Views never outlive it.
+  private:
+    std::unique_ptr<float[]> activations;
+    size_t elements;
+
+  public:
+    std::vector<workspace> buffers;
+    size_t workspace_bytes() const { return elements * sizeof(float); }
+
+    activation_storage(int n, int actions) {
+        const int count = 64 / n;
+        const int state = count * H * D, modulation = actions * 384;
+        const int mixed = std::max(count * H * 256, actions * D);
+        const int hidden = std::max(count * H * Width, actions * D);
+        const int stride = mixed + hidden + 2 * modulation + 2 * state;
+        elements = n * stride;
+        activations = std::make_unique<float[]>(elements + 15);
+        void *start = activations.get();
+        size_t bytes = (elements + 15) * sizeof(float);
+        auto *base = static_cast<float *>(std::align(64, workspace_bytes(), start, bytes));
+        buffers.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            auto *m = base + i * stride;
+            auto *h = m + mixed;
+            auto *mod = h + hidden;
+            auto *history = mod + 2 * modulation;
+            buffers.push_back({m, h, {mod, mod + modulation}, history, history + state, state});
+        }
+    }
+};
+
 // The scheduler assigns complete candidate ranges to workers. A worker owns
 // one workspace and runs all eight steps without cross-worker synchronization.
 // Projection supplies a matched weight layout, matmul and fused activation.
@@ -103,51 +147,26 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
     static constexpr int action_rows(int n) {
         return SharePrefix ? Projection::action_rows(n) : n * T;
     }
-    struct workspace {
-        std::vector<float> mod[2], history, x, mixed, hidden;
-
-        // Attention reads conditioned rows before writing its output. Its
-        // output projection finishes before the next conditioning pass.
-        // MLP input and output must coexist, each at most n * H * D floats.
-        static_assert(2 * D <= 256 && Projection::scratch_width >= D);
-        float *conditioned() { return mixed.data(); }
-        float *mlp_output() { return mixed.data() + x.size(); }
-        explicit workspace(int n)
-            : history(n * H * D), x(n * H * D), mixed(std::max(n * H * 256, action_rows(n) * D)),
-              hidden(std::max(n * H * Projection::scratch_width, action_rows(n) * D)) {
-            for (auto &m : mod)
-                m.resize(action_rows(n) * 384);
-        }
-    };
-    std::vector<workspace> buffers;
-    // Requested FP32 payload across workers, excluding packed weights,
-    // allocator overhead and any extra vector capacity.
-    std::size_t workspace_bytes() const {
-        std::size_t elements = 0;
-        for (const auto &v : buffers)
-            elements += v.mod[0].size() + v.mod[1].size() + v.history.size() + v.x.size() +
-                        v.mixed.size() + v.hidden.size();
-        return elements * sizeof(float);
-    }
+    using storage_type = activation_storage<Projection::scratch_width>;
+    using workspace = typename storage_type::workspace;
+    storage_type scratch;
+    size_t workspace_bytes() const { return scratch.workspace_bytes(); }
     cpu_score(std::shared_ptr<const panels> weights, int n)
-        : storage(std::move(weights)), w(storage->w), workers(n) {
-        for (int i = 0; i < n; ++i)
-            buffers.emplace_back(64 / n);
-    }
+        : storage(std::move(weights)), w(storage->w), workers(n), scratch(n, action_rows(64 / n)) {}
     static void silu(float *v, int count) {
         for (int i = 0; i < count; ++i)
             v[i] = v[i] / (1.f + std::exp(-v[i]));
     }
     static void mlp(workspace &v, int n, affine up, affine down) {
-        Projection::mlp(n, v.conditioned(), up, down, v.hidden.data(), v.mlp_output());
+        Projection::mlp(n, v.conditioned(), up, down, v.hidden, v.mlp_output());
     }
     void run(workspace &v, int n, const float *states, const float *past, const float *plans,
              const float *goal, float *costs) {
         const int steps = action_rows(n);
         // Both action projections finish before attention or the MLP uses
         // these buffers. The raw [steps,2] inputs die after the first product.
-        float *actions = v.mixed.data();
-        float *embedding = v.hidden.data();
+        float *actions = v.mixed;
+        float *embedding = v.hidden;
         if constexpr (SharePrefix) {
             // Two past actions per worker, then contiguous [candidate, K, 2] plans.
             std::copy_n(past, (H - 1) * 2, actions);
@@ -156,7 +175,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
             std::fill(actions + (H - 1 + n * K) * 2, actions + steps * 2, 0.f);
         }
         for (int i = 0; i < n; ++i) {
-            std::copy_n(states, H * D, v.history.data() + i * H * D);
+            std::copy_n(states, H * D, v.history + i * H * D);
             if constexpr (!SharePrefix) {
                 std::copy_n(past, 4, actions + i * T * 2);
                 std::copy_n(plans + i * K * 2, K * 2, actions + i * T * 2 + 4);
@@ -167,7 +186,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
         Projection::mm(steps, D, D, embedding, w.action_out, actions);
         silu(actions, steps * D);
         for (int layer = 0; layer < 2; ++layer)
-            Projection::mm(steps, 384, D, actions, w.block[layer].modulation, v.mod[layer].data());
+            Projection::mm(steps, 384, D, actions, w.block[layer].modulation, v.mod[layer]);
         for (int t = 0; t < K; ++t) {
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < H * D; ++j)
@@ -179,7 +198,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                     const int candidate = row / H;
                     const int offset =
                         SharePrefix ? (step < H - 1 ? 0 : candidate * K) : candidate * T;
-                    return v.mod[layer].data() + (offset + step) * 384;
+                    return v.mod[layer] + (offset + step) * 384;
                 };
                 // All candidates start with the same states and two past actions.
                 // Causality preserves two common rows at t=0 and one at t=1.
@@ -191,7 +210,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                         for (; start < n * H; start += 4) {
                             const float *xs[4], *ms[4];
                             for (int k = 0; k < 4; ++k) {
-                                xs[k] = v.x.data() + (start + k) * D;
+                                xs[k] = v.x + (start + k) * D;
                                 ms[k] = mod(start + k);
                             }
                             Projection::condition4(xs, v.conditioned() + start * D, ms,
@@ -206,8 +225,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                             continue;
                         std::copy_n(v.conditioned() + i % H * D, D, v.conditioned() + dst * D);
                     } else {
-                        condition(v.x.data() + i * D, v.conditioned() + dst * D, mod(i),
-                                  b.attention_norm);
+                        condition(v.x + i * D, v.conditioned() + dst * D, mod(i), b.attention_norm);
                     }
                     ++dst;
                 }
@@ -217,10 +235,10 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                 auto finish = [&](int count, int projected, int expanded, auto row) {
                     // QKV is dead. Its storage holds the attention projection
                     // until the residual consumes it, before MLP expansion.
-                    float *projected_rows = v.hidden.data();
-                    Projection::mm(projected, D, 256, v.mixed.data(), b.projection, projected_rows);
+                    float *projected_rows = v.hidden;
+                    Projection::mm(projected, D, 256, v.mixed, b.projection, projected_rows);
                     auto residual = [&](int i, int r, const float *m) {
-                        auto *x = v.x.data() + r * D;
+                        auto *x = v.x + r * D;
                         for (int j = 0; j < D; ++j)
                             x[j] += projected_rows[i * D + j] * m[2 * D + j];
                         return x;
@@ -251,7 +269,7 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                     mlp(v, expanded, b.up, b.down);
                     for (int i = 0; i < count; ++i) {
                         const int r = row(i);
-                        auto *x = v.x.data() + r * D;
+                        auto *x = v.x + r * D;
                         for (int j = 0; j < D; ++j)
                             x[j] += v.mlp_output()[i * D + j] * mod(r)[5 * D + j];
                         if (layer)
@@ -264,8 +282,8 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                         // Dense attention writes every row. Pack only the suffixes
                         // after the first candidate. Adjacent moves may overlap.
                         for (int i = 1; i < n; ++i)
-                            std::memmove(v.mixed.data() + (common + i * suffix) * 256,
-                                         v.mixed.data() + (i * H + common) * 256,
+                            std::memmove(v.mixed + (common + i * suffix) * 256,
+                                         v.mixed + (i * H + common) * 256,
                                          suffix * 256 * sizeof(float));
                     }
                     // The projection and MLP can have different row tiles.
@@ -279,14 +297,14 @@ template <class Projection, bool SharePrefix = false> struct cpu_score : scorer 
                                return j / suffix * H + common + j % suffix;
                            });
                     for (int i = 1; i < n; ++i)
-                        std::copy_n(v.x.data(), common * D, v.x.data() + i * H * D);
+                        std::copy_n(v.x, common * D, v.x + i * H * D);
                     continue;
                 }
                 finish(rows, rows, rows, [layer](int i) { return layer ? i * H + H - 1 : i; });
             }
             mlp(v, n, w.up, w.down);
             for (int i = 0; i < n; ++i) {
-                auto *x = v.history.data() + i * H * D;
+                auto *x = v.history + i * H * D;
                 std::memmove(x, x + D, (H - 1) * D * sizeof(float));
                 std::copy_n(v.mlp_output() + i * D, D, x + (H - 1) * D);
             }
