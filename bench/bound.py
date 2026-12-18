@@ -20,6 +20,9 @@ def prefix_row_flops(reader, *, mlp_only=False):
 
 
 METAL_ACTION_MODES = {
+    "metal-causal": "metal-fused",
+    "metal-split-causal": "metal-prefix",
+    "metal-persistent-causal": "metal-persistent",
     "metal-actions": "metal-fused",
     "metal-split-actions": "metal-prefix",
     "metal-persistent-actions": "metal-persistent",
@@ -61,7 +64,7 @@ def dense_flops(
     apple_qkv = apple_last or specialized == "apple-qkv"
     shared_actions = apple_qkv or specialized == "apple-actions"
     prefix = shared_actions or specialized == "apple-prefix"
-    causal_gpu = specialized == "gpu-causal"
+    causal_gpu = specialized in ("gpu-causal", "metal-causal", "metal-split-causal", "metal-persistent-causal")
     gpu_actions = specialized in ("gpu-actions", "gpu-causal", "hip-prefix16")
     compact_gpu = gpu_actions or specialized in ("cuda-compact", "hip-compact")
     gpu_prefix = compact_gpu or specialized == "gpu-prefix"
@@ -122,7 +125,7 @@ def dense_flops(
         work += 2 * positions * int(tensor.n_elements)
         if tensor.name.endswith(".to_qkv.weight"):
             inner = int(tensor.shape[1]) // 3
-            pairs = history**2
+            pairs = 5 if causal_gpu else history**2
             if compact_gpu or fused_attention or specialized in ("avx512", "metal-persistent"):
                 # Both blocks project every K/V. Q at frame zero is
                 # redundant, and only the final query survives block two.

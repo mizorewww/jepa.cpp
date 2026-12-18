@@ -63,6 +63,9 @@ if __name__ == "__main__":
             ("metal-prefix", 9 + 3),
             ("metal-persistent", 6 + 3),
             ("metal-fused", 6 + 3),
+            ("metal-causal", 5 + 3),
+            ("metal-persistent-causal", 5 + 3),
+            ("metal-split-causal", 5 + 3),
             ("metal-actions", 6 + 3),
             ("metal-split-actions", 9 + 3),
             ("metal-persistent-actions", 6 + 3),
@@ -80,16 +83,18 @@ if __name__ == "__main__":
         ):
             # Ten unique actions, three frames per layer, four MLP frame rows
             # and one additional pair of projections in the prediction head.
+            # Pair count changes independently of the matrix and action shapes.
+            layout = mode.replace("-causal", "-actions") if mode.startswith("metal") else mode
             actions = 10 * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             # The AVX-512 schedule projects three Q rows and six K/V pairs.
             qkv = (3 + 2 * 6) * 64 * 256 if mode.startswith("avx512") else 6 * 64 * 768
-            if mode in ("metal", "metal-prefix", "metal-split-actions"):
+            if layout in ("metal", "metal-prefix", "metal-split-actions"):
                 qkv = 3 * 64 * 768 + 2 * 64 * 512 + 64 * 768
-            if mode in ("cuda-compact", "hip-compact", "gpu-actions", "gpu-causal", "hip-prefix16", "metal-persistent", "metal-fused", "metal-actions", "metal-persistent-actions"):
+            if layout in ("cuda-compact", "hip-compact", "gpu-actions", "gpu-causal", "hip-prefix16", "metal-persistent", "metal-fused", "metal-actions", "metal-persistent-actions"):
                 qkv = 3 * 64 * 512 + 3 * 64 * 768
             blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
             expected = 2 * 64 * (actions + 8 * (blocks + 2 * pairs * 256))
-            if mode in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "gpu-causal", "hip-prefix16", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
+            if layout in ("gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "gpu-causal", "hip-prefix16", "metal-prefix", "metal-fused", "metal-actions", "metal-split-actions"):
                 expected -= (2 * 192 - 66 - 129) * 2 * 2 * 64 * 2048
             if mode in ("apple-prefix", "apple-actions", "apple-qkv", "apple-last"):
                 expected -= 2 * 4 * 15 * 3 * (256 * 64 + 2 * 64 * 2048)
@@ -99,7 +104,7 @@ if __name__ == "__main__":
             if mode in ("avx512-prefix", "avx512-exact-mlp", "avx512-exact", "avx512-kv"):
                 expected -= 2 * 8 * 7 * 3 * (256 * 64 + 2 * 64 * 2048)
                 expected -= 2 * (640 - 8 * 66) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
-            if mode in ("gpu-actions", "gpu-causal", "hip-prefix16", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
+            if layout in ("gpu-actions", "gpu-causal", "hip-prefix16", "metal-actions", "metal-split-actions", "metal-persistent-actions"):
                 expected -= 2 * (640 - 514) * (2 * 64 + 64 * 64 + 2 * 64 * 384)
             if mode == "apple-last":
                 expected -= 4 * 6 * (48 - 16) * 2 * 64 * 256

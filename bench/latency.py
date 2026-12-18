@@ -260,11 +260,13 @@ def main():
             if queries != [prefix + "3"]:
                 raise SystemExit(f"unexpected {backend} query schedule")
             record[f"{backend}_qkv_queries"] = 3
-    causal = [s for s in result.stderr.splitlines() if s.startswith("jepa: gpu attention_pairs=")]
-    if causal:
-        if causal != ["jepa: gpu attention_pairs=8"]:
-            raise SystemExit("unexpected GPU attention schedule")
-        record["gpu_attention_pairs"] = 8
+    for backend in ("gpu", "metal"):
+        prefix = f"jepa: {backend} attention_pairs="
+        causal = [s for s in result.stderr.splitlines() if s.startswith(prefix)]
+        if causal:
+            if causal != [prefix + "8"]:
+                raise SystemExit(f"unexpected {backend} attention schedule")
+            record[f"{backend}_attention_pairs"] = 8
     output = [s for s in result.stderr.splitlines() if s.startswith("jepa: hip output_depth=")]
     if output:
         if output != ["jepa: hip output_depth=16 unroll=4"]:

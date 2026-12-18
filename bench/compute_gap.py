@@ -135,10 +135,11 @@ def score_work(score_record):
     if len(queries) != 1:
         raise ValueError("mixed projection schedules require separate bounds")
     projected = queries.pop()
-    if projected == 3:
-        # Three-query GPU paths copy the first causal value directly.
-        # Older middle queries also evaluated the masked third key and value.
-        counts = {r.get("gpu_attention_pairs", 6 + 3) for r in runs}
+    if projected in (3, 4):
+        # Older three-query paths copied V0 but included a masked third key.
+        # Older split Metal evaluated all three keys even for the first query.
+        pair_field = "metal_attention_pairs" if target == "m3-max-metal" else "gpu_attention_pairs"
+        counts = {r.get(pair_field, 9 if projected == 3 else 12) for r in runs}
         if len(counts) != 1:
             raise ValueError("mixed GPU attention schedules require separate bounds")
         pairs = counts.pop()

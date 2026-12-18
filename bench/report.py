@@ -234,6 +234,10 @@ def audit(record, *, sustained=False, continuous=False):
                 or any(type(n) is not int for step in rows for n in step)
             ):
                 raise ValueError("unexpected CUDA or HIP MLP schedule")
+        if "metal_attention_pairs" in run:
+            pairs = run["metal_attention_pairs"]
+            if type(pairs) is not int or pairs != 8 or "metal_action_rows" not in run:
+                raise ValueError("unexpected Metal attention schedule")
         if "metal_workspace_bytes" in run:
             size = run["metal_workspace_bytes"]
             if "metal_action_rows" not in run or type(size) is not int or size <= 0 or size % 4:
