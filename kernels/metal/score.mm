@@ -444,6 +444,8 @@ struct metal_score final : scorer {
             // consumed mixed. All three MLP layouts are known at this point.
             static_assert(W >= 256);
             mixed = hidden ? hidden : alloc(H * B * 256);
+            if (std::getenv("JEPA_TRACE_DISPATCH"))
+                std::fprintf(stderr, "jepa: metal attention_pairs=8\n");
             if (persistent) {
                 pack_rollout();
                 if (std::getenv("JEPA_TRACE_DISPATCH"))

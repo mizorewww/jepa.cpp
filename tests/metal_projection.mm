@@ -196,7 +196,10 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
     auto *got = static_cast<float *>(output.contents) + guard;
     std::mt19937 rng(42);
     double worst = 0;
-    for (unsigned pass = 0; pass < 2; ++pass) {
+    // A third correctness-only pass poisons the future frame after building
+    // the FP64 oracle. Only the two earlier causal outputs remain defined.
+    const unsigned passes = last || profile.enabled ? 2 : 3;
+    for (unsigned pass = 0; pass < passes; ++pass) {
         const float scale = pass ? 2.f : .25f;
         auto sample = [&] { return float(rng() >> 8) * 0x1p-23f - 1.f; };
         if (fused) {
@@ -219,6 +222,10 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
                     std::fill_n(x + r * 3 * channels, channels, NAN);
             std::copy_n(x, total, qkv.begin());
         }
+        if (pass == 2) {
+            const unsigned frame = batch * (fused ? 64 : 3 * channels);
+            std::fill_n(x + 2 * frame, frame, NAN);
+        }
         std::fill_n(got - guard, count + 2 * guard, marker);
         std::fill_n(got, count, NAN);
         const auto grid = fused ? MTLSizeMake(8, 4, 1) : MTLSizeMake(rows, 1, 1);
@@ -235,7 +242,8 @@ void check_attention(id<MTLCommandQueue> queue, id<MTLComputePipelineState> kern
         for (unsigned i = 0; i < guard; ++i)
             if ((got - guard)[i] != marker || got[count + i] != marker)
                 throw std::runtime_error("Metal attention overwrote guard");
-        for (unsigned r = 0; r < rows; ++r) {
+        const unsigned checked = pass == 2 ? 2 * batch : rows;
+        for (unsigned r = 0; r < checked; ++r) {
             const unsigned t = last ? 2 : r / batch;
             for (unsigned head = 0; head < 4; ++head) {
                 auto at = [&](unsigned frame, unsigned plane) {

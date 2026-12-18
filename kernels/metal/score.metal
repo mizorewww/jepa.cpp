@@ -276,14 +276,31 @@ JEPA_CONDITION(condition_mlp_full, 2, 0, 16)
 JEPA_CONDITION(condition_mlp_last, 2, 1, 16)
 #undef JEPA_CONDITION
 
+// Every SIMD lane sees the same causal length. Do not load V2 for the
+// middle query: a masked NaN multiplied by zero would still propagate.
+inline float2 middle_attention(float2 q, float2 k0, float2 k1, float2 v0, float2 v1) {
+    float2 logits = float2(simd_sum(dot(q, k0)), simd_sum(dot(q, k1))) * .125f;
+    float2 p = exp(logits - max(logits.x, logits.y));
+    p /= p.x + p.y;
+    return v0 * p.x + v1 * p.y;
+}
+
 inline void attention_tile(device const float2 *qkv, device float2 *out, uint last, uint i) {
     uint row = i / 128, t = last ? 2 : row / B;
     device const float2 *base = qkv + row % B * 384 + i % 128;
+    if (t == 0) {
+        out[i] = base[256];
+        return;
+    }
     float2 q = base[t * B * 384];
+    if (t == 1) {
+        out[i] = middle_attention(q, base[128], base[B * 384 + 128], base[256], base[B * 384 + 256]);
+        return;
+    }
     float3 logits;
     for (uint j = 0; j < 3; ++j) {
         float logit = simd_sum(dot(q, base[j * B * 384 + 128])) * .125f;
-        logits[j] = j <= t ? logit : -INFINITY;
+        logits[j] = logit;
     }
     float3 p = exp(logits - max(logits.x, max(logits.y, logits.z)));
     p /= p.x + p.y + p.z;
@@ -337,10 +354,15 @@ inline void project_attention(device const float *x, device const float *weights
             continue;
         }
         float2 q = base[(t - 1) * stride];
+        if (t == 1) {
+            out[dst] = middle_attention(q, base[2 * stride], base[3 * stride], base[5 * stride],
+                                        base[6 * stride]);
+            continue;
+        }
         float3 logits;
         for (uint j = 0; j < 3; ++j) {
             float logit = simd_sum(dot(q, base[(2 + j) * stride])) * .125f;
-            logits[j] = j <= t ? logit : -INFINITY;
+            logits[j] = logit;
         }
         float3 p = exp(logits - max(logits.x, max(logits.y, logits.z)));
         p /= p.x + p.y + p.z;
