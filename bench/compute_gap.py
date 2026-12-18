@@ -79,26 +79,58 @@ def limits(product_record, score_record, *, additional=()):
     if configuration(product_record) != configuration(score_record):
         raise ValueError("product and score configurations differ")
     target = score_record["target"]
-    kind, pairs = {
-        "m3-max-cpu": ("cpu-4", 10),
-        "m3-max-metal": ("metal", 12),
-        "4090-laptop": ("cuda", 12),
-        "z1-extreme": ("hip", 12),
+    kind = {
+        "m3-max-cpu": "cpu-4",
+        "m3-max-metal": "metal",
+        "4090-laptop": "cuda",
+        "z1-extreme": "hip",
     }[target]
     if kind not in rates or product_record.get("driver") != score_record.get("driver"):
         raise ValueError("product and score hardware differ")
+    work, runs = score_work(score_record)
+    upper_ms = work / (1e6 * rates[kind])
+    return 1.5 * upper_ms, [r["median_ms"] / upper_ms for r in runs]
+
+
+def zen4_work(action_macs):
+    # Each worker projects 64 plan actions and two history actions. Per
+    # candidate and step, both layers together use 3 Q, 12 K/V, 4 output
+    # and 5 MLP rows. There are five causal pairs then three.
+    output = 256 * 64
+    mlp = 2 * 64 * 2048
+    step = 15 * 64 * 256 + 4 * output + 5 * mlp + 2 * 8 * 256
+    # Share three prefix outputs and MLPs, twelve K/V projections,
+    # one middle query and its two pairs within each worker.
+    saved = 3 * (output + mlp) + 13 * 64 * 256 + 2 * 2 * 256
+    return 2 * (8 * 66 * action_macs + 64 * 8 * step - (64 - 8) * saved)
+
+
+def score_work(score_record):
     # Independent count for the frozen 64-candidate full-history predictor.
     action_macs = 2 * 64 + 64 * 64 + 2 * 64 * 384
     runs = audit(score_record)
     if any(r["mode"] not in {"specialized", "persistent"} for r in runs):
         raise ValueError("expected only native fixed-shape scores")
+    target = score_record["target"]
+    if target == "zen4-cpu":
+        if any(
+            run.get("avx512_kv_rows") != [10, 17]
+            or run.get("avx512_first_queries") != [9, 16]
+            or run.get("avx512_prefix_rows") != [[10, 10, 10], [17, 17, 17]]
+            for run in runs
+        ):
+            raise ValueError("expected compact Zen 4 attention")
+        return zen4_work(action_macs), runs
     # Earlier Accelerate builds evaluated five causal pairs in both blocks.
+    pairs = 10 if target == "m3-max-cpu" else 12
     counts = {r.get("apple_attention_pairs", pairs) for r in runs}
     if len(counts) != 1:
         raise ValueError("mixed attention schedules require separate bounds")
     pairs = counts.pop()
     # Older specialized and persistent Metal scores project all six Q rows.
-    field = {"cuda": "cuda_qkv_queries", "hip": "hip_qkv_queries"}.get(kind, "metal_qkv_queries")
+    field = {"4090-laptop": "cuda_qkv_queries", "z1-extreme": "hip_qkv_queries"}.get(
+        target, "metal_qkv_queries"
+    )
     queries = {r.get(field, 6) for r in runs}
     if len(queries) != 1:
         raise ValueError("mixed projection schedules require separate bounds")
@@ -145,8 +177,7 @@ def limits(product_record, score_record, *, additional=()):
     if compact.pop():
         # One shared row per history action, excluding all tile padding.
         work -= 3 * 63 * 2 * (2 * 64 * 2048)
-    upper_ms = work / (1e6 * rates[kind])
-    return 1.5 * upper_ms, [r["median_ms"] / upper_ms for r in runs]
+    return work, runs
 
 
 def main():

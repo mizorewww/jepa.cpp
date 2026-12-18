@@ -14,7 +14,7 @@ bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
 from challenge import TARGETS, check_all, check_backend
 from compare_v1 import compare
-from compute_gap import limits
+from compute_gap import limits, score_work
 from gpu_pair import (
     ORDER,
     action_profile,
@@ -138,6 +138,13 @@ def check_five_devices():
         records = {p.stem: json.loads(p.read_text()) for p in (root / backend).glob("*.json")}
         for target in targets:
             warm = records[target]
+            # Independent GGUF counts from bound.py on the frozen model.
+            expected_work = {
+                "zen4-cpu": 1_603_948_544,
+                "m3-max-cpu": 1_610_033_152,
+            }.get(target, 1_621_443_072)
+            if score_work(warm)[0] != expected_work:
+                raise AssertionError("challenge work differs from model count")
             first = records[target + "-initial"]["series"][0]
             long = records[target + "-continuous"]
             source = bench / "results" / f"{target}-{sources[target]}.json"
