@@ -12,9 +12,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .report import CONTINUOUS_CALLS, PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
+    from .report import CONTINUOUS_CALLS, PROFILE, SUSTAINED_CALLS, audit
 else:
-    from report import CONTINUOUS_CALLS, PAIRED_TARGETS, PROFILE, SUSTAINED_CALLS, audit
+    from report import CONTINUOUS_CALLS, PROFILE, SUSTAINED_CALLS, audit
 
 
 def digest(path):
@@ -94,8 +94,6 @@ def main():
     diagnostic.add_argument("--continuous", action="store_true", help="Collect 7680 calls in one process")
     args = parser.parse_args()
     if args.sustained or args.continuous:
-        if args.sustained and args.target not in PAIRED_TARGETS:
-            parser.error("paired diagnostics require CPU, CUDA or HIP")
         if args.mode != "specialized" or args.require_target or args.team_cycles:
             parser.error("long diagnostics require uninstrumented specialized mode without --require-target")
         profile = PROFILE | {"iterations": CONTINUOUS_CALLS if args.continuous else SUSTAINED_CALLS}

@@ -1,4 +1,4 @@
-"""Compare two native CPU libraries with the same synchronous benchmark."""
+"""Compare two native CPU or Metal libraries with the same synchronous benchmark."""
 
 import argparse
 import json
@@ -15,7 +15,7 @@ from report import SUSTAINED_CALLS, SUSTAINED_ORDER, audit, schedule, sustained_
 def collect(args):
     revisions, paths = zip(args.before, args.after)
     builds = [Path(p).resolve() for p in paths]
-    apple = args.target == "m3-max-cpu"
+    apple = args.target in ("m3-max-cpu", "m3-max-metal")
     if sys.platform != ("darwin" if apple else "linux"):
         raise ValueError("unexpected host platform")
     shared = {"compiler": args.compiler}
@@ -26,7 +26,7 @@ def collect(args):
     library = "libjepa.dylib" if apple else "libjepa.so"
     hashes = [digest(p / library) for p in builds]
     if hashes[0] == hashes[1]:
-        raise ValueError("identical CPU libraries")
+        raise ValueError("identical scorer libraries")
     executable = digest(builds[0] / "jepa-bench")
     if digest(builds[1] / "jepa-bench") != executable:
         raise ValueError("benchmark executables differ")
@@ -58,13 +58,13 @@ def collect(args):
                           "model_sha256", "reference_sha256"):
                 value = row.pop(field)
                 if shared.setdefault(field, value) != value:
-                    raise ValueError(f"CPU comparison changed {field}")
+                    raise ValueError(f"scorer comparison changed {field}")
             record = records[i]
             if any(row[k] != record[k] for k in ("revision", "libjepa_sha256")):
-                raise ValueError("CPU revision or library changed")
+                raise ValueError("scorer revision or library changed")
             runs = record["series"]
             if runs and schedule(row) != schedule(runs[0]):
-                raise ValueError("CPU dispatch changed")
+                raise ValueError("scorer dispatch changed")
             print(phase, revisions[i], index, row["median_ms"], row["p95_ms"], flush=True)
             record["target_ms"] = row.pop("target_ms")
             if sustained:
@@ -77,7 +77,7 @@ def collect(args):
                 samples.append(dict(row, order=index + 1))
     for i, build in enumerate(builds):
         if digest(build / library) != hashes[i] or digest(build / "jepa-bench") != executable:
-            raise ValueError("CPU artifacts changed while measuring")
+            raise ValueError("scorer artifacts changed while measuring")
     label = f"{args.target}-{args.name}"
     comparison = dict(shared, calls_per_process=SUSTAINED_CALLS, series=extended)
     sustained_pair(comparison)
@@ -95,7 +95,7 @@ def collect(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=("m3-max-cpu", "zen4-cpu"))
+    parser.add_argument("target", choices=("m3-max-cpu", "m3-max-metal", "zen4-cpu"))
     for field in ("model", "reference", "output"):
         parser.add_argument(field, type=Path)
     parser.add_argument("--name", required=True)

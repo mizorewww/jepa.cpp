@@ -330,7 +330,7 @@ def schedule(run):
     return {key: value for key, value in run.items() if key.startswith(prefixes)}
 
 
-PAIRED_TARGETS = ("4090-laptop", "z1-extreme", "m3-max-cpu", "zen4-cpu")
+PAIRED_TARGETS = tuple(PROFILE["targets"])
 PAIR_ORDER = (0, 1, 1, 0, 1, 0, 0, 1)
 SUSTAINED_ORDER = PAIR_ORDER + tuple(1 - i for i in PAIR_ORDER)
 
