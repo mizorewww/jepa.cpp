@@ -299,11 +299,17 @@ bool check_case(int rows, std::uint64_t &state, double &worst) {
 }
 
 #ifndef __HIPCC__
-// Compare every head against FP64 products and a causal softmax in the
-// original weight layout. Both output shapes reuse the same packed weights.
+// Compare all sixteen output slices to FP64 QKV, causal softmax and
+// projection products in the original weight layout.
 template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
     namespace gpu = jepa::kernels::gpu;
-    constexpr int rows = H * B, cols = 768, outputs = (last ? B : rows) * 256;
+    constexpr int rows = H * B, cols = 768, count = last ? B : rows;
+    constexpr int outputs = count * D * proj_parts;
+    static_assert(proj_parts == 16);
+    std::uint64_t projection_state = 0x4a45504150524f4aULL;
+    const auto projection = fill(D * 256, .25, projection_state);
+    device_buffer dp(D * 256);
+    dp.upload(projection);
     device_buffer dx(rows * D), dw(cols * D), packed(cols * D), dy(outputs + 2 * kGuard);
     const auto weight = fill(cols * D, .35, state);
     dw.upload(weight);
@@ -315,14 +321,15 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
     for (int pass = 0; pass < 2; ++pass) {
         const auto input = fill(rows * D, pass ? .8 : .25, state);
         dx.upload(input);
-        profile.run(pass, "fused_attention", outputs / 256, [&](cudaStream_t stream) {
-            gpu::fused_attention<last><<<dim3(16, 4), gpu::attention_threads<last>, 0, stream>>>(
-                dx.ptr, packed.ptr, dy.ptr + kGuard);
+        profile.run(pass, "projected_attention", count, [&](cudaStream_t stream) {
+            gpu::projected_attention<last>
+                <<<dim3(16, 4), gpu::attention_threads<last>, 0, stream>>>(dx.ptr, packed.ptr,
+                                                                           dy.ptr + kGuard, dp.ptr);
         });
         dy.download(got);
         for (std::size_t i = 0; i < kGuard; ++i)
             if (!std::isnan(got[i]) || !std::isnan(got[kGuard + outputs + i]))
-                throw std::runtime_error("fused_attention wrote outside its buffer");
+                throw std::runtime_error("projected_attention wrote outside its buffer");
         for (int r = 0; r < rows; ++r)
             for (int c = 0; c < cols; ++c) {
                 double ref = 0;
@@ -331,7 +338,7 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
                 qkv[r * cols + c] = ref;
             }
         double max_delta = 0;
-        for (int row = 0; row < outputs / 256; ++row)
+        for (int row = 0; row < count; ++row)
             for (int head = 0; head < 4; ++head) {
                 auto at = [&](int t, int p) {
                     return qkv.data() + (t * B + row % B) * cols + p * 256 + head * D;
@@ -346,25 +353,34 @@ template <bool last> bool check_attention(std::uint64_t &state, double &worst) {
                     prob[j] = std::exp(dot / std::sqrt(double(D)));
                     total += prob[j];
                 }
+                double mixed[D] = {};
                 for (int d = 0; d < D; ++d) {
-                    double ref = 0;
                     for (int j = 0; j <= t; ++j)
-                        ref += prob[j] / total * at(j, 2)[d];
-                    const int i = row * 256 + head * D + d;
-                    const float y = got[kGuard + i];
-                    const double err = std::abs(y - ref);
-                    if (!std::isfinite(err) || err > kTol) {
-                        std::fprintf(stderr, "attention last=%d pass=%d i=%d err=%.9g\n", int(last),
-                                     pass, i, err);
-                        return false;
+                        mixed[d] += prob[j] / total * at(j, 2)[d];
+                }
+                for (int part = 0; part < 4; ++part) {
+                    for (int c = 0; c < D; ++c) {
+                        double ref = 0;
+                        for (int k = 0; k < 16; ++k) {
+                            const int d = part * 16 + k;
+                            ref += mixed[d] * projection[c * 256 + head * D + d];
+                        }
+                        const int i = ((head * 4 + part) * count + row) * D + c;
+                        const float y = got[kGuard + i];
+                        const double err = std::abs(y - ref);
+                        if (!std::isfinite(err) || err > kTol) {
+                            std::fprintf(stderr, "attention last=%d pass=%d i=%d err=%.9g\n",
+                                         int(last), pass, i, err);
+                            return false;
+                        }
+                        worst = std::max(worst, err);
+                        if (pass)
+                            max_delta = std::max(max_delta, std::abs(double(y) - prev[kGuard + i]));
                     }
-                    worst = std::max(worst, err);
-                    if (pass)
-                        max_delta = std::max(max_delta, std::abs(double(y) - prev[kGuard + i]));
                 }
             }
         if (pass && max_delta <= 1e-2)
-            throw std::runtime_error("fused_attention output unchanged");
+            throw std::runtime_error("projected_attention output unchanged");
         prev = got;
     }
     return true;

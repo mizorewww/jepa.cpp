@@ -258,12 +258,14 @@ struct gpu_score final : scorer {
         float proj[splits * H * B * D];
         float stats[32], noise[noise_size];
 
+#ifdef __HIPCC__
         // The leading rows hold HIP QKV, then the split output projection.
         // Keep mixed values beyond both ranges until projection reads them.
         // Only the subsequent MLP needs all splits, on the same stream.
         static constexpr int mixed_offset = H * B * (proj_parts * D > 768 ? proj_parts * D : 768);
         static_assert(mixed_offset % 4 == 0 && mixed_offset + H * B * 256 <= splits * H * B * D);
         float *mixed() { return proj + mixed_offset; }
+#endif
     };
     static_assert(offsetof(workspace, mod) % 16 == 0 &&
                   offsetof(workspace, conditioned) % 16 == 0 &&
@@ -293,13 +295,14 @@ struct gpu_score final : scorer {
             <<<dim3(768 / gpu::qkv_tile, H), 64, 0, stream>>>(v.conditioned, b.qkv.weight, qkv,
                                                               H * B);
         attention<last><<<rows, 128, 0, stream>>>(qkv, v.mixed());
-#else
-        gpu::fused_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(
-            v.conditioned, b.qkv.weight, v.mixed());
-#endif
         gpu::tiled_projection<D, 256, proj_parts>
             <<<dim3(D / 32, rows / 32, proj_parts), 64, 0, stream>>>(v.mixed(), b.projection.weight,
                                                                      v.proj, rows);
+#else
+        static_assert(proj_parts == 16);
+        gpu::projected_attention<last><<<dim3(B / 4, 4), gpu::attention_threads<last>, 0, stream>>>(
+            v.conditioned, b.qkv.weight, v.proj, b.projection.weight);
+#endif
         if constexpr (!last) {
             if (t == 0)
                 return finish_block<false, 2>(t, v, state, mod);
@@ -537,6 +540,7 @@ std::unique_ptr<scorer> make_gpu_scorer(const predictor64 &weights, gpu::panel_c
         std::fprintf(stderr, "jepa: gpu action_rows=%d padded=%d\n", K * B + 2, actions);
         std::fprintf(stderr, "jepa: gpu mlp_rows=66,129 padded=96,160\n");
 #ifndef __HIPCC__
+        std::fprintf(stderr, "jepa: cuda projected_attention=%d\n", 2 * K);
         std::fprintf(stderr, "jepa: cuda qkv_queries=3\n");
 #else
         std::fprintf(stderr, "jepa: hip qkv_queries=3\n");
