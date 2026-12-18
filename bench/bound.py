@@ -61,7 +61,8 @@ def dense_flops(
     apple_qkv = apple_last or specialized == "apple-qkv"
     shared_actions = apple_qkv or specialized == "apple-actions"
     prefix = shared_actions or specialized == "apple-prefix"
-    gpu_actions = specialized in ("gpu-actions", "hip-prefix16")
+    causal_gpu = specialized == "gpu-causal"
+    gpu_actions = specialized in ("gpu-actions", "gpu-causal", "hip-prefix16")
     compact_gpu = gpu_actions or specialized in ("cuda-compact", "hip-compact")
     gpu_prefix = compact_gpu or specialized == "gpu-prefix"
     if gpu_prefix:
@@ -128,9 +129,9 @@ def dense_flops(
                 last = tensor.name.startswith(f"predictor.layers.{final}.")
                 skipped = history - 1 if last else 1
                 work -= 2 * steps * skipped * inner * int(tensor.shape[0])
-                # Three-query GPU paths evaluate the masked third key
-                # of the middle row. AVX-512 stops at the causal boundary.
-                pairs = 3 if last else (5 if specialized == "avx512" else 6)
+                # Earlier three-query GPU paths include the masked third key.
+                visible_only = causal_gpu or specialized == "avx512"
+                pairs = 3 if last else (5 if visible_only else 6)
             width = inner // int(reader.fields["jepa.pred_heads"].contents())
             if (
                 (cpu or avx512_single or specialized in ("cpu", "apple"))
@@ -244,7 +245,7 @@ def main():
     )
     backend.add_argument(
         "--specialized",
-        choices=("cpu", "apple", "apple-prefix", "apple-actions", "apple-qkv", "apple-last", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "avx512-kv", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "hip-prefix16", "metal", "metal-prefix", "metal-fused", "metal-persistent", *METAL_ACTION_MODES),
+        choices=("cpu", "apple", "apple-prefix", "apple-actions", "apple-qkv", "apple-last", "avx512", "avx512-prefix", "avx512-exact-mlp", "avx512-exact", "avx512-kv", "gpu", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "gpu-causal", "hip-prefix16", "metal", "metal-prefix", "metal-fused", "metal-persistent", *METAL_ACTION_MODES),
         help="Use the fixed-shape native scorer schedule",
     )
     parser.add_argument(
@@ -286,7 +287,7 @@ def main():
             padding = avx512_padding(reader, exact_mlp=args.specialized == "avx512-exact-mlp")
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     schedule = METAL_ACTION_MODES.get(args.specialized, args.specialized)
-    if schedule in ("hip-prefix16", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions",
+    if schedule in ("hip-prefix16", "gpu-prefix", "cuda-compact", "hip-compact", "gpu-actions", "gpu-causal",
                     "metal-prefix", "metal-fused") or args.specialized in METAL_ACTION_MODES:
         padding = 0
         if schedule != "metal-persistent":
@@ -296,7 +297,7 @@ def main():
             padding = ((first - 66) + (second - 129)) * prefix_row_flops(reader, mlp_only=True)
         if args.specialized in METAL_ACTION_MODES:
             padding += (16 - 2) * action_row_flops(reader)
-        if schedule in ("gpu-actions", "hip-prefix16"):
+        if schedule in ("gpu-actions", "gpu-causal", "hip-prefix16"):
             padding += (32 - 2) * action_row_flops(reader)
         print(f"padding_flops={padding} executed_dense_flops={work + padding}")
     if args.specialized in ("apple-prefix", "apple-actions", "apple-qkv", "apple-last"):

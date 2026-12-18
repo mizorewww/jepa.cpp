@@ -175,6 +175,11 @@ def audit(record, *, sustained=False, continuous=False):
                 or run[key] != 3
             ):
                 raise ValueError(f"unexpected {backend} query schedule")
+        if "gpu_attention_pairs" in run:
+            pairs = run["gpu_attention_pairs"]
+            if (type(pairs) is not int or pairs != 8 or "gpu_action_rows" not in run
+                    or not ("cuda_qkv_queries" in run or "hip_qkv_queries" in run)):
+                raise ValueError("unexpected GPU attention schedule")
         if "hip_output_tile" in run:
             tile = run["hip_output_tile"]
             if "hip_qkv_queries" not in run or tile != [16, 4] or any(type(v) is not int for v in tile):

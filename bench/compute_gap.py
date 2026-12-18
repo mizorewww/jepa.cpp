@@ -137,7 +137,11 @@ def score_work(score_record):
     projected = queries.pop()
     if projected == 3:
         # Three-query GPU paths copy the first causal value directly.
-        pairs = 6 + 3
+        # Older middle queries also evaluated the masked third key and value.
+        counts = {r.get("gpu_attention_pairs", 6 + 3) for r in runs}
+        if len(counts) != 1:
+            raise ValueError("mixed GPU attention schedules require separate bounds")
+        pairs = counts.pop()
     qkv = (projected + 2 * 6) * 64 * 256
     blocks = qkv + 4 * 256 * 64 + 5 * 2 * 64 * 2048
     # Four Apple workers each encode two past actions and 16 full plans.

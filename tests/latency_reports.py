@@ -204,6 +204,20 @@ def check_five_devices(revision):
             }.get(target, 1_621_443_072)
             if score_work(warm)[0] != expected_work:
                 raise AssertionError("challenge work differs from model count")
+            if backend in ("cuda", "hip"):
+                causal = deepcopy(warm)
+                for row in causal["series"]:
+                    row["gpu_attention_pairs"] = 8
+                if score_work(causal)[0] != 1_620_918_784:
+                    raise AssertionError("incorrect visible GPU pair count")
+                del causal["series"][0]["gpu_attention_pairs"]
+                try:
+                    score_work(causal)
+                except ValueError as error:
+                    if "mixed GPU attention schedules" not in str(error):
+                        raise
+                else:
+                    raise AssertionError("combined masked and causal GPU bounds")
             first = records[target + "-initial"]["series"][0]
             long = records[target + "-continuous"]
             source = bench / "results" / f"{target}-{sources[target]}.json"
@@ -530,6 +544,8 @@ for path in sorted((bench / "results").glob("*.json")):
         gpu_rows = [[66, 96], [129, 160]]
         if record["target"] in ("4090-laptop", "z1-extreme") and run["mode"] == "specialized":
             audit(record | {"gpu_mlp_rows": gpu_rows})
+            for invalid in (9, 8.0, True, None):
+                check_rejection(record, gpu_attention_pairs=invalid)
             check_rejection(record, gpu_mlp_rows=[[66, 80], [129, 136]])
             check_rejection(record, gpu_mlp_rows=[[66, 96.0], [129, 160]])
         else:
