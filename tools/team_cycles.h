@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 #ifdef __linux__
 #include <filesystem>
@@ -51,8 +52,11 @@ class team_cycles {
         for (size_t j = 0; j < tasks.size(); ++j) {
             auto &start = samples[index * tasks.size() + j];
             const auto stop = events[j]->read_event();
-            if (stop.count <= start.count || stop.running_ns <= start.running_ns)
-                throw std::runtime_error("inactive CPU worker or invalid cycle count");
+            if (stop.count <= start.count || stop.running_ns <= start.running_ns) {
+                const auto field = stop.count <= start.count ? "user cycles" : "running time";
+                throw std::runtime_error("CPU sample " + std::to_string(index) + " worker " +
+                                         std::to_string(j) + " non-increasing " + field);
+            }
             start = {stop.count - start.count, stop.running_ns - start.running_ns};
         }
     }
