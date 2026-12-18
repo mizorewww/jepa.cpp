@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from compute_gap import limits
+from compute_gap import limits, score_work
 from gpu_pair import nvidia
 from latency import digest
 from report import (
@@ -149,7 +149,45 @@ def collect(args):
     return records
 
 
-def check_backend(backend, records, revision):
+def compute_screen(warm, long, product):
+    """Check necessary inequalities only. Probe throughput cannot certify a pass."""
+    target = warm["target"]
+    # audit() accepts legacy schedules too. Require positive evidence for
+    # the compact work counts before applying this challenge's thresholds.
+    required = {
+        "zen4-cpu": ("avx512_kv_rows", "avx512_first_queries"),
+        "m3-max-cpu": ("apple_last_queries",),
+        "m3-max-metal": ("metal_action_rows", "metal_mlp_rows", "metal_qkv_queries"),
+        "4090-laptop": ("gpu_action_rows", "gpu_mlp_rows", "cuda_qkv_queries"),
+        "z1-extreme": ("gpu_action_rows", "gpu_mlp_rows", "hip_qkv_queries"),
+    }[target]
+    if not all(key in long for key in required):
+        raise ValueError(f"missing compute schedule for {target}")
+    if target == "zen4-cpu":
+        # Conditional eight-core peak from docs/results.md. No product probe.
+        peak_gflops = 8 * 5.135 * 2 * 8 * 2
+        ceiling = 1.5 * score_work(warm)[0] / (1e6 * peak_gflops)
+        evidence = "conditional"
+    else:
+        ceiling, _ = limits(product, warm)
+        evidence = "probe lower bound on ratio"
+    return screen_medians(target, ceiling, evidence, warm["series"], long["median_ms"])
+
+
+def screen_medians(target, ceiling, evidence, rows, continuous):
+    misses = sum(row["median_ms"] > ceiling for row in rows)
+    ratio = continuous / (ceiling / 1.5)
+    failed = bool(misses or continuous > ceiling)
+    print(
+        target,
+        f"1.5x screen {ceiling:.6f} ms, warm misses {misses}/4,",
+        f"continuous {ratio:.6f}x ({evidence}),",
+        "screen missed" if failed else "unconfirmed",
+    )
+    return failed
+
+
+def check_backend(backend, records, revision, *, compute_misses=None):
     shared = {}
     seen = set()
     missed = []
@@ -222,8 +260,9 @@ def check_backend(backend, records, revision):
                 raise ValueError("repeated product samples")
             if kinds != order * 2:
                 raise ValueError("unexpected product order")
-            ceiling, _ = limits(product, warm)
-            print(target, f"necessary 1.5x compute ceiling {ceiling:.6f} ms")
+        failed = compute_screen(warm, long, records.get("products"))
+        if failed and compute_misses is not None:
+            compute_misses.append(target)
         passes = sum(row["met_latency_target"] for row in warm["series"])
         if passes != 4 or not long["met_latency_target"]:
             missed.append(target)
@@ -235,13 +274,15 @@ def check_backend(backend, records, revision):
     return missed
 
 
-def check_all(root, revision):
+def check_all(root, revision, *, compute_misses=None):
     warm, initial, missed = [], [], []
     for backend, targets in TARGETS.items():
         records = {
             p.stem: json.loads(p.read_text()) for p in (root / backend).glob("*.json")
         }
-        missed.extend(check_backend(backend, records, revision))
+        missed.extend(
+            check_backend(backend, records, revision, compute_misses=compute_misses)
+        )
         for target in targets:
             warm.append(records[target])
             initial.append(records[target + "-initial"])
@@ -260,6 +301,11 @@ def main():
         action="store_true",
         help="require all four warm medians and the continuous median per target",
     )
+    check.add_argument(
+        "--require-compute-screen",
+        action="store_true",
+        help="reject medians above 1.5x screening limits (cannot certify attainment)",
+    )
     for backend in TARGETS:
         sub = commands.add_parser(backend)
         for arg in ("build", "model", "reference"):
@@ -269,9 +315,15 @@ def main():
     if not re.fullmatch("[a-f0-9]{7,40}", args.revision):
         parser.error("expected a scoring commit hash")
     if args.backend == "check":
-        missed = check_all(args.root, args.revision)
+        compute_misses = []
+        missed = check_all(args.root, args.revision, compute_misses=compute_misses)
+        failures = []
         if missed and args.require_latency:
-            raise SystemExit("latency target missed on " + ", ".join(missed))
+            failures.append("latency target missed on " + ", ".join(missed))
+        if compute_misses and args.require_compute_screen:
+            failures.append("1.5x screen missed on " + ", ".join(compute_misses))
+        if failures:
+            raise SystemExit("\n".join(failures))
         return
     output = args.root / args.backend
     if output.exists():

@@ -1095,13 +1095,27 @@ directories under one root without renaming files. To audit the
 out=bench/results/challenge/0d417fb
 python bench/challenge.py "$out" 0d417fb check
 python bench/challenge.py "$out" 0d417fb check --require-latency
+python bench/challenge.py "$out" 0d417fb check --require-compute-screen
 ```
 
 The first command verifies consistency and reports measured misses.
 The second also requires four passing warm process medians and one
 passing continuous median per target. It exits with an error for Zen 4
 in this archive. Initial results, p95 and individual windows are separate
-diagnostics. The latency check makes no claim about the 1.5× compute goal.
+diagnostics. The third command independently checks the same five medians per
+target against the [compute screening limits](results.md#compute-gap-in-the-same-run).
+Combine both flags to report both sets of misses in one invocation.
+Comparisons use unrounded limits and allow equality. All five targets
+miss the compute screen in this archive.
+
+For CUDA, HIP, Metal and Apple CPU the fastest matching product probe
+in this archive supplies a lower bound on throughput. The displayed
+continuous ratio is therefore a **lower bound** on the actual ratio.
+Zen 4 uses the [conditional eight-core peak](results.md#a-conditional-ceiling-for-zen-4)
+of 1,314.56 GFLOP/s. A result inside either limit remains
+`unconfirmed`. A zero exit status for this screen alone cannot certify
+1.5× or authorize a release. Missing compact schedule fields invalidate
+the challenge archive even if all processes omit the same fields.
 
 Each device runs one initial 120-call process. Zen 4 then runs three
 additional 120-call warmup processes. Each GPU runs its default product

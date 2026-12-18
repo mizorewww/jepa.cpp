@@ -12,7 +12,7 @@ from subprocess import CompletedProcess
 
 bench = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(bench))
-from challenge import TARGETS, check_all, check_backend
+from challenge import TARGETS, check_all, check_backend, screen_medians
 from compare_v1 import compare
 from compute_gap import limits, score_work
 from gpu_pair import (
@@ -123,10 +123,19 @@ check_continuous_archive("20609f2")
 
 
 def check_five_devices():
+    ceiling = 1.5
+    above = math.nextafter(ceiling, math.inf)
+    for short, long, failed in ((ceiling, ceiling, False), (above, ceiling, True), (ceiling, above, True)):
+        rows = [{"median_ms": ceiling}] * 3 + [{"median_ms": short}]
+        if screen_medians("fixture", ceiling, "test", rows, long) != failed:
+            raise AssertionError("incorrect boundary comparison")
     revision = "0d417fb"
     root = bench / "results/challenge" / revision
-    if check_all(root, revision) != ["zen4-cpu"]:
+    compute_misses = []
+    if check_all(root, revision, compute_misses=compute_misses) != ["zen4-cpu"]:
         raise AssertionError("unexpected warm or continuous target verdict")
+    if compute_misses != [target for targets in TARGETS.values() for target in targets]:
+        raise AssertionError("incorrect compute screen verdict")
     sources = {
         "4090-laptop": "actfusion-8479b72",
         "z1-extreme": "actfusion-8479b72",
@@ -168,6 +177,15 @@ def check_five_devices():
                 return
             raise AssertionError("accepted a mismatched challenge archive")
 
+        # A consistently stripped trace must not select a legacy work count.
+        for target in targets:
+            stripped = deepcopy(records)
+            for name, record in stripped.items():
+                if name.startswith(target):
+                    for row in record.get("series", [record]):
+                        for field in schedule(row):
+                            del row[field]
+            reject(stripped)
         target = targets[0]
         key = target + "-continuous"
         reject(records | {key: records[key] | {"libjepa_sha256": "0" * 64}})
