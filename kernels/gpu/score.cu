@@ -94,6 +94,15 @@ template <int Common> struct prefix_tile {
     }
 };
 
+// Both row kernels use one logical warp per block. Give the CUDA compiler
+// the actual block size when allocating registers for the split reductions.
+// Keep the existing HIP register allocation policy.
+#ifdef __HIPCC__
+#define JEPA_ROW_KERNEL __global__
+#else
+#define JEPA_ROW_KERNEL __global__ __launch_bounds__(32)
+#endif
+
 // branch 0 conditions attention input, branch 1 applies the attention residual
 // then conditions the MLP input, branch 2 applies the MLP residual and
 // conditions the next attention input or produces the final normalized row.
@@ -102,11 +111,11 @@ template <int Common> struct prefix_tile {
 // occupy disjoint FP32 arrays in the scorer workspace. Only branch 0
 // uses history. Reuse of the projection storage starts after this launch.
 template <int branch, bool final = false, int common = 0>
-__global__ void condition(float *__restrict__ state, float *__restrict__ out,
-                          const float *__restrict__ proj, const float *proj_bias, const float *mod,
-                          const float *mod_bias, affine norm, const float *pos,
-                          float *__restrict__ history = nullptr, const float *next = nullptr,
-                          const float *next_bias = nullptr, int step = 0) {
+JEPA_ROW_KERNEL void
+condition(float *__restrict__ state, float *__restrict__ out, const float *__restrict__ proj,
+          const float *proj_bias, const float *mod, const float *mod_bias, affine norm,
+          const float *pos, float *__restrict__ history = nullptr, const float *next = nullptr,
+          const float *next_bias = nullptr, int step = 0) {
     const int row = blockIdx.x, lane = threadIdx.x;
     const int i = row * D + lane;
     constexpr bool first = branch == 0;
@@ -201,7 +210,7 @@ template <bool last> __global__ void attention(const float *qkv, float *out) {
 }
 #endif
 
-__global__ void finish(const float *next, const float *bias, const float *goal, float *costs) {
+JEPA_ROW_KERNEL void finish(const float *next, const float *bias, const float *goal, float *costs) {
     const int lane = threadIdx.x, idx = blockIdx.x * D + lane;
     const float x = partial(next, idx, B) + bias[lane] - goal[lane];
     const float y = partial(next, idx + 32, B) + bias[lane + 32] - goal[lane + 32];
@@ -209,6 +218,8 @@ __global__ void finish(const float *next, const float *bias, const float *goal, 
     if (!lane)
         costs[blockIdx.x] = cost;
 }
+
+#undef JEPA_ROW_KERNEL
 
 using gpu::check;
 struct device_scope {
