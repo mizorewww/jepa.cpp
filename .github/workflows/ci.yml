@@ -35,6 +35,12 @@ jobs:
           lib=$(find "$PWD"/jepa-*/ \( -name libjepa.so -o -name libjepa.dylib \) -print)
           test -f "$lib"
           echo "JEPA_LIB_DIR=$(dirname "$lib")" >> "$GITHUB_ENV"
+      - name: Run unmodified v1.0.0 binaries against the replacement library
+        run: |
+          asset="jepa-1.0.0-$(uname -s)-$(uname -m).tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/v1.tar.gz" \
+            "https://github.com/mizorewww/jepa.cpp/releases/download/v1.0.0/$asset"
+          python tests/v1_clients.py build/packages/jepa-*/ build/sample "$RUNNER_TEMP/v1.tar.gz"
       - name: Python binding against the packaged runtime
         run: python tests/python_api.py build/sample
       - name: Rust binding against the packaged runtime

@@ -95,6 +95,27 @@ links the C ABI 1 suite against the installed target, loads a model and
 runs the CLI. CI also runs the Python and Rust bindings against the
 extracted library on macOS and Linux, plus Swift on macOS.
 
+### Reuse published ABI 1 clients
+
+CI also runs the original [v1.0.0 release](https://github.com/mizorewww/jepa.cpp/releases/tag/v1.0.0)
+executables on Linux x86-64 and macOS arm64. To repeat from the repository
+root, supply the path to the **original** release archive for the host.
+Keep it separate from the newly built archive, even when filenames match.
+The test uses the parity fixtures including `sample/score64/oracle.bin`.
+
+```sh
+python tests/v1_clients.py build/packages/jepa-*/ build/sample "$V1_ARCHIVE"
+```
+
+The test verifies the pinned release SHA-256 before copying only the three
+executables into a temporary copy of the new package. The old tools read
+model metadata, encode images, predict trajectories, score candidates and
+run CEM and MPPI. The test checks the benchmark's loader trace against the
+replacement library and compares all 64 costs with a PyTorch reference
+on the CPU one-step graph. This compatibility check supplies no latency data.
+
+### External runtime dependencies
+
 The package check removes inherited loader overrides, then verifies that
 `jepa-bench` loads the scoring library from the relocated installation.
 On Linux, if a GPU SDK is installed outside the system loader's search
