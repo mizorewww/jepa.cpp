@@ -25,7 +25,6 @@ constexpr int thread_rows = 4, stages = 2, depth = 16;
 static_assert(width % (depth * stages) == 0);
 constexpr int threads = rows * width / (thread_rows * 4);
 static_assert(rows * depth % (threads * 4) == 0 && width * depth % (threads * 4) == 0);
-constexpr int stride = width + 4;
 constexpr int panels = 2048 / (splits * width);
 static_assert(panels * splits * width == 2048);
 
@@ -54,7 +53,7 @@ __device__ __forceinline__ void direct_product(const float *__restrict__ weights
 // Load a depth x 64 panel. Each thread accumulates the same thread_rows x 4 output
 // patch at every step. The caller synchronizes before reusing scratch.
 template <bool interleaved = false>
-__device__ __forceinline__ void product(const float *weights, float (&b)[depth][stride],
+__device__ __forceinline__ void product(const float *weights, float (&b)[depth][width],
                                         const float (*a)[rows + 4], float (&acc)[thread_rows][4]) {
     const int tid = threadIdx.x;
 #pragma unroll
@@ -87,13 +86,18 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
                                                           const float *__restrict__ down,
                                                           float *__restrict__ out, int count) {
     using namespace mlp;
+    __shared__ __align__(16) float hidden[width][rows + 4];
+#ifdef __HIPCC__
     __shared__ float a[stages][depth][rows + 4];
-#ifndef __HIPCC__
+#else
     // CUDA alternates slots. Each product barrier publishes this slot
     // and completes all reads of the previous one before reuse.
-    __shared__ __align__(16) float b[stages][depth][stride];
+    __shared__ __align__(16) float b[stages][depth][width];
+    // CUDA consumes just one panel. Borrow the first two depth slices
+    // of the GELU tile until the expansion finishes reading its inputs.
+    static_assert(panels == 1 && stages == 2 && stages * depth <= width);
+    float (*const a[stages])[rows + 4] = {hidden, hidden + depth};
 #endif
-    __shared__ __align__(16) float hidden[width][rows + 4];
     const int tid = threadIdx.x;
 #ifdef __HIPCC__
     // Reshape each [8, gridDim.x] group into [gridDim.x, 8]. Consecutive
@@ -137,6 +141,13 @@ __global__ __launch_bounds__(mlp::threads) void fused_ffn(const float *__restric
             product(up + (col0 + k) * width, b[slot], a[slot], acc);
 #endif
         }
+#ifndef __HIPCC__
+        // product() publishes the final input slice with a block barrier.
+        // From there each 16-lane group reads and overwrites only its own
+        // four rows. Retire those reads before any lane stores GELU values.
+        static_assert(thread_rows == 4 && width / 4 == 16);
+        __syncwarp();
+#endif
         const float *channel = bias + col0 + c;
 #ifdef __HIPCC__
         // Load the four adjacent biases together before the first erff.
