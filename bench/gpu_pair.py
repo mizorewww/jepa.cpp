@@ -38,11 +38,12 @@ def check_event_samples(row):
 
 
 def projection_shapes(
-    backend, *, wide=True, prefix=True, prefix_tile=32, compact=True, action_rows=640, paired=False
+    backend, *, wide=True, prefix=True, prefix_tile=32, compact=True, action_rows=640, paired=False,
+    projected=False,
 ):
     names = {"qkv", "output", "contract", "expand_gelu", "fused_ffn"}
     if backend == "cuda":
-        names.add("fused_attention")
+        names.add("projected_attention" if projected else "fused_attention")
     expected = {(name, rows) for name in names for rows in (64, 192)}
     expected.update({("action", action_rows), ("modulation", action_rows)})
     if paired:
@@ -76,6 +77,7 @@ def projection_profile(result, backend, score):
         prefix_tile=score.get("gpu_mlp_rows", [[66, 96]])[0][1] - 64, compact=score.get("hip_qkv_queries") == 3,
         action_rows=score.get("gpu_action_rows", [640, 640])[1],
         paired=score.get("gpu_modulation_grids") == 1,
+        projected="cuda_projected_attention" in score,
     )
     check_event_series(rows, expected)
     return dict(max_abs=error, series=rows)

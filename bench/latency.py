@@ -273,6 +273,11 @@ def main():
             if causal != [prefix + "8"]:
                 raise SystemExit(f"unexpected {backend} attention schedule")
             record[f"{backend}_attention_pairs"] = 8
+    projected = [s for s in result.stderr.splitlines() if s.startswith("jepa: cuda projected_attention=")]
+    if projected:
+        if projected != ["jepa: cuda projected_attention=16"]:
+            raise SystemExit("unexpected CUDA attention projection count")
+        record["cuda_projected_attention"] = 16
     output = [s for s in result.stderr.splitlines() if s.startswith("jepa: hip output_depth=")]
     if output:
         if output != ["jepa: hip output_depth=16 unroll=4"]:

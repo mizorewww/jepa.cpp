@@ -187,6 +187,11 @@ def audit(record, *, sustained=False, continuous=False):
             if (type(pairs) is not int or pairs != 8 or "gpu_action_rows" not in run
                     or not ("cuda_qkv_queries" in run or "hip_qkv_queries" in run)):
                 raise ValueError("unexpected GPU attention schedule")
+        if "cuda_projected_attention" in run:
+            count = run["cuda_projected_attention"]
+            if (type(count) is not int or count != 16 or "cuda_qkv_queries" not in run
+                    or run.get("gpu_attention_pairs") != 8 or mode != "specialized"):
+                raise ValueError("unexpected CUDA attention projection schedule")
         if "hip_output_tile" in run:
             tile = run["hip_output_tile"]
             if "hip_qkv_queries" not in run or tile != [16, 4] or any(type(v) is not int for v in tile):

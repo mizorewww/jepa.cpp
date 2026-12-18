@@ -1011,6 +1011,7 @@ def check_gpu_events(backend, label, score, wide=False, prefix=False, compact=Fa
     expected = projection_shapes(
         backend, wide=wide, prefix=prefix, compact=compact, action_rows=action_rows.pop(),
         paired=grids.pop() == 1,
+        projected="cuda_projected_attention" in score["series"][0],
         prefix_tile=score["series"][0].get("gpu_mlp_rows", [[66, 96]])[0][1] - 64,
     )
     check_event_series(events["series"], expected)
@@ -2049,6 +2050,25 @@ def check_cuda_isolation(name, isolated, before, after, threshold, probe_count):
 
 check_cuda_isolation("mlpprefetch", "mlpisolated", "1e1a9b9", "a9686cc", 0.117151, 2)
 check_cuda_isolation("rowbound", "rowbound-isolated", "674b98b", "3442300", 0.117056, 1)
+
+
+def check_cuda_projected_attention():
+    source = bench / "results/4090-laptop-rowbound-3442300.json"
+    data = json.loads(source.read_text())
+    run = data.pop("series")[0]
+    complete = data | run | {"cuda_projected_attention": 16}
+    audit(complete)
+    for bad in (8, 16.0, True):
+        check_rejection(complete, cuda_projected_attention=bad)
+    check_rejection({k: v for k, v in complete.items() if k != "gpu_attention_pairs"})
+    old = projection_shapes("cuda")
+    new = projection_shapes("cuda", projected=True)
+    if (old - new != {("fused_attention", r) for r in (64, 192)}
+            or new - old != {("projected_attention", r) for r in (64, 192)}):
+        raise AssertionError("incorrect projected attention events")
+
+
+check_cuda_projected_attention()
 
 
 def check_cuda_row_trace():
