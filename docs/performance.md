@@ -1293,7 +1293,12 @@ diagnostics are excluded from challenge and paired latency results.
 ## Pair two Linux GPU builds
 
 The optional [CUDA client check](#check-cuda-clients) also applies to
-sustained pairs.
+sustained pairs. Add `--isolated` to collect eight short processes in
+AB BA BA AB order before the first product probe. The two extra files
+use the suffix `-isolated-REV.json` and record `product_interleaved`
+as false. They use the same binaries, sample count and warmup as the
+interleaved phase. No GPU clock or power settings are changed. Isolation
+here only describes the order of benchmark processes.
 
 Use Python 3.11 or newer. Build both revisions with the same compiler,
 GPU architecture, Release options, shared libraries, tests and benchmark

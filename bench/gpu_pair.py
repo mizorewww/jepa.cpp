@@ -206,6 +206,13 @@ def collect(args):
         print(index, revisions[i], row["median_ms"], row["p95_ms"], flush=True)
         return row
 
+    # Run every isolated pair before any product, event or sustained probe.
+    isolated = [[], []]
+    if args.isolated:
+        for index, i in enumerate(ORDER, 1):
+            check_cuda_clients(args.cuda_clients)
+            isolated[i].append(score(index, i))
+
     for index, i in enumerate(ORDER, 1):
         if index % 2:
             product()
@@ -240,7 +247,7 @@ def collect(args):
         metadata = {k: scores[i][0][k] for k in fields}
         if metadata["build"] != config or metadata["revision"] != rev:
             raise ValueError("build options or revision mismatch")
-        for row in scores[i]:
+        for row in scores[i] + isolated[i]:
             if any(row.pop(k) != v for k, v in metadata.items()):
                 raise ValueError("configuration changed between processes")
         record = common | metadata | {"series": scores[i]}
@@ -250,6 +257,12 @@ def collect(args):
         if i:
             limits(probes, record)
         archives[f"{args.target}-{label}"] = record
+        if args.isolated:
+            if any(schedule(row) != schedule(scores[i][0]) for row in isolated[i]):
+                raise ValueError("isolated dispatch changed")
+            separate = dict(record, series=isolated[i], product_interleaved=False)
+            audit(separate)
+            archives[f"{args.target}-{args.name}-isolated-{rev}"] = separate
         events = run(builds[i], builds[i] / "test-gpu-projection", "--profile")
         check_cuda_clients(args.cuda_clients)
         archives[f"{backend}-kernels-{label}"] = dict(
@@ -297,7 +310,7 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument(
-        "output", type=Path, help="new directory for the five JSON reports"
+        "output", type=Path, help="new directory for the JSON reports"
     )
     parser.add_argument(
         "--compiler", required=True, help="host and GPU compiler versions"
@@ -309,6 +322,9 @@ def main():
         parser.add_argument(flag, nargs=2, required=True, metavar=("REVISION", "BUILD"))
     parser.add_argument(
         "--sustained", action="store_true", help="Also measure 16 processes of 1920 calls in both orders"
+    )
+    parser.add_argument(
+        "--isolated", action="store_true", help="First run eight short processes without product probes"
     )
     cuda_client_option(parser)
     args = parser.parse_args()
