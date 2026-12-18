@@ -2016,21 +2016,21 @@ def check_cuda_mlp_scratch():
 check_cuda_mlp_scratch()
 
 
-def check_cuda_prefetch():
+def check_cuda_isolation(name, isolated, before, after, threshold, probe_count):
     root = bench / "results"
-    target, before, after = "4090-laptop", "1e1a9b9", "a9686cc"
+    target = "4090-laptop"
     schedules = []
     probes = []
-    for label in ("mlpprefetch", "mlpisolated"):
+    for label in (name, isolated):
         old = json.loads((root / f"{target}-{label}-{before}.json").read_text())
         new = check_pairs(target, label, before, after)
         for record in (old, new):
             work, runs = score_work(record)
             if work != 1_620_918_784 or any(r["max_abs"] > 1e-4 for r in runs):
-                raise AssertionError("unexpected CUDA prefetch work or score error")
+                raise AssertionError("unexpected CUDA paired work or score error")
             schedules.extend(schedule(r) for r in runs)
-            key = f"mlpprefetch-{record['revision']}"
-            if label == "mlpprefetch":
+            key = f"{name}-{record['revision']}"
+            if label == name:
                 events = check_gpu_events("cuda", key, record, True, True, True)
                 probes.append(events["executable_sha256"])
             else:
@@ -2038,16 +2038,44 @@ def check_cuda_prefetch():
                 if (record["product_interleaved"] is not False
                         or any(record[k] != v for k, v in paired.items() if k != "series")):
                     raise AssertionError("isolated CUDA benchmark configuration changed")
-        if label == "mlpprefetch":
+        if label == name:
             check_paired_duration(f"{target}-{label}", old, new)
             product = json.loads((root / f"cuda-products-{label}-{after}.json").read_text())
-            if round(limits(product, new)[0], 6) != 0.117151:
-                raise AssertionError("unexpected CUDA prefetch compute limit")
-    if any(s != schedules[0] for s in schedules) or len(set(probes)) != 2:
-        raise AssertionError("expected the same schedule and distinct CUDA prefetch probes")
+            if round(limits(product, new)[0], 6) != threshold:
+                raise AssertionError("unexpected CUDA paired compute limit")
+    if any(s != schedules[0] for s in schedules) or len(set(probes)) != probe_count:
+        raise AssertionError("unexpected CUDA schedule or projection probe count")
 
 
-check_cuda_prefetch()
+check_cuda_isolation("mlpprefetch", "mlpisolated", "1e1a9b9", "a9686cc", 0.117151, 2)
+check_cuda_isolation("rowbound", "rowbound-isolated", "674b98b", "3442300", 0.117056, 1)
+
+
+def check_cuda_row_trace():
+    root = bench / "results"
+    trace = json.loads((root / "cuda-rows-3442300.json").read_text())
+    builds = [json.loads((root / f"4090-laptop-rowbound-{r}.json").read_text())
+              for r in ("674b98b", "3442300")]
+    if (trace["activity"] != "CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL"
+            or trace["executable_sha256"] == builds[0]["executable_sha256"]):
+        raise AssertionError("expected separate CUDA tracing executable")
+    for index, (row, side) in enumerate(zip(trace["series"], ORDER, strict=True), 1):
+        build = builds[side]
+        if (any(trace[k] != build[k] for k in ("device", "driver", "platform", "compiler",
+                                               "model_sha256", "reference_sha256", "profile"))
+                or row["revision"] != build["revision"] or row["order"] != index
+                or row["libjepa_sha256"] != build["libjepa_sha256"]
+                or not 0 <= row["max_abs"] <= 1e-4
+                or not all(math.isfinite(row[k]) and row[k] > 0 for k in ("first_ms", "median_ms", "p95_ms"))
+                or len(row["row_kernel_ns"]) != 120):
+            raise AssertionError("invalid CUDA row trace configuration")
+        # Five row kernels per step, then one final cost reduction.
+        for times in row["row_kernel_ns"]:
+            if len(times) != 8 * 5 + 1 or any(type(t) is not int or t <= 0 for t in times):
+                raise AssertionError("incomplete CUDA row timing")
+
+
+check_cuda_row_trace()
 
 
 def check_mixed_storage(backend, target):

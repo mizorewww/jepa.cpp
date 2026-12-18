@@ -5,6 +5,65 @@ Only candidate scoring uses the [dense work bound](performance.md). The 1.5× me
 was reached for one Zen 4 worker in the [checked series](#checked-zen-4-series). The
 eight-worker run had lower absolute latency but missed its own theoretical target.
 
+## CUDA single-warp reductions
+
+At `3442300`, the CUDA compiler sees a 32-thread launch bound for
+`condition` and `finish`. Both already used one warp per block. The
+SM 89 build allocates 72–80 registers per thread across these kernels,
+up from 39–40, with zero local bytes in both builds. The FP32 sum
+order, kernel count and memory layout are unchanged. CUDA and ROCm
+each reproduced all 14 score and planner arrays byte for byte on the
+30-epoch Toy Square model and the score64 fixture.
+
+On the RTX 4090 Laptop, synchronous strict FP32 S64 H3 K8 D64 scores
+used driver 620.85.02, GCC 16.2.1 and NVCC 13.5.79. Cells show pooled
+median / p95 in ms. Wins compare process medians. The maximum absolute
+error was 0.00008392334.
+
+| Phase | Calls per build | 674b98b | 3442300 | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| Isolated short | 480 | [0.362294 / 0.362554](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rowbound-isolated-674b98b.json) | [0.355761 / 0.356232](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rowbound-isolated-3442300.json) | 4/4 |
+| Short with preceding products | 480 | [0.290891 / 0.304947](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rowbound-674b98b.json) | [0.288427 / 0.291502](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/4090-laptop-rowbound-3442300.json) | 4/4 |
+| [Sustained](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/sustained/4090-laptop-rowbound.json) | 15,360 | 0.313152 / 0.314945 | 0.312050 / 0.313312 | 8/8 |
+
+Median reductions were 1.80%, 0.85% and 0.35%, respectively. The
+isolated median missed the 0.35 ms target by 5.761 µs. Post-process
+SM readings were 1815, 2340 and 2325 MHz respectively in both builds.
+The [matrix product probe](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-products-rowbound-3442300.json)
+and 1,620,918,784 useful FLOPs give a necessary latency of at most
+0.117056 ms for 1.5×. Even the fastest interleaved process was at
+least 3.69× the dense compute bound.
+
+Use the [paired runner](performance.md#pair-two-linux-gpu-builds)
+with `--name rowbound --before 674b98b build-before --after 3442300 build-after`,
+`--isolated --sustained` and the CUDA client check. The standalone
+projection test binary was identical across revisions. The changed
+kernels run inside the complete score.
+
+For the separate [device trace](https://github.com/mizorewww/jepa.cpp/blob/main/bench/results/cuda-rows-3442300.json),
+enable CUPTI concurrent kernel activity around `jepa-bench` and run
+AB BA BA AB without product probes. Sort events by start timestamp.
+Exclude five packing launches and six 99-kernel sequences for graph
+setup, first score, candidate permutation and three warmups. For each
+of the remaining 120 calls, retain 41 durations in nanoseconds.
+Each of eight steps contributes the following five rows in order.
+The final cost reduction completes the sample. Each table cell shows
+the median / p95 of per-call sums in µs across 480 calls.
+
+| Kernel and rows | 674b98b | 3442300 |
+| --- | ---: | ---: |
+| History and conditioning, 192 | 20.639 / 20.704 | 19.168 / 19.265 |
+| First attention residual, 192 | 18.080 / 18.176 | 17.248 / 17.376 |
+| First MLP residual, 192 | 20.959 / 21.025 | 21.055 / 21.121 |
+| Last attention residual, 64 | 16.287 / 16.352 | 14.690 / 14.783 |
+| Last MLP residual, 64 | 15.841 / 15.905 | 14.112 / 14.176 |
+| Final cost, 64 | 1.792 / 1.824 | 1.600 / 1.601 |
+| All 41 launches | 93.585 / 93.761 | 87.873 / 88.096 |
+
+The first MLP residual regressed slightly. The overall device median
+fell by 5.712 µs. Tracing adds overhead, so only uninstrumented runs
+enter the end-to-end comparison above.
+
 ## CUDA MLP weight prefetch
 
 On the RTX 4090 Laptop, `a9686cc` overlaps the next packed weight copy
