@@ -1,3 +1,5 @@
+#include "../kernels/cpu/short_attention.h"
+#include "../kernels/cpu/x86/attention.h"
 #include "../kernels/cpu/x86/avx512.h"
 #include "../kernels/cpu/x86/normalize.h"
 #include <algorithm>
@@ -7,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -145,6 +148,49 @@ struct timing {
         std::puts("]}");
     }
 };
+
+template <int Shared> bool check_attention(uint64_t &seed) {
+    constexpr int groups = 8, rows = Shared + groups * (3 - Shared);
+    for (double scale : {0., .25, 40.}) {
+        auto kv = fill(rows * 512 + 1, scale, seed);
+        for (bool last : {false, true}) {
+            int count = last ? groups : rows;
+            int queries = last ? groups : Shared ? rows - 1 : groups * 2;
+            auto q = fill(queries * 256 + 1, scale, seed);
+            std::vector<float> ref(count * 256, kNan);
+            jepa::compact_attention<Shared>(q.data() + 1, kv.data() + 1, ref.data(), groups, last);
+            // The live scorer stores Q starting at row G of a 3G-row workspace.
+            std::vector<float> data(3 * groups * 256 + 2, kMark);
+            auto dst = data.data() + 1;
+            auto input = dst + groups * 256;
+            std::copy(q.begin() + 1, q.end(), input);
+            auto before = data;
+            jepa::compact_attention<Shared, jepa::avx512::dot64>(input, kv.data() + 1, dst, groups,
+                                                                 last);
+            if (data.front() != kMark ||
+                !std::equal(data.begin() + 1 + ref.size(), data.end(),
+                            before.begin() + 1 + ref.size()) ||
+                std::memcmp(dst, ref.data(), ref.size() * sizeof(float)))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool check_dot64() {
+    uint64_t seed = 913;
+    auto a = fill(1025, 1, seed), b = fill(1025, 1, seed);
+    for (int j = 0; j < 1025; ++j) {
+        a[j] = std::ldexp(a[j], int(seed % 201) - 100);
+        seed = seed * 6364136223846793005ULL + 1;
+    }
+    for (int i = 0; i <= 961; i++) {
+        auto x = a.data() + i, y = b.data() + i;
+        if (jepa::avx512::dot64(x, y) != jepa::attention_dot(x, y, 64))
+            return false;
+    }
+    return check_attention<0>(seed) && check_attention<1>(seed) && check_attention<2>(seed);
+}
 
 bool check_compact(std::vector<timing> *profile, double &worst) {
     using namespace jepa::avx512;
@@ -298,7 +344,7 @@ bool check_mlp(uint64_t &seed, double &worst, std::vector<timing> *profile) {
 } // namespace
 
 int check_projection(bool profile) {
-    if (!check_gelu_coordinate() || !check_condition())
+    if (!check_dot64() || !check_gelu_coordinate() || !check_condition())
         return 1;
     const shape cases[] = {{64, 64, 2, 3},    {192, 2048, 64, 8}, {64, 64, 256, 5},
                            {16, 32, 32, 1},   {16, 32, 63, 3},    {40, 96, 63, 7},
