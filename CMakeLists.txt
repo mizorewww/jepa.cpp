@@ -6,6 +6,7 @@ option(JEPA_TESTS "Build runtime tests" ${PROJECT_IS_TOP_LEVEL})
 option(JEPA_PARITY "Generate and compare reference tensors with PyTorch" OFF)
 option(JEPA_GPU_SCORE "Build experimental LeWM FP32 CUDA or HIP scoring" OFF)
 option(JEPA_AVX512 "Enable runtime dispatch to x86 AVX-512 FP32 kernels" ON)
+option(JEPA_AVX2 "Enable runtime dispatch to x86 AVX2+FMA FP32 kernels" ON)
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 
 if(APPLE)
@@ -59,10 +60,24 @@ if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
         set_source_files_properties(src/graph.cpp PROPERTIES
             COMPILE_OPTIONS "-march=native")
     endif()
+    # Keep baseline-ISA and narrower-ISA TUs ahead of AVX-512 TUs so shared
+    # COMDAT instantiations (e.g. cpu::team, std::vector) never inherit AVX-512.
     if(JEPA_AVX512)
-        set(jepa_x86_kernels ON)
         find_package(Threads REQUIRED)
         target_link_libraries(jepa PRIVATE Threads::Threads)
+        target_sources(jepa PRIVATE kernels/cpu/x86/score_vnni.cpp)
+    endif()
+    if(JEPA_AVX2)
+        set(jepa_avx2_kernels ON)
+        find_package(Threads REQUIRED)
+        target_link_libraries(jepa PRIVATE Threads::Threads)
+        target_sources(jepa PRIVATE src/ggml/avx2.cpp kernels/cpu/x86/score_avx2.cpp kernels/cpu/x86/score_int8.cpp)
+        target_compile_definitions(jepa PRIVATE JEPA_AVX2)
+        set_source_files_properties(src/ggml/avx2.cpp kernels/cpu/x86/score_avx2.cpp kernels/cpu/x86/score_int8.cpp PROPERTIES
+            COMPILE_OPTIONS "-mavx2;-mfma")
+    endif()
+    if(JEPA_AVX512)
+        set(jepa_x86_kernels ON)
         target_sources(jepa PRIVATE src/ggml/avx512.cpp kernels/cpu/x86/score.cpp)
         target_compile_definitions(jepa PRIVATE JEPA_AVX512)
         set_source_files_properties(src/ggml/avx512.cpp kernels/cpu/x86/score.cpp PROPERTIES

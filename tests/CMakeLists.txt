@@ -57,6 +57,14 @@ if(jepa_x86_kernels)
     set_tests_properties(projection PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
+if(jepa_avx2_kernels)
+    add_executable(test-avx2 test_avx2_main.cpp test_avx2.cpp)
+    target_compile_features(test-avx2 PRIVATE cxx_std_17)
+    set_source_files_properties(test_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    add_test(NAME avx2 COMMAND test-avx2)
+    set_tests_properties(avx2 PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 add_executable(test-plan test-plan.cpp ../src/plan.cpp)
 target_include_directories(test-plan PRIVATE ../include)
 target_compile_features(test-plan PRIVATE cxx_std_17)
@@ -182,7 +190,7 @@ if(JEPA_PARITY AND JEPA_TOOLS)
         PASS_REGULAR_EXPRESSION "unsupported specialized score shape or model")
 endif()
 
-if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_METAL_SCORE OR jepa_x86_kernels))
+if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_METAL_SCORE OR jepa_x86_kernels OR jepa_avx2_kernels))
     set(special "${sample}/score64")
     add_test(NAME score_model COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/tests/reference.py ${special} --width 64 --heads 4)
@@ -212,12 +220,12 @@ if(JEPA_PARITY AND JEPA_TOOLS AND (JEPA_APPLE_SCORE OR JEPA_GPU_SCORE OR JEPA_ME
                 ${special}/model.gguf ${special}/bundle)
             set_tests_properties(apple_workers PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120)
         endif()
-    elseif(jepa_x86_kernels)
+    elseif(jepa_x86_kernels OR jepa_avx2_kernels)
         check_scorer(CPU 8)
         set_tests_properties(score_CPU PROPERTIES SKIP_REGULAR_EXPRESSION
             "specialized score unavailable for this build or device")
     endif()
-    if(BUILD_SHARED_LIBS AND (JEPA_APPLE_SCORE OR jepa_x86_kernels))
+    if(BUILD_SHARED_LIBS AND (JEPA_APPLE_SCORE OR jepa_x86_kernels OR jepa_avx2_kernels))
         add_test(NAME cpu_contexts COMMAND ${CMAKE_COMMAND} -E env ${binding_env}
             ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/cpu_contexts.py ${special}/model.gguf)
         set_tests_properties(cpu_contexts PROPERTIES FIXTURES_REQUIRED score_model TIMEOUT 120

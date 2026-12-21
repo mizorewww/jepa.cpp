@@ -13,6 +13,9 @@ struct device_weights;
 }
 namespace jepa::kernels::cpu {
 struct panels;
+struct avx2_panels;
+struct int8_panels;
+struct vnni_panels;
 }
 
 using weights = std::unordered_map<std::string, ggml_tensor *>;
@@ -33,6 +36,9 @@ struct jepa_model {
     // scorers own the panels, so an idle model retains no packed copy.
     mutable std::mutex panel_mutex;
     mutable std::weak_ptr<const jepa::kernels::cpu::panels> cpu_panels;
+    mutable std::weak_ptr<const jepa::kernels::cpu::avx2_panels> cpu_avx2_panels;
+    mutable std::weak_ptr<const jepa::kernels::cpu::int8_panels> cpu_int8_panels;
+    mutable std::weak_ptr<const jepa::kernels::cpu::vnni_panels> cpu_vnni_panels;
     mutable std::mutex upload_mutex;
     mutable std::unordered_map<ggml_backend_dev_t, std::weak_ptr<const jepa::device_weights>>
         uploads;

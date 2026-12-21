@@ -127,6 +127,13 @@ tensor predict(graph &f, const jepa_model &m, tensor input, const std::vector<te
                 return modulated_norm64(f, x, part(start + 1), part(start),
                                         f.w.at(name + ".weight"), f.w.at(name + ".bias"));
 #endif
+#ifdef JEPA_AVX2
+            if (fuse && d == 64 && has_avx2() && ggml_is_contiguous(x) && ggml_is_matrix(x) &&
+                f.w.at(name + ".weight")->type == GGML_TYPE_F32 &&
+                f.w.at(name + ".bias")->type == GGML_TYPE_F32)
+                return modulated_norm64_avx2(f, x, part(start + 1), part(start),
+                                             f.w.at(name + ".weight"), f.w.at(name + ".bias"));
+#endif
             return f.norm(name, modulate(start), 1e-5f);
         };
         auto *qkv = f.linear(b + "to_qkv", conditioned(b + "attn_norm", 0), false);
