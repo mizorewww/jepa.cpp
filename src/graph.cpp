@@ -30,9 +30,11 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
                 "JEPA_ROLLOUT_MODE must be step or resident");
     }
     if (const auto *plan = std::getenv("JEPA_PLAN_MODE")) {
+        surrogate_plan = std::string_view(plan) == "surrogate";
         replay_noise = std::string_view(plan) == "replay";
         device_plan = replay_noise || std::string_view(plan) == "resident";
-        require(device_plan || std::string_view(plan) == "host", "invalid JEPA_PLAN_MODE");
+        require(surrogate_plan || device_plan || std::string_view(plan) == "host",
+                "invalid JEPA_PLAN_MODE");
         bool supported = false;
 #ifdef JEPA_METAL_SCORE
         supported = device == jepa::runtime::device::metal;
@@ -52,6 +54,10 @@ jepa_context::jepa_context(const jepa_model &m, const char *name, int threads)
         // Reusing a packed projection across all windows helps a single worker.
         // On larger pools the extra graph memory outweighed the small speedup.
         reuse_actions = threads == 1 && jepa::has_avx512();
+#endif
+#ifdef JEPA_AVX2
+        if (!reuse_actions)
+            reuse_actions = threads == 1 && jepa::has_avx2();
 #endif
         ggml_backend_cpu_set_n_threads(backend.get(), threads);
         auto config = ggml_threadpool_params_default(threads);
@@ -137,11 +143,26 @@ tensor graph::argument(int64_t width, int64_t rows) {
 tensor graph::linear(const string &prefix, tensor x, bool bias, bool activate) {
     auto *weight = w.at(prefix + ".weight");
 #ifdef JEPA_AVX512
-    const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
-    if (has_avx512() && ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 &&
-        ggml_is_contiguous(x) && ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 &&
-        (k >= 32 || (k == 2 && !activate)) && n % 32 == 0 && k * n <= 1024 * 1024) {
-        return packed_linear(*this, x, weight, bias ? w.at(prefix + ".bias") : nullptr, activate);
+    {
+        const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
+        if (has_avx512() && ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 &&
+            ggml_is_contiguous(x) && ggml_is_matrix(x) && rows >= 16 && rows % 8 == 0 &&
+            (k >= 32 || (k == 2 && !activate)) && n % 32 == 0 && k * n <= 1024 * 1024) {
+            return packed_linear(*this, x, weight, bias ? w.at(prefix + ".bias") : nullptr,
+                                 activate);
+        }
+    }
+#endif
+#ifdef JEPA_AVX2
+    {
+        const auto k = weight->ne[0], n = weight->ne[1], rows = x->ne[1];
+        if (has_avx2() && ggml_backend_is_cpu(backend) && weight->type == GGML_TYPE_F32 &&
+            x->type == GGML_TYPE_F32 && ggml_is_contiguous(weight) && ggml_is_contiguous(x) &&
+            ggml_is_matrix(x) && (!bias || w.at(prefix + ".bias")->type == GGML_TYPE_F32) &&
+            rows >= 1 && n % 16 == 0 && k * n <= 4 * 1024 * 1024) {
+            return packed_linear_avx2(*this, x, weight, bias ? w.at(prefix + ".bias") : nullptr,
+                                      activate);
+        }
     }
 #endif
     auto *y = ggml_mul_mat(g, weight, x);

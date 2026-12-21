@@ -5,9 +5,9 @@
 
 namespace jepa::runtime {
 enum class device { cpu, metal, cuda, hip, other };
-enum class policy { automatic, step, resident, specialized, persistent };
+enum class policy { automatic, step, resident, specialized, persistent, int8 };
 inline bool native_score(policy mode) {
-    return mode == policy::specialized || mode == policy::persistent;
+    return mode == policy::specialized || mode == policy::persistent || mode == policy::int8;
 }
 
 inline device classify(std::string_view registry) {
@@ -33,8 +33,10 @@ inline policy parse_policy(std::string_view name) {
         return policy::specialized;
     if (name == "persistent")
         return policy::persistent;
+    if (name == "int8")
+        return policy::int8;
     throw std::invalid_argument(
-        "JEPA_SCORE_MODE must be auto, step, resident, specialized or persistent");
+        "JEPA_SCORE_MODE must be auto, step, resident, specialized, persistent or int8");
 }
 
 struct score_shape {
